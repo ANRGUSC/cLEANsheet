@@ -12,7 +12,7 @@ cLEANsheet's architecture is shaped by five hard constraints derived from the pr
 
 1. **Deterministic & Zero-LLM:** Identical inputs (`owner/repo`, pinned 40-char commit SHA, optional `subdir` and `.tex` scope) must always produce byte-for-byte identical analysis results and scorecard verdicts.
 2. **Zero-Backend v1 (GitHub Pages):** All fetching, lexing, grading, and rendering run client-side in the browser. No server hosts user data, no untrusted repository code is executed, and optional GitHub PATs live strictly in transient memory.
-3. **Engine Portability (Write Once, Run Everywhere):** The static analysis core (`@cleansheet/core`) must be pure TypeScript with zero DOM or Node.js `fs` dependencies so the exact same code runs in browser Web Workers (v1), local Node CLIs, Vitest parity suites, and GitHub Actions (v2).
+3. **Engine Portability (Write Once, Run Everywhere):** The static analysis core (`src/core/`) must be pure TypeScript with zero DOM or Node.js `fs` dependencies so the exact same code runs in browser Web Workers (v1), local Node CLIs, Vitest parity suites, and GitHub Actions (v2).
 4. **Rate-Limit & Scale Resilience:** Unauthenticated GitHub REST API requests are capped at `60 req/hr/IP`, while real Lean 4 repositories span from 200 LoC to multi-million-line monorepos. The ingestion pipeline must minimize REST API calls and enforce pre-download fetch budgets.
 5. **Explicit Trust Boundaries:** The data model and UI strictly separate **Static Hygiene** (v1 text/metadata analysis) from **Dynamic Kernel Replay** (v2 offline clean-room Docker execution) and **Layer A Semantic Equivalence** (human/blueprint review).
 
@@ -25,8 +25,8 @@ flowchart TD
     User["User Browser (Author / Reviewer)"]
 
     subgraph GHPages["GitHub Pages Static Host (v1)"]
-        SPA["Web UI (@cleansheet/web)"]
-        Worker["Web Worker (@cleansheet/core + @cleansheet/github)"]
+        SPA["Web UI (src/ui/)"]
+        Worker["Web Worker (src/core/ + src/github/)"]
         Cache["Browser Cache (sessionStorage / IndexedDB)"]
     end
 
@@ -36,7 +36,7 @@ flowchart TD
     end
 
     subgraph V2["v2 Companion Verification (CI / Local)"]
-        Action["GitHub Action / CLI (@cleansheet/cli)"]
+        Action["GitHub Action / CLI (v2/cli/)"]
         PhaseA["Phase A: Trusted Host (Toolchain + Mathlib .olean Cache)"]
         PhaseB["Phase B: Offline Docker (--network=none, lake build + check_axioms.lean)"]
         CheckRun["GitHub Check Run / cleansheet-dynamic.v2.json"]
@@ -56,68 +56,66 @@ flowchart TD
 
 ---
 
-## 3. Repository & Workspace Layout
+## 3. Repository & Module Layout
 
-A single TypeScript monorepo (using `pnpm` workspaces) cleanly isolates pure analysis logic, GitHub/arXiv transport adapters, the browser UI, and v2 clean-room runners:
+To keep the codebase **simple, fast, reliable, and easy for researchers to contribute to**, cLEANsheet uses a **single flat `npm` + Vite + TypeScript repository** (no `pnpm` workspaces, no React, no Tailwind) with strict folder boundaries so `src/core/` remains 100% pure TypeScript (zero DOM or Node `fs` imports) and directly reusable by the v2 CLI:
 
 ```text
 cLEANsheet/
 ├── docs/
 │   ├── product-description.md
-│   └── architecture.md
-├── packages/
-│   ├── core/                        # @cleansheet/core (pure TS, zero DOM/fs deps)
-│   │   ├── src/
-│   │   │   ├── lexer/               # Lean 4 comment stripper & tokenizer; LaTeX comment stripper
-│   │   │   ├── scanners/            # Lean code, lakefile, manifest, CI YAML, README, LaTeX scanners
-│   │   │   ├── scope/               # Subdirectory resolution & vendored/scratch exclusion rules
-│   │   │   ├── rubric/              # 6-category evaluators, tier calculator, zero-Mathlib guard
-│   │   │   ├── remediation/         # Priority-ordered action generator & parameterized templates
-│   │   │   ├── export/              # JSON v1 schema, Markdown report, badge/permalink formatters
-│   │   │   └── types.ts             # Canonical domain types & versioned report schemas
-│   │   └── test/
-│   │       ├── parity/              # Ported regression tests from survey-lean-proofs-eng-arxiv
-│   │       └── fixtures/            # Golden repo snapshots (Gold P4, Silver P1, Bronze, Core-only)
+│   ├── architecture.md
+│   └── implementation-plan.md
+├── src/
+│   ├── core/                        # Pure TS analysis engine (zero DOM/Node deps)
+│   │   ├── lexer/                   # Line-preserving Lean 4 & LaTeX comment strippers
+│   │   ├── scanners/                # Lean soundness/meta, packaging, semantics, scale, README, LaTeX
+│   │   ├── scope/                   # Subdirectory resolution & vendored/scratch exclusion rules
+│   │   ├── rubric/                  # 6-category evaluators, tier calculator, edge-case guards
+│   │   ├── remediation/             # Priority-ordered action generator & parameterized templates
+│   │   ├── export/                  # JSON v1 schema, Markdown report, badge/permalink formatters
+│   │   ├── metadata.ts              # Single source for paper citation / arXiv ID / version strings
+│   │   └── types.ts                 # Canonical domain types & versioned report schemas
 │   │
-│   ├── github/                      # @cleansheet/github (fetch orchestration & caching)
-│   │   ├── src/
-│   │   │   ├── url-parser.ts        # Parse github.com URLs, tree/<ref>/<subdir>, owner/repo
-│   │   │   ├── client.ts            # Hybrid REST + raw.githubusercontent.com + GraphQL fallback
-│   │   │   ├── budget.ts            # Pre-download size/file-count guardrails & subdir suggester
-│   │   │   ├── cache.ts             # SHA-keyed blob cache (sessionStorage / IndexedDB)
-│   │   │   ├── arxiv.ts             # Repo-local .tex, local tarball upload, optional arXiv handling
-│   │   │   └── dynamic-bridge.ts    # Optional read of v2 Check Runs / cleansheet-dynamic.v2.json
-│   │   └── test/
+│   ├── github/                      # Browser/runtime fetch orchestration & caching
+│   │   ├── url-parser.ts            # Parse github.com URLs, tree/<ref>/<subdir>, owner/repo
+│   │   ├── client.ts                # Hybrid REST + raw.githubusercontent.com + GraphQL fallback
+│   │   ├── budget.ts                # Pre-download size/file-count guardrails & subdir suggester
+│   │   ├── cache.ts                 # SHA-keyed blob cache (IndexedDB / sessionStorage)
+│   │   ├── arxiv.ts                 # In-repo .tex, local .tar.gz/.tex dropzone, Worker arXiv fetch
+│   │   └── dynamic-bridge.ts        # (v2) Read Sigstore attestations / Check Runs / local JSON
 │   │
-│   ├── web/                         # @cleansheet/web (Vite + React + TypeScript static SPA)
-│   │   ├── src/
-│   │   │   ├── worker/              # Web Worker entrypoint executing fetch + analysis off-thread
-│   │   │   ├── state/               # URL state sync, scan lifecycle, transient PAT memory store
-│   │   │   ├── components/
-│   │   │   │   ├── InputForm/       # URL parser preview, advanced options, PAT modal
-│   │   │   │   ├── SubdirPicker/    # Interactive monorepo scoping when budget exceeded
-│   │   │   │   ├── Scorecard/       # Executive banner, 6-row matrix, file:line drawers
-│   │   │   │   ├── ActionPlan/      # "Path to a cLEANsheet" + copyable templates
-│   │   │   │   └── ExportBar/       # Permalink, README badge, JSON/MD downloads
-│   │   │   └── styles/              # Design tokens + @media print stylesheet
-│   │   └── index.html               # Strict CSP meta tags
+│   ├── worker/                      # Module Web Worker executing fetch + core analysis off-thread
+│   │   └── scan.worker.ts
 │   │
-│   └── cli/                         # (v2) @cleansheet/cli + Docker clean-room orchestrator
-│       ├── src/
-│       └── sandbox/                 # Adapted Dockerfile, container_entry.py, check_axioms.lean
+│   └── ui/                          # Clean, framework-free Vanilla TypeScript + modern CSS UI
+│       ├── main.ts                  # Entrypoint, URL state sync, worker messaging, transient PAT
+│       ├── components/              # Small pure DOM renderers (form, subdir picker, scorecard, actions, export)
+│       └── styles/                  # Hand-crafted CSS tokens (light/dark, responsive, @media print)
 │
-├── action/                          # (v2) Reusable GitHub Action (action.yml)
-├── .github/workflows/
-│   ├── ci.yml                       # Typecheck, lint, Vitest parity & unit tests, Playwright E2E
-│   └── deploy-pages.yml             # Build packages/web and deploy via actions/deploy-pages
-├── package.json
-├── pnpm-workspace.yaml
-└── tsconfig.base.json
+├── cloudflare-worker/               # Tiny stateless Cloudflare Worker (v1: /arxiv/:id; v2: gated verifier)
+│   ├── src/index.ts
+│   └── wrangler.toml
+├── test/
+│   ├── parity/                      # Ported regression tests from ANRGUSC/lean-engineering-study
+│   ├── fixtures/                    # Golden repo snapshots (Gold P4, Silver P1, Bronze, Core-only)
+│   └── e2e/                         # Playwright browser E2E tests against built static site
+├── v2/                              # (Added in M5) Clean-room CLI, Docker sandbox & reusable workflow
+├── .github/
+│   ├── ISSUE_TEMPLATE/
+│   │   └── bug-report.yml           # Structured issue form for false positives & tool failures
+│   └── workflows/
+│       ├── ci.yml                   # Typecheck, lint, Vitest parity & unit tests, Playwright E2E
+│       └── deploy-pages.yml         # Vite build (base: '/cLEANsheet/') + actions/deploy-pages
+├── index.html                       # Strict CSP meta tags
+├── package.json                     # Standard npm scripts (minimal deps: smol-toml, fflate)
+├── tsconfig.json
+└── vite.config.ts
 ```
 
 ---
 
-## 4. v1 Data Acquisition Pipeline (`@cleansheet/github`)
+## 4. v1 Data Acquisition Pipeline (`src/github/`)
 
 ### 4.1 Solving the GitHub Rate-Limit Problem (Hybrid Fetch Strategy)
 
@@ -157,7 +155,7 @@ sequenceDiagram
         W->>API: GET /repos/{owner}/{repo}/commits/{sha}/check-runs
     end
 
-    W->>W: Run @cleansheet/core deterministic pipeline
+    W->>W: Run src/core/ deterministic pipeline
     W-->>UI: ScorecardReport (v1 JSON)
 ```
 
@@ -173,17 +171,17 @@ sequenceDiagram
 - **Immutable SHA Caching (`cache.ts`):** Because every file is addressed by `(owner, repo, 40-char-sha, path)`, file contents are immutable. Cache downloaded file text in IndexedDB (with an LRU size cap of ~50 MB) or `sessionStorage` so reopening a permalink or switching `subdir` within the same commit is near-instant and consumes zero network requests.
 - **PAT Handling & Security:** If the user supplies a PAT, store it strictly in an in-memory variable inside the UI/Worker session. Never write it to `localStorage`, `sessionStorage`, IndexedDB, URL query strings, or exported JSON. Clear it on page unload or via an explicit "Clear token" button.
 
-### 4.2 Companion LaTeX / arXiv Input Strategy (`arxiv.ts`)
+### 4.2 Companion LaTeX / arXiv Input Strategy (`arxiv.ts` + Stateless Cloudflare Worker)
 
-Because browsers enforce CORS and `arxiv.org` does not guarantee permissive `Access-Control-Allow-Origin` headers for third-party static sites, companion manuscript alignment supports three clean paths without requiring a backend:
+Because browsers enforce CORS and `arxiv.org` does not guarantee permissive `Access-Control-Allow-Origin` headers for third-party static sites, companion manuscript alignment supports three seamless paths:
 
-1. **In-Repo `.tex` Path (Primary, Zero-CORS):** User specifies a repo path (e.g., `paper/`, `blueprint/src/`, or `main.tex`), or cLEANsheet auto-detects `.tex` files present in the Git tree and offers a one-click toggle. Fetched via the exact same `raw.githubusercontent.com` pipeline.
-2. **Client-Side Local Upload (Fallback, Zero-Backend):** User drags and drops a local `.tex` file, folder, or downloaded arXiv `.tar.gz` source bundle. Extracted in-browser using a lightweight pure-JS gzip/tar reader (`fflate`) inside the Web Worker; nothing leaves the user's machine.
-3. **Direct arXiv ID Lookup (Best-Effort / Optional Extension):** Given an arXiv ID (e.g., `2611.18455`), attempt a CORS-compatible metadata/HTML fetch if configured, or display a one-click link to download the arXiv source tarball into the local dropzone. (A tiny stateless read-only proxy can be optionally configured via build-time env var if maintainers ever want one-click arXiv ID fetching, without changing the zero-backend default.)
+1. **In-Repo `.tex` Path (Zero-CORS, Instant):** User specifies a repo path (e.g., `paper/`, `blueprint/src/`, or `main.tex`), or cLEANsheet auto-detects `.tex` files present in the Git tree and offers a one-click toggle. Fetched via the exact same `raw.githubusercontent.com` pipeline.
+2. **One-Click arXiv ID Lookup via Tiny Stateless Cloudflare Worker (`cloudflare-worker/`):** Given a validated arXiv ID (`^\d{4}\.\d{4,5}(v\d+)?$`), the browser requests `GET <WORKER_URL>/arxiv/<id>`, which fetches the paper's LaTeX/HTML source from `arxiv.org` with CORS restricted to `https://anrgusc.github.io`, zero logging, zero storage, and strict response size/rate limits. This same Worker is reused in v2 as the gated clean-room verifier dispatcher.
+3. **Client-Side Local Upload (Offline / Unconfigured-Worker Fallback):** User drags and drops a local `.tex` file, folder, or downloaded arXiv `.tar.gz` source bundle—extracted in-browser using `fflate` inside the Web Worker. If `VITE_WORKER_URL` is not configured (e.g., local dev or fork deployments), the UI degrades gracefully to paths (1) and (3).
 
 ---
 
-## 5. Core Static Analysis Engine (`@cleansheet/core`)
+## 5. Core Static Analysis Engine (`src/core/`)
 
 The analysis engine is structured as a strict, pure pipeline:
 
@@ -205,7 +203,7 @@ ScorecardReport (cleansheet-report.v1.json)
 
 ### 5.1 Line-Preserving Lean 4 Lexer (`lexer/lean.ts`)
 
-To achieve **100% parity** with `survey-lean-proofs-eng-arxiv/src/patterns.py` while also supplying exact GitHub `file:line` permalinks for every finding, the Lean comment stripper must preserve line numbers identically.
+To achieve **100% parity** with `ANRGUSC/lean-engineering-study/src/patterns.py` while also supplying exact GitHub `file:line` permalinks for every finding, the Lean comment stripper must preserve line numbers identically.
 
 **Algorithm:** Single-pass deterministic state machine (`O(n)` time, `O(n)` memory) over UTF-16 code units:
 - **States:** `CODE`, `LINE_COMMENT`, `BLOCK_COMMENT(depth >= 1)`, `STRING`, `CHAR`, `ESCAPED_IDENT` (`«...»`).
@@ -254,9 +252,9 @@ All grading thresholds are centralized in a declarative, versioned configuration
 
 | # | Category | `Fail` Triggers | `Warn` Triggers (if no `Fail`) | `Pass` |
 | :-: | :--- | :--- | :--- | :--- |
-| **1** | **Soundness & TCB** | Any `sorry`, tactic `admit`, `native_decide`, `ofReduceBool`/`ofReduceNat`, `trustCompiler`, or undisclosed custom `axiom` in owned proof modules; or `0` `.lean` files found | Custom `axiom` isolated in dedicated `Axioms.lean` *and* disclosed in README; **or** zero author-supplied `#print axioms` / `collectAxioms` audit evidence | Zero soundness bypasses **and** explicit axiom audit script or CI check |
+| **1** | **Soundness & TCB** | Any `sorry`, tactic `admit`, `native_decide`, `ofReduceBool`/`ofReduceNat`, `trustCompiler`, or undisclosed custom `axiom` in owned proof modules; or `0` `.lean` files found | Intentional custom `axiom` isolated in dedicated `Axioms.lean` *and* disclosed in README (caps overall tier at **Silver**); **or** zero author-supplied `#print axioms` / `collectAxioms` audit evidence | Zero soundness bypasses **and** explicit axiom audit script or CI check |
 | **2** | **Metaprogramming & Spec** | Any `unsafe` or `@[implemented_by]` in proof modules | Compile-time `#eval` in proof modules, or custom `macro`/`elab`/`syntax`/`notation` overrides without spec separation | Clean proof modules (bonus: P4 pinned spec / `comparator` detected) |
-| **3** | **Build & Packaging** | Missing `lean-toolchain` **or** missing `lakefile.*` **or** unbundled `../` relative path dependency | Missing `lake-manifest.json`, unpinned/non-standard toolchain string, or no CI workflow executing `lake build` | Valid `lean-toolchain` + `lakefile.*` + `lake-manifest.json` + automated build/check CI |
+| **3** | **Build & Packaging** | Missing `lean-toolchain` **or** missing `lakefile.*` **or** unbundled `../` relative path dependency | Missing `lake-manifest.json` *(waived when `lakefile.*` declares zero external `require`s, i.e., zero-dependency Lean 4 Core repos)*, unpinned/non-standard toolchain string, or no CI workflow executing `lake build` | Valid `lean-toolchain` + `lakefile.*` + `lake-manifest.json` (or zero-dep waiver) + automated build/check CI |
 | **4** | **Semantic Grounding** | *(Never hard-fails statically; Layer A requires human audit)* | Missing non-vacuity witnesses (`example : ∃ ...`), post-hoc **P1** paradigm without blueprint/spec lock, or high custom-def ratio when using Mathlib | Anchored definitions (or zero-Mathlib operational model noted) + non-vacuity witnesses + P3/P4 signals |
 | **5** | **Scale & Modularity** | *(Never hard-fails on size alone)* | Paper-owned LoC `> 20,000` (Mode #10 bloat) or `> 15,000` without a compact `<250`-line spec/statement summary module, or monolithic single-file dump `> 3,000` LoC | Compact/modular layout (or large codebase with isolated human-readable spec file) |
 | **6** | **Provenance & Alignment** | *(Never hard-fails statically)* | Missing README theorem correspondence table, missing `LICENSE`, missing AI-disclosure note, or significant `.tex` ↔ Lean theorem count gap when manuscript is supplied | Correspondence table + scope/AI disclosure + license (+ blueprint/theorem parity when `.tex` provided) |
@@ -375,34 +373,35 @@ export interface ScorecardReportV1 {
 
 ---
 
-## 7. Frontend Architecture (`@cleansheet/web`)
+## 7. Frontend Architecture (`src/ui/`)
 
-### 7.1 Tech Stack Recommendation
-- **Bundler:** Vite (fast dev loop, native Web Worker bundling via `new Worker(new URL(...), { type: 'module' })`, clean `base: '/cLEANsheet/'` config for GitHub Pages).
-- **UI Framework:** React 19 + TypeScript (minimal dependencies; no heavy runtime state library needed—`useReducer` + URL search params suffice).
-- **Styling:** Lightweight CSS custom properties / Tailwind CSS v4 with a dedicated `@media print` stylesheet so reviewers can save clean PDF scorecards natively.
-- **Zero External Runtime Calls:** Bundle all fonts/icons locally (e.g., Lucide SVG icons) so the app makes network calls *only* to `api.github.com` and `raw.githubusercontent.com`.
+### 7.1 Tech Stack (Simple, Pretty & Reliable)
+- **Package Manager & Bundler:** Standard `npm` + **Vite** (fast dev loop, native Web Worker bundling via `new Worker(new URL(...), { type: 'module' })`, clean `base: '/cLEANsheet/'` for GitHub Pages at `https://anrgusc.github.io/cLEANsheet/`).
+- **UI Layer:** **Framework-free Vanilla TypeScript** (small, pure DOM rendering functions + central typed state object synced with URL query params). Eliminates React/framework churn, keeps the production JS bundle tiny (`< 30 KB` gzipped), and makes every component easy to read and debug.
+- **Styling:** **Hand-crafted modern CSS** using CSS custom properties (crisp academic dashboard typography, light/dark palette, accessible status pills, CSS Grid/Flexbox, smooth disclosure animations, and a dedicated `@media print` stylesheet for native PDF export)—no Tailwind config or PostCSS pipeline required.
+- **Minimal Runtime Dependencies:** Only `smol-toml` (for `lakefile.toml` parsing) and `fflate` (for client-side `.tar.gz` extraction), plus inline SVG icons—no external font CDNs or analytics scripts.
 
 ### 7.2 Off-Main-Thread Execution (Web Worker)
-Parsing thousands of lines of Lean 4 and scanning dozens of files on the UI thread can drop frames on mobile or large repos. Running `@cleansheet/github` + `@cleansheet/core` inside a dedicated **Module Web Worker** gives:
+Parsing thousands of lines of Lean 4 and scanning dozens of files on the UI thread can drop frames on mobile or large repos. Running `src/github/` + `src/core/` inside a dedicated **Module Web Worker** gives:
 - Smooth progress reporting (`Resolving commit SHA` → `Listing Git tree` → `Fetching 42/85 files` → `Analyzing 6 categories`).
 - Instant cancellation via `AbortController` if the user edits the URL mid-scan.
 - Complete isolation of transient PAT tokens from DOM scripts.
 
-### 7.3 Permalinks & Static Badges (Without a Backend)
+### 7.3 Permalinks, Static Badges & Zero-Backend Issue Reporting
 - **Canonical Permalinks:** Query parameters (`?repo=owner/repo&ref=<40-char-sha>&subdir=<path>&tex=<path>`). On initial page load, if `repo` is present, cLEANsheet automatically kicks off the scan and replaces mutable branch names (e.g., `main`) in browser history (`history.replaceState`) with the resolved 40-char commit SHA so copied URLs are permanently pinned.
 - **README Badges (v1 Static):** Because GitHub Pages cannot dynamically serve per-query SVG images, cLEANsheet generates a Markdown snippet combining a **Shields.io static badge** with the **commit-pinned cLEANsheet permalink**:
   ```markdown
-  [![cLEANsheet Static: Gold](https://img.shields.io/badge/cLEANsheet_Static-Gold-D4AF37?style=flat-square)](https://<org>.github.io/cLEANsheet/?repo=owner/repo&ref=<sha>)
+  [![cLEANsheet Static: Gold](https://img.shields.io/badge/cLEANsheet_Static-Gold-D4AF37?style=flat-square)](https://anrgusc.github.io/cLEANsheet/?repo=owner/repo&ref=<sha>)
   ```
   Clicking the badge opens the deterministic scorecard for that exact commit so any reader can verify the badge claim in seconds.
 - **README Badges (v2 Dynamic):** Repos running the v2 GitHub Action can publish a tiny Shields.io endpoint JSON (`cleansheet-badge.json`) to a branch/release, allowing live `https://img.shields.io/endpoint?url=...` badges that auto-update on every commit.
+- **Pre-Filled GitHub Issue Reporting (Zero-Backend, Zero-Telemetry):** A pure URL builder (`src/core/export/issue-link.ts`) powers **"Report Bug / False Positive"** buttons in the scorecard export bar, error banners, and per-finding `file:line` drawers. Clicking opens `https://github.com/ANRGUSC/cLEANsheet/issues/new?template=bug-report.yml&...` pre-populated with the pinned permalink, `owner/repo@<sha>`, `subdir`, `toolVersion`/`rubricVersion`, sanitized error code or `ruleId` + `file:line`, and a Copy-Debug-JSON fallback when URLs approach GitHub's ~8 KB query cap. Nothing is transmitted until the user submits the issue on GitHub, and PATs or private/local file contents are strictly excluded.
 
 ### 7.4 Security Hardening
 - **Strict Content Security Policy (CSP)** in `index.html`:
   - `default-src 'self'`
   - `script-src 'self'` (no `unsafe-inline`, no `eval`)
-  - `connect-src 'self' https://api.github.com https://raw.githubusercontent.com`
+  - `connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://*.workers.dev`
   - `img-src 'self' data: https://img.shields.io`
 - **XSS Prevention:** Never render raw repository `README.md`, `.lean`, or `.tex` content as HTML. Render code snippets as plain text inside `<code>` elements, and validate all generated links strictly against `https://github.com/...` before binding `href`.
 
@@ -410,7 +409,7 @@ Parsing thousands of lines of Lean 4 and scanning dozens of files on the UI thre
 
 ## 8. v2 Companion Architecture — Clean-Room Dynamic Verification
 
-Because GitHub Pages cannot run `lake build` or Docker containers, v2 cleanly extends v1 via a **companion CLI (`@cleansheet/cli`)** and **reusable GitHub Action (`action/`)** directly derived from the survey's clean-room sandbox (`sandbox/run_sandbox_audit.py`, `sandbox/Dockerfile`, `sandbox/check_axioms.lean`).
+Because GitHub Pages cannot run `lake build` or Docker containers, v2 cleanly extends v1 via a **companion CLI (`v2/cli/`)** and **reusable GitHub Action (`action/`)** directly derived from the survey's clean-room sandbox (`sandbox/run_sandbox_audit.py`, `sandbox/Dockerfile`, `sandbox/check_axioms.lean`).
 
 ### 8.1 Two-Phase Clean-Room Execution Model
 
@@ -469,7 +468,7 @@ A central architectural requirement in v2 is supporting **one-click dynamic veri
 | **1** | **SHA-Cached Result / Author Reusable Workflow** | Optional | **Zero** (instant) | **$0** | Previously verified commit cache, or author-run Sigstore OIDC attestation (`job_workflow_ref` + `runner_environment: github-hosted`). |
 | **2** | **Gated Public-Repo Pool (Cloudflare Worker → Public `ubuntu-latest`)** | **None** | **True 1-click** | **$0** | Executed by ANRG's unmodified clean-room workflow under static pre-gate, OAuth/passcode quotas, and `max-parallel: 2`. |
 | **3** | **Reviewer Fork Runner Fallback (`<reviewer>/cleansheet-runner`)** | **None** | **1-click** (after 1-time fork) | **$0** | Dispatched via GitHub API to reviewer's own public fork; Sigstore OIDC (`job_workflow_ref` + `github-hosted`) still prevents tampering. |
-| **4** | **Local CLI (`@cleansheet/cli`) / Codespaces** | **None** | Copy 1 command | **$0** | Runs locally on reviewer's machine or personal free Codespaces quota; displayed as `Self-Reported Dynamic Result` if uploaded. |
+| **4** | **Local CLI (`v2/cli/`) / Codespaces** | **None** | Copy 1 command | **$0** | Runs locally on reviewer's machine or personal free Codespaces quota; displayed as `Self-Reported Dynamic Result` if uploaded. |
 
 #### Zero Egress & Anti-Spoofing Details
 
@@ -486,7 +485,7 @@ A central architectural requirement in v2 is supporting **one-click dynamic veri
 
 ### 8.3 Bridging v2 Attestations into the v1 Static Frontend
 
-When v1 scans `owner/repo@<sha>`, `@cleansheet/github/dynamic-bridge.ts` checks (at most 1–2 extra REST API calls):
+When v1 scans `owner/repo@<sha>`, `src/github/dynamic-bridge.ts` checks (at most 1–2 extra REST API calls):
 1. **GitHub Attestations / Check Runs API:** Checks for a Sigstore build-provenance attestation (`GET /repos/{owner}/{repo}/attestations/{digest}`) or completed `cLEANsheet Clean-Room Verify` Check Run linked to `commitSha`, verifying `job_workflow_ref` and `runner_environment === "github-hosted"` client-side.
 2. **Local File Drop (CLI users):** Users who ran `cleansheet-cli verify` locally can drop `cleansheet-dynamic.v2.json` onto the v1 scorecard page to inspect static + dynamic results side-by-side (labeled as locally run / self-reported).
 
@@ -497,7 +496,7 @@ Only when static tier is `Gold`, `dynamicAttestation.commitSha === target.commit
 ## 9. Verification & Parity Testing Strategy
 
 1. **Cross-Language Parity Suite (Critical for Scientific Fidelity):**
-   - Port every test case from `survey-lean-proofs-eng-arxiv/tests/test_patterns.py` (`TestLeanCommentStrippingAndScanner`, `TestLatexScanner`) into `packages/core/test/parity/`.
+   - Port every test case from `ANRGUSC/lean-engineering-study/tests/test_patterns.py` (`TestLeanCommentStrippingAndScanner`, `TestLatexScanner`) into `test/parity/`.
    - Export a small JSON fixture pack generated directly by the survey's Python code (`patterns.py` + `profile_artifacts.py`) across tricky snippets (nested `/- /- ... -/ -/`, string literals containing `"sorry"`, TrustBound `| admit`, custom notation, LaTeX blueprint macros) and assert **exact numerical equality** in Vitest.
 2. **Archetypal Repository Snapshot Tests:**
    - Maintain mocked `RepoSnapshot` fixtures representing all major survey archetypes:
@@ -517,9 +516,9 @@ Only when static tier is `Gold`, `dynamicAttestation.commitSha === target.commit
 
 | Phase | Deliverable | Key Engineering Milestones | Exit Criteria |
 | :---: | :--- | :--- | :--- |
-| **M0** | **Workspace Bootstrap** | `pnpm` monorepo, TypeScript strict config, Vitest, ESLint/Prettier, GitHub Actions CI + Pages deploy pipeline | Empty static site deploys cleanly to GitHub Pages; CI green |
-| **M1** | **`@cleansheet/core` Engine** | Line-preserving Lean 4 & LaTeX lexers, all 6 category scanners, `scope/` exclusion rules, rubric & tier engine, remediation templates | 100% parity with `survey-lean-proofs-eng-arxiv` test suite + all 6 archetypal repo fixtures pass |
-| **M2** | **`@cleansheet/github` Adapter** | URL parser, hybrid REST + `raw.githubusercontent.com` fetcher, truncated-tree handler, fetch budget & subdir suggester, IndexedDB SHA cache | Scans real compact and large Lean repos using `≤ 4` REST calls; handles rate limits & monorepos gracefully |
-| **M3** | **`@cleansheet/web` v1 UI** | Web Worker integration, input form + optional in-memory PAT, 30-second executive scorecard, expandable `file:line` drawers, copyable templates, permalinks, static badges, JSON/MD export | Playwright E2E suite passes; live audit works on benchmark repos from Moeller & Krishnamachari (2026) |
-| **M4** | **Companion Manuscript & Polish** | In-repo `.tex` auto-discovery, client-side `.tar.gz`/`.tex` dropzone, print stylesheet, accessibility pass, explicit trust-boundary & citation footer | End-to-end LaTeX ↔ Lean alignment verified on blueprint and non-blueprint papers |
-| **M5** | **v2 Clean-Room CLI, Gated Pool & Fallback** | Port `sandbox/` two-phase Docker harness + `check_axioms.lean` into `packages/cli` and reusable workflow; deploy Cloudflare Worker gatekeeper (GitHub OAuth / reviewer passcodes, static pre-gate `≤ 15k` LoC, SHA cache, `max-parallel: 2`, `30–50`/day cap); ship `cleansheet-runner` Reviewer Fork fallback + Sigstore bridge into v1 UI *(separate-org isolation deferred until volume warrants)* | One-click reviewer verify works end-to-end at `$0` compute cost, caches by SHA, falls back cleanly to Reviewer Fork / CLI when capped, and upgrades v1 UI badge to `Verified Gold` |
+| **M0** | **Repo Bootstrap & Pages CI** | Standard `npm` + Vite + TypeScript + Vitest + Playwright + ESLint; GitHub Actions CI + Pages deploy (`base: '/cLEANsheet/'`) | Empty static site deploys cleanly to `https://anrgusc.github.io/cLEANsheet/`; CI green |
+| **M1** | **Pure Static Engine (`src/core/`)** | Line-preserving Lean 4 & LaTeX lexers, all 6 category scanners, `scope/` exclusion rules, rubric & edge-case guards, remediation templates | 100% parity with `ANRGUSC/lean-engineering-study` test suite + all 6 archetypal repo fixtures pass |
+| **M2** | **GitHub & arXiv Ingestion (`src/github/` + Worker)** | URL parser, hybrid REST + `raw.githubusercontent.com` fetcher, truncated-tree handler, fetch budget & subdir suggester, IndexedDB SHA cache, `.tex`/`.tar.gz` dropzone, tiny Cloudflare Worker `/arxiv/:id` proxy | Scans real compact and large Lean repos using `≤ 4` REST calls; one-click arXiv ID lookup & graceful offline fallback work |
+| **M3** | **Framework-Free Web UI (`src/ui/` + Web Worker)** | Web Worker bridge, input form + transient PAT, 30-second executive scorecard, expandable `file:line` drawers, copyable templates, permalinks, Shields.io static badges, JSON/MD/print exports | Playwright E2E suite passes; crisp light/dark & print layouts |
+| **M4** | **Benchmark Validation & v1 Launch** | Live smoke-testing against benchmark repos from `ANRGUSC/lean-engineering-study`, zero-Mathlib & monorepo verification, accessibility pass, citation/trust-boundary footer | v1.0.0 live on GitHub Pages with documented benchmark parity |
+| **M5** | **v2 Clean-Room CLI, Gated Pool & Fallback** | Port `sandbox/` two-phase Docker harness + `check_axioms.lean` into `v2/cli` and reusable workflow; extend Cloudflare Worker (GitHub OAuth / reviewer passcodes, static pre-gate `≤ 15k` LoC, SHA cache, `max-parallel: 2`, `30–50`/day cap); ship `cleansheet-runner` Reviewer Fork fallback + Sigstore bridge into v1 UI *(separate-org isolation deferred until volume warrants)* | One-click reviewer verify works end-to-end at `$0` compute cost, caches by SHA, falls back cleanly to Reviewer Fork / CLI when capped, and upgrades v1 UI badge to `Verified Gold` |

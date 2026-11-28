@@ -1,0 +1,205 @@
+# cLEANsheet — Implementation Plan
+
+> **Status:** Approved Implementation Plan  
+> **Companion Docs:** [Product Description](./product-description.md) · [Implementation Architecture](./architecture.md)  
+> **Reference Study Repo:** [`ANRGUSC/lean-engineering-study`](https://github.com/ANRGUSC/lean-engineering-study)  
+> **Target Deployment (v1):** `https://anrgusc.github.io/cLEANsheet/`
+
+---
+
+## 1. Locked-In Design Decisions
+
+The following decisions anchor this plan and resolve the key architectural forks between v1 and v2:
+
+| Decision Area | Agreed Choice |
+| :--- | :--- |
+| **Release Sequencing** | Ship **v1 (static GitHub Pages hygiene grader)** end-to-end first (`M0–M4`), then execute **v2 (dynamic clean-room verification)** (`M5`). |
+| **Tech Stack** | **Simple, pretty, reliable:** Standard `npm` + **Vite** + **TypeScript** + **framework-free Vanilla DOM** + **hand-crafted modern CSS** (no `pnpm` workspaces, no React, no Tailwind). Only two tiny runtime dependencies (`smol-toml`, `fflate`), with strict folder isolation so `src/core/` has zero DOM/Node dependencies and is directly reusable in v2. |
+| **Hosting** | GitHub Pages subpath (`https://anrgusc.github.io/cLEANsheet/`, Vite `base: '/cLEANsheet/'`). Custom domain deferred. |
+| **Companion Reference Repo** | Port exact patterns, exclusion heuristics, and regression tests from [`ANRGUSC/lean-engineering-study`](https://github.com/ANRGUSC/lean-engineering-study). |
+| **arXiv ID Lookup (v1)** | Deploy a **tiny stateless Cloudflare Worker** (`cloudflare-worker/`) in v1 for one-click arXiv ID fetching (CORS locked to `https://anrgusc.github.io`, zero logging), with graceful fallback to in-repo `.tex` auto-detection and client-side `.tex`/`.tar.gz` dropzone whenever the Worker is unconfigured. Reuse the same Worker in v2 as the gated clean-room verifier dispatcher. |
+| **Rubric Edge Case #1 (Zero-Dep Core Repos)** | **Waive missing `lake-manifest.json`** when `lakefile.*` declares zero external `require` dependencies (zero-dependency Lean 4 Core models). |
+| **Rubric Edge Case #2 (Intentional Disclosed Axioms)** | Custom `axiom` declarations isolated in a dedicated `Axioms.lean` **and** explicitly disclosed in `README.md` trigger **`Warn` (capped at Silver)** rather than `Fail` (Bronze). Undisclosed or scattered custom axioms remain `Fail` (Bronze). |
+| **v2 Abuse & Billing Controls** | Run free public `ubuntu-latest` runners (`$0/min`) gated by the Cloudflare Worker (**execute:** GitHub OAuth / reviewer passcodes, v1 static pre-gate `≤ 15k` LoC, permanent SHA dedup cache, `max-parallel: 2` + `30–50`/day cap, `--network=none` + `15 min` timeout + `retention-days: 1`, plus **Reviewer Fork Runner** fallback `<reviewer>/cleansheet-runner`). **Defer:** migrating verifier to a separate GitHub org until volume or concurrency warrants it. |
+
+---
+
+## 2. Phase Overview
+
+```mermaid
+flowchart LR
+    M0["M0: Repo Bootstrap &<br/>GitHub Pages CI"] --> M1["M1: Pure Static Engine<br/>(src/core + Parity Suite)"]
+    M1 --> M2["M2: GitHub & arXiv Ingestion<br/>(src/github + CF Worker)"]
+    M2 --> M3["M3: Vanilla TS Web UI<br/>(src/ui + Web Worker)"]
+    M3 --> M4["M4: Benchmark Validation &<br/>v1.0.0 Launch"]
+    M4 -.->|"v1 Shipped"| M5["M5 (v2): Clean-Room CLI,<br/>Gated Pool & Fork Fallback"]
+```
+
+---
+
+## 3. Detailed v1 Execution Plan (Milestones M0–M4)
+
+### M0 — Repository Bootstrap & Continuous Pages Deploy
+**Goal:** Establish a fast, minimal TypeScript toolchain and verify automated deployment to `https://anrgusc.github.io/cLEANsheet/` on day one.
+
+**Deliverables:**
+- `package.json` (standard `npm`, scripts: `dev`, `build`, `typecheck`, `test`, `test:e2e`, `lint`)
+- `tsconfig.json` (`strict: true`, `noUncheckedIndexedAccess: true`, ES2022 target)
+- `vite.config.ts` (`base: '/cLEANsheet/'`, module Web Worker support)
+- `vitest.config.ts`, `playwright.config.ts`, minimal ESLint config
+- `index.html` with strict Content Security Policy (`default-src 'self'`, `connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://*.workers.dev`)
+- `src/core/metadata.ts` (single constant file holding tool version, rubric version `1.0.0`, citation BibTeX, and placeholder `arXiv:XXXX.XXXXX` for easy 1-line updates)
+- `.github/ISSUE_TEMPLATE/bug-report.yml` (structured GitHub Issue Form for tool failures & false-positive reports)
+- `.github/workflows/ci.yml` (typecheck + Vitest + Vite build on PRs/pushes)
+- `.github/workflows/deploy-pages.yml` (build + `actions/deploy-pages@v4` on `main`)
+
+**Exit Criteria:**
+- `npm run typecheck && npm test && npm run build` passes cleanly.
+- Placeholder landing shell deploys live to `https://anrgusc.github.io/cLEANsheet/`.
+
+---
+
+### M1 — Pure Static Analysis Engine (`src/core/`) & Parity Suite
+**Goal:** Port and test the entire deterministic analysis engine with 100% behavioral parity against `ANRGUSC/lean-engineering-study` and zero DOM/Node dependencies.
+
+**Tasks:**
+1. **Domain Types & Schema (`src/core/types.ts`):**
+   - Define `RepoSnapshot`, `ScopedWorkspace`, `ExtractedSignals`, and `ScorecardReportV1` (`cleansheet-report.v1`).
+2. **Line-Preserving Lexers (`src/core/lexer/`):**
+   - `lean.ts`: Single-pass finite-state comment stripper (`--`, nested `/- ... -/`, string literals, char literals, `«...»` escaped identifiers) replacing comments with spaces while preserving `\n` verbatim; binary-search `indexToLine()`.
+   - `latex.ts`: Unescaped `%` comment stripper preserving line numbers.
+3. **Scope & Exclusion Filter (`src/core/scope/`):**
+   - Port vendored/build/scratch exclusions from `ANRGUSC/lean-engineering-study/scripts/analyze_phase_c1_15cat.py` (`.git/`, `.lake/`, `lake-packages/`, `build/`, `vendor/`, `third_party/`, `scratch/`, `logs/`, etc.).
+   - Implement `subdir` scoping: restrict `.lean` grading to `subdir` while walking upward to resolve `lean-toolchain`, `lakefile.*`, `lake-manifest.json`, `README*`, `LICENSE*`, and `.github/workflows/*`.
+   - Track owned LoC and excluded LoC separately.
+4. **Six Deterministic Scanners (`src/core/scanners/`):**
+   - Port `src/patterns.py` and `src/profile_artifacts.py` from `ANRGUSC/lean-engineering-study`:
+     - `lean-soundness.ts` (Category 1): `sorry`, tactic `admit` (guarding TrustBound `| admit`), `axiom`, `native_decide`, `Lean.ofReduceBool`, `ofReduceNat`, `Lean.trustCompiler`, `#print axioms` / `Lean.collectAxioms`, dedicated `Axioms.lean` check.
+     - `lean-meta.ts` (Category 2): `unsafe`, `@[implemented_by]`, top-level `#eval`, `notation`/`macro`/`macro_rules`/`elab`/`syntax`, P4 `Challenge.lean`/`Solution.lean`/`Spec.lean` detection.
+     - `packaging.ts` (Category 3): `lean-toolchain` validation (`TOOLCHAIN_RE`), `lakefile.toml` (via `smol-toml`) & comment-stripped `lakefile.lean` scanning for external `require`s and `../` relative paths, `lake-manifest.json` pinned `rev` check (with zero-dependency waiver), `.github/workflows/*` CI audit scanner.
+     - `semantics.ts` (Category 4): `import Mathlib` coverage, `def`/`structure`/`class` vs. `theorem`/`lemma` counts, non-vacuity witnesses (`example ... ∃`), paradigm detection (`P1` / `P3` / `P4`), and **Zero-Mathlib Operational Model Guard**.
+     - `scale.ts` (Category 5): Paper-owned non-empty LoC, file/theorem averages, compact `<250`-line spec module detection, `>15k` compact ceiling & `>20k` Mode #10 bloat thresholds.
+     - `provenance.ts` & `latex.ts` (Category 6): README correspondence table, scope/limitations section, `LICENSE`, AI-disclosure keywords; LaTeX blueprint macros (`\inputleannode`, `\leanok`, `\uses`), theorem/lemma/proposition counts, AI-disclosure parity.
+5. **Rubric Evaluator & Remediation Engine (`src/core/rubric/`, `src/core/remediation/`, `src/core/export/`):**
+   - Declarative `RUBRIC_V1` rules with the two locked-in edge cases (zero-dep `lake-manifest.json` waiver; README-disclosed `Axioms.lean` capped at Silver).
+   - Priority-ordered (`P0` → `P1` → `P2`) remediation generator with parameterized copyable templates (`lean-toolchain`, `Audit.lean`, `.github/workflows/lean-ci.yml`, non-vacuity `example`, README correspondence table).
+   - Deterministic `cleansheet-report.v1.json`, Markdown summary report, Shields.io static badge, canonical permalink, and **pre-filled GitHub Issue URL builder (`issue-link.ts`)** (strictly redacting PATs and private/local file contents, with safe URL-length truncation).
+6. **Parity & Fixture Test Suite (`test/parity/`, `test/fixtures/`):**
+   - Port all test cases from `ANRGUSC/lean-engineering-study/tests/test_patterns.py`.
+   - Build 6 golden `RepoSnapshot` fixtures (Gold P4, Silver P1 bloated, Silver disclosed `Axioms.lean`, Bronze Mode #12 broken `../`, Bronze live `sorry`/`native_decide`, Zero-Mathlib operational model without `lake-manifest.json`, and monorepo with `subdir` + vendored noise).
+
+**Exit Criteria:**
+- 100% pass rate across ported parity tests and golden repo fixtures.
+- Verified zero DOM or Node `fs` imports inside `src/core/` (enforced via ESLint rule / tsconfig).
+
+---
+
+### M2 — GitHub & arXiv Ingestion Layer (`src/github/` + `cloudflare-worker/`)
+**Goal:** Fetch any public GitHub Lean 4 repository cleanly within browser rate limits and memory budgets, plus enable one-click arXiv ID fetching via the stateless Cloudflare Worker.
+
+**Tasks:**
+1. **URL Parser (`src/github/url-parser.ts`):**
+   - Handle `owner/repo`, `https://github.com/owner/repo`, `.git` suffix, and `.../tree/<ref>/<subdir>` (including branch names containing `/`).
+2. **Hybrid GitHub Fetcher (`src/github/client.ts`):**
+   - 2–3 REST API calls per scan: repo metadata, ref → 40-char immutable SHA, and `git/trees/{sha}?recursive=1` (with non-recursive subtree walk fallback when `truncated: true`).
+   - Parallel raw file fetching from `raw.githubusercontent.com/{owner}/{repo}/{sha}/{path}` (concurrency pool = 10, `AbortSignal`, retry/backoff, `0` REST quota).
+   - Authenticated PAT mode (transient in-memory only) using batched GraphQL/REST queries for private repos or 5,000 req/hr limit.
+   - Friendly error states for `404` (private/missing repo), `403` rate limit (displaying reset countdown + optional PAT input), and network failures.
+3. **Pre-Download Budget Guardrails (`src/github/budget.ts`):**
+   - Apply `src/core/scope/` exclusions on the tree manifest *before* downloading bodies.
+   - Enforce soft cap (`400` `.lean` files / `20 MB`) and hard cap (`1,000` files / `50 MB`).
+   - When exceeded without a `subdir`, rank candidate Lean package subdirectories (presence of `lakefile.*`/`lean-toolchain` + `.lean` file count) for the interactive Subdirectory Picker.
+4. **Immutable SHA Cache (`src/github/cache.ts`):**
+   - Cache fetched file bodies in IndexedDB (LRU cap ~50 MB) keyed by `(owner, repo, sha, path)`.
+5. **Companion `.tex` & arXiv Ingestion (`src/github/arxiv.ts` + `cloudflare-worker/`):**
+   - Auto-detect in-repo `.tex` files and `blueprint/src/`.
+   - Client-side `.tex` / `.tar.gz` dropzone extractor via `fflate`.
+   - Build and deploy tiny `cloudflare-worker/src/index.ts` (`GET /arxiv/:id`): strict `ARXIV_ID_RE`, CORS restricted to `https://anrgusc.github.io` (+ `localhost` in dev), max body size limit, rate-limited per IP, zero request logging. Gracefully disable one-click arXiv fetch with a helpful dropzone link if `VITE_WORKER_URL` is unset.
+
+**Exit Criteria:**
+- Unit/integration tests verify `≤ 3` REST calls on a mocked 150-file public repo, truncated tree handling, monorepo subdir suggestion, and rate-limit error recovery.
+- Cloudflare Worker fetches and parses a real public arXiv paper end-to-end with CORS verified.
+
+---
+
+### M3 — Clean, Framework-Free Web UI (`src/ui/` + `src/worker/`)
+**Goal:** Deliver a crisp, fast, 30-second-legible executive scorecard in Vanilla TypeScript + modern CSS with zero main-thread jank.
+
+**Tasks:**
+1. **Off-Thread Web Worker (`src/worker/scan.worker.ts`):**
+   - Run `src/github/` fetch + `src/core/` analysis off the main thread with typed progress messages (`Resolving commit SHA` → `Listing files` → `Fetching N/M files` → `Evaluating 6 categories`) and instant cancellation.
+2. **Input Bar & URL State Sync (`src/ui/components/input-form.ts`):**
+   - Single prominent GitHub URL box (auto-extracting pasted `tree/<ref>/<subdir>` links), collapsible "Advanced" row (`ref`, `subdir`, companion `.tex` path or arXiv ID, local `.tex`/`.tar.gz` dropzone, transient in-memory PAT).
+   - Auto-run scan when `?repo=...` is present in the URL; canonicalize URL via `history.replaceState` to the resolved 40-char commit SHA.
+3. **Subdirectory Picker Modal (`src/ui/components/subdir-picker.ts`):**
+   - Shown automatically when a monorepo exceeds browser fetch budgets, displaying ranked candidate directories with `.lean` counts and one-click selection.
+4. **Executive Scorecard Dashboard (`src/ui/components/scorecard.ts`):**
+   - **Header Banner:** Tier badge (`Gold` / `Silver` / `Bronze` — *Static Hygiene*), `owner/repo@<short-sha>`, `subdir`, pinned `lean-toolchain`, paper-owned LoC (+ excluded LoC footnote), theorem count, authoring paradigm (`P1`/`P3`/`P4`), and zero-Mathlib operational-model note when triggered.
+   - **6-Row Grading Matrix:** Compact `Pass` / `Warn` / `Fail` pills, summary counts, and expandable drawers showing exact trimmed snippets and clickable GitHub `file:line` permalinks (rendered strictly as text—never `innerHTML` on untrusted repo content).
+5. **"Path to a cLEANsheet" Action Plan (`src/ui/components/action-plan.ts`):**
+   - Priority-grouped next steps (`P0` blockers → `P1` Gold unlockers → `P2` polish) with one-click Copy buttons on parameterized templates.
+6. **Export Bar, Issue Reporting & Honest Trust-Boundary Footer (`src/ui/components/export-bar.ts`):**
+   - One-click **Copy Permalink**, **Copy README Badge** (Shields.io static badge linked to pinned permalink), **Download JSON** (`cleansheet-report.v1.json`), **Copy Markdown Summary**, **Print / Save PDF**, and **Report Bug / False Positive** (pre-filled GitHub Issue link on `ANRGUSC/cLEANsheet/issues/new`, also surfaced on scan error banners and per-finding `file:line` drawers with a "Copy Sanitized Debug Info" fallback).
+   - Explicit v1 trust-boundary footer citing Moeller & Krishnamachari (2026) (`src/core/metadata.ts`).
+7. **Visual Polish & Styling (`src/ui/styles/`):**
+   - Clean, refined academic dashboard aesthetic (high-contrast typography, light/dark support via `prefers-color-scheme` + toggle, responsive mobile layout, `@media print` stylesheet).
+8. **Playwright E2E Suite (`test/e2e/`):**
+   - Mocked GitHub + Worker routes testing permalink load, SHA canonicalization, subdir picker flow, rate-limit UX, copy/download exports, XSS safety, and zero unauthorized external requests.
+
+**Exit Criteria:**
+- All Vitest + Playwright tests pass in CI.
+- Production bundle stays lightweight (`< 40 KB` gzipped JS/CSS excluding `fflate`/`smol-toml`) and Lighthouse Accessibility/Best Practices ≥ 95.
+
+---
+
+### M4 — Benchmark Validation & v1.0.0 Launch
+**Goal:** Validate v1 against real repositories from the survey paper before public release.
+
+**Tasks:**
+1. Run live audits via the deployed GitHub Pages build against a representative sample of repositories from `ANRGUSC/lean-engineering-study` (covering Gold P4, Silver P1 bloated, Bronze Mode #12 packaging failures, Bronze `sorry`/`native_decide`, zero-Mathlib operational models, and multi-paper monorepos).
+2. Cross-check v1 UI counts and tiers against the survey's published ground-truth classifications; fix any parser edge cases and lock them in as permanent regression tests in `test/parity/`.
+3. Finalize `README.md` with quickstart, live demo link, local dev instructions, and citation block; tag `v1.0.0`.
+
+**Exit Criteria:**
+- Exact tier & static red-flag agreement on the survey's compact benchmark set.
+- `v1.0.0` live and verified at `https://anrgusc.github.io/cLEANsheet/`.
+
+---
+
+## 4. Detailed v2 Execution Plan (Post-v1: Milestone M5)
+
+### M5 — Dynamic Clean-Room Verification (`v2/` + Extended Cloudflare Worker)
+**Goal:** Upgrade `cLEANsheet Static Gold` → **`cLEANsheet Verified Gold`** via offline clean-room kernel execution with `$0` ANRG compute cost and one-click reviewer ergonomics.
+
+**Tasks:**
+1. **Clean-Room Sandbox & CLI (`v2/cli/`, `v2/sandbox/`):**
+   - Port `sandbox/check_axioms.lean`, `sandbox/Dockerfile`, and two-phase runner (`Phase A` host cache prep + `Phase B` `--network=none`, `--user=65534:65534`, `--cap-drop=ALL`, `--pids-limit=256`, `timeout-minutes: 15`) from `ANRGUSC/lean-engineering-study`.
+   - Reuse `src/core/` directly inside the CLI for combined static + dynamic `cleansheet-dynamic.v2.json` output.
+   - Publish minimal base container image as a public package on `ghcr.io` (`$0` storage/bandwidth).
+2. **Reusable GitHub Workflow & Sigstore Attestations (`.github/workflows/verify.yml`):**
+   - Standard `ubuntu-latest` runners only (`$0/min` on public repo), `max-parallel: 2`, `timeout-minutes: 15`, `retention-days: 1` on tiny JSON artifacts (`~5 KB`).
+   - Sign `cleansheet-dynamic.v2.json` via `actions/attest-build-provenance` (GitHub OIDC + Sigstore).
+3. **Extend Cloudflare Worker Gatekeeper (`cloudflare-worker/`):**
+   - Add `/verify` dispatch endpoint enforcing:
+     - GitHub OAuth login (rejecting accounts `< 30 days` old) **or** conference/journal reviewer passcodes
+     - Per-user daily quota (`3`/day) + hard global daily cap (`30–50`/day)
+     - **v1 Static Pre-Gate** (official `lean-toolchain`, valid `lakefile.*`, zero live `sorry`/`admit`/`native_decide`, `≤ 15k` owned LoC)
+     - **Permanent SHA-Keyed Cache** (Cloudflare KV/R2 or public results branch) so every commit is built at most once.
+4. **Reviewer Fork Runner Fallback (`cleansheet-runner` template):**
+   - Publish minimal public template repo for 1-click reviewer forking (`<reviewer>/cleansheet-runner`), wired into the UI whenever daily pool caps or the `15k` LoC compact ceiling are hit.
+5. **Frontend v2 Bridge (`src/github/dynamic-bridge.ts` + UI panel):**
+   - Auto-detect cached verifications or Sigstore provenance (`job_workflow_ref` matching `ANRGUSC/cLEANsheet/.github/workflows/verify.yml@v2` + `runner_environment === "github-hosted"`) to display **`cLEANsheet Verified Gold`** (and label local CLI uploads / unverified runs honestly as **`Self-Reported Dynamic Result`**).
+6. **Deferred Trigger:**
+   - Track weekly build counts & org Actions concurrency; migrate the verifier workflow to a separate GitHub org (`cleansheet-verify`) only if volume or concurrency warrants isolation from `ANRGUSC`.
+
+---
+
+## 5. Pre-Launch Operational Checklist (Action Items Along the Way)
+
+These lightweight setup items don't block starting M0/M1, and can be knocked out right when needed:
+
+- [ ] **M0:** Enable GitHub Pages in `ANRGUSC/cLEANsheet` repo settings (**Settings → Pages → Source: GitHub Actions**).
+- [ ] **M1:** Confirm `https://github.com/ANRGUSC/lean-engineering-study` is accessible (or provide local clone path) so we can pull `src/patterns.py`, `tests/test_patterns.py`, `src/profile_artifacts.py`, and `scripts/analyze_phase_c1_15cat.py` directly for 100% parity.
+- [ ] **M2:** Provision a free Cloudflare account (`*.workers.dev`) and deploy `cloudflare-worker/` (set `VITE_WORKER_URL` as a GitHub Actions repository variable).
+- [ ] **M4:** Replace placeholder `arXiv:XXXX.XXXXX` in `src/core/metadata.ts` and `docs/product-description.md` once the companion paper's arXiv ID is assigned.
+- [ ] **M5 (v2):** Register a minimal GitHub App (scoped solely to `actions:write` on `cLEANsheet`) and OAuth client for the Cloudflare Worker's gated `/verify` endpoint.
