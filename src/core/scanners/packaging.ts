@@ -1,0 +1,358 @@
+import { parse as parseToml } from 'smol-toml';
+import { buildLineIndex, offsetToLine, stripLeanComments } from '../lexer/lean';
+import { dirnamePosix, normalizePosixPath } from '../scope';
+import type { PackagingSignals, RelativeDepHit, RepoSnapshot, ScopedWorkspace } from '../types';
+
+/**
+ * Matches official pinned Lean 4 release toolchains (from survey sandbox/run_sandbox_audit.py).
+ */
+export const TOOLCHAIN_RE = /^leanprover\/lean4:v4\.\d+\.\d+(?:-rc\d+)?$/;
+export const TOOLCHAIN_BARE_V4_RE = /^v4\.\d+\.\d+(?:-rc\d+)?$/;
+export const TOOLCHAIN_NIGHTLY_RE = /^leanprover\/lean4-nightly:nightly-\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * CI keywords ported directly from ANRGUSC/lean-engineering-study/src/profile_artifacts.py
+ * plus `lean4checker` and `collectAxioms`.
+ */
+export const CI_AUDIT_KEYWORDS = [
+  'lake build',
+  'comparator',
+  '--paranoid',
+  'leanchecker',
+  'lean4checker',
+  'nanoda',
+  'print axioms',
+  'collectAxioms',
+  'axle',
+  'SafeVerify',
+  'leanblueprint',
+] as const;
+
+const CI_STRONG_AUDIT_SIGNALS = new Set([
+  'comparator',
+  '--paranoid',
+  'leanchecker',
+  'lean4checker',
+  'nanoda',
+  'print axioms',
+  'collectAxioms',
+  'SafeVerify',
+]);
+
+/**
+ * Resolves a relative dependency path against `baseDir` inside the repository.
+ * Returns `{ escapesRepoRoot, resolvedPath }`.
+ */
+export function resolveRepoRelativePath(
+  baseDir: string,
+  depPath: string,
+): { escapesRepoRoot: boolean; resolvedPath: string } {
+  const normDep = depPath.replace(/\\/g, '/').trim();
+  // Absolute host path (e.g. `/Users/...` or `C:/...`) always escapes repo root
+  if (normDep.startsWith('/') || /^[A-Za-z]:\//.test(normDep)) {
+    return { escapesRepoRoot: true, resolvedPath: normDep };
+  }
+
+  const stack = baseDir ? normalizePosixPath(baseDir).split('/').filter(Boolean) : [];
+  for (const seg of normDep.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
+      if (stack.length === 0) {
+        return { escapesRepoRoot: true, resolvedPath: normDep };
+      }
+      stack.pop();
+    } else {
+      stack.push(seg);
+    }
+  }
+  return { escapesRepoRoot: false, resolvedPath: stack.join('/') };
+}
+
+function pathExistsInTree(allPaths: string[], resolvedDir: string): boolean {
+  if (!resolvedDir) return true; // repo root always exists
+  const prefix = `${resolvedDir}/`;
+  return allPaths.some((p) => p === resolvedDir || p.startsWith(prefix));
+}
+
+function classifyRelativeDep(
+  sourcePath: string,
+  depPath: string,
+  allPaths: string[],
+  line?: number,
+): RelativeDepHit {
+  const baseDir = dirnamePosix(sourcePath);
+  const { escapesRepoRoot, resolvedPath } = resolveRepoRelativePath(baseDir, depPath);
+  const missingInTree = escapesRepoRoot ? true : !pathExistsInTree(allPaths, resolvedPath);
+  return {
+    sourcePath,
+    depPath,
+    line,
+    escapesRepoRoot,
+    missingInTree,
+  };
+}
+
+function parseLakefileToml(
+  content: string,
+  lakefilePath: string,
+  allPaths: string[],
+): {
+  declaredLibRoots: string[];
+  hasExternalRequires: boolean;
+  relDeps: RelativeDepHit[];
+} {
+  const declaredLibRoots: string[] = [];
+  let hasExternalRequires = false;
+  const relDeps: RelativeDepHit[] = [];
+
+  try {
+    const doc = parseToml(content) as Record<string, unknown>;
+
+    // Extract [[lean_lib]] declarations
+    const libs = doc['lean_lib'];
+    if (Array.isArray(libs)) {
+      for (const lib of libs) {
+        if (lib && typeof lib === 'object') {
+          const obj = lib as Record<string, unknown>;
+          if (typeof obj['name'] === 'string' && obj['name'].trim()) {
+            declaredLibRoots.push(obj['name'].trim());
+          }
+          if (typeof obj['srcDir'] === 'string' && obj['srcDir'].trim()) {
+            declaredLibRoots.push(normalizePosixPath(obj['srcDir'].trim()));
+          }
+        }
+      }
+    }
+
+    // Extract [[require]] declarations
+    const requires = doc['require'];
+    if (Array.isArray(requires)) {
+      for (const req of requires) {
+        if (!req || typeof req !== 'object') continue;
+        const obj = req as Record<string, unknown>;
+        if (typeof obj['path'] === 'string' && obj['path'].trim()) {
+          const depPath = obj['path'].trim();
+          const hit = classifyRelativeDep(lakefilePath, depPath, allPaths);
+          relDeps.push(hit);
+          if (hit.escapesRepoRoot) {
+            hasExternalRequires = true;
+          }
+        } else {
+          // Git or Reservoir dependency
+          hasExternalRequires = true;
+        }
+      }
+    }
+  } catch {
+    // Fallback regex scan if lakefile.toml has syntax errors
+    if (/\[\[require\]\]/.test(content)) {
+      hasExternalRequires = true;
+    }
+    const pathRe = /\bpath\s*=\s*"([^"]+)"/g;
+    const lineStarts = buildLineIndex(content);
+    let m: RegExpExecArray | null;
+    while ((m = pathRe.exec(content)) !== null) {
+      const depPath = m[1]!;
+      relDeps.push(
+        classifyRelativeDep(lakefilePath, depPath, allPaths, offsetToLine(lineStarts, m.index)),
+      );
+    }
+  }
+
+  return {
+    declaredLibRoots: Array.from(new Set(declaredLibRoots)),
+    hasExternalRequires,
+    relDeps,
+  };
+}
+
+function parseLakefileLean(
+  content: string,
+  lakefilePath: string,
+  allPaths: string[],
+): {
+  declaredLibRoots: string[];
+  hasExternalRequires: boolean;
+  relDeps: RelativeDepHit[];
+} {
+  // Keep strings intact so we can inspect `from "..."` paths while stripping comments
+  const noComments = stripLeanComments(content, { stripStrings: false });
+  const lineStarts = buildLineIndex(noComments);
+
+  const declaredLibRoots: string[] = [];
+  const libRe = /\blean_lib\s+«?([A-Za-z0-9_.-]+)»?/g;
+  let m: RegExpExecArray | null;
+  while ((m = libRe.exec(noComments)) !== null) {
+    if (m[1]) declaredLibRoots.push(m[1]);
+  }
+
+  const relDeps: RelativeDepHit[] = [];
+  let hasExternalRequires = false;
+
+  // Detect `require <name> from "..."` (local path) vs `require <name> from git "..."`
+  const requireLineRe =
+    /^\s*require\s+[A-Za-z0-9_«».-]+(?:\s+from\s+(git\s+)?"([^"]+)")?/gm;
+  while ((m = requireLineRe.exec(noComments)) !== null) {
+    const isGit = Boolean(m[1]);
+    const quoted = m[2];
+    if (isGit || !quoted) {
+      hasExternalRequires = true;
+    } else {
+      const hit = classifyRelativeDep(
+        lakefilePath,
+        quoted,
+        allPaths,
+        offsetToLine(lineStarts, m.index),
+      );
+      relDeps.push(hit);
+      if (hit.escapesRepoRoot) {
+        hasExternalRequires = true;
+      }
+    }
+  }
+
+  // Also catch explicit `path := "../..."` or `from "../..."` even across multi-line requires
+  const escapedRelRe = /\b(?:from|path\s*:=)\s*"(\.\.[^"]*)"/g;
+  while ((m = escapedRelRe.exec(noComments)) !== null) {
+    const depPath = m[1]!;
+    const line = offsetToLine(lineStarts, m.index);
+    if (!relDeps.some((r) => r.depPath === depPath && r.line === line)) {
+      relDeps.push(classifyRelativeDep(lakefilePath, depPath, allPaths, line));
+      hasExternalRequires = true;
+    }
+  }
+
+  return {
+    declaredLibRoots: Array.from(new Set(declaredLibRoots)),
+    hasExternalRequires,
+    relDeps,
+  };
+}
+
+/**
+ * Extracts Category 3 (Build Reproducibility & Packaging) signals from
+ * `lean-toolchain`, `lakefile.*`, `lake-manifest.json`, and CI workflows.
+ */
+export function scanPackaging(
+  snapshot: RepoSnapshot,
+  workspace: ScopedWorkspace,
+): PackagingSignals {
+  const allPaths = snapshot.allPaths.map(normalizePosixPath);
+
+  // 1. lean-toolchain
+  const hasLeanToolchain = Boolean(workspace.leanToolchainPath);
+  const leanToolchainRaw = workspace.leanToolchainPath
+    ? (snapshot.files[workspace.leanToolchainPath] ?? '').trim().split(/\r?\n/)[0]?.trim()
+    : undefined;
+
+  const leanToolchainIsNightly = Boolean(
+    leanToolchainRaw && TOOLCHAIN_NIGHTLY_RE.test(leanToolchainRaw),
+  );
+  const leanToolchainValid = Boolean(
+    leanToolchainRaw &&
+      (TOOLCHAIN_RE.test(leanToolchainRaw) || TOOLCHAIN_BARE_V4_RE.test(leanToolchainRaw)),
+  );
+
+  // 2. lakefile.toml / lakefile.lean
+  const hasLakefile = Boolean(workspace.lakefilePath);
+  const lakefileKind = workspace.lakefilePath?.endsWith('.toml')
+    ? 'toml'
+    : workspace.lakefilePath?.endsWith('.lean')
+      ? 'lean'
+      : undefined;
+
+  let declaredLibRoots: string[] = [];
+  let hasExternalRequires = false;
+  const allRelDeps: RelativeDepHit[] = [];
+
+  if (workspace.lakefilePath && snapshot.files[workspace.lakefilePath] !== undefined) {
+    const lakeContent = snapshot.files[workspace.lakefilePath]!;
+    const parsed =
+      lakefileKind === 'toml'
+        ? parseLakefileToml(lakeContent, workspace.lakefilePath, allPaths)
+        : parseLakefileLean(lakeContent, workspace.lakefilePath, allPaths);
+    declaredLibRoots = parsed.declaredLibRoots;
+    hasExternalRequires = parsed.hasExternalRequires;
+    allRelDeps.push(...parsed.relDeps);
+  }
+
+  // 3. lake-manifest.json
+  const hasLakeManifest = Boolean(workspace.lakeManifestPath);
+  let lakeManifestValidJson = false;
+  let lakeManifestHasUnpinnedRev = false;
+
+  if (workspace.lakeManifestPath && snapshot.files[workspace.lakeManifestPath] !== undefined) {
+    try {
+      const manifest = JSON.parse(snapshot.files[workspace.lakeManifestPath]!) as Record<
+        string,
+        unknown
+      >;
+      lakeManifestValidJson = true;
+      const pkgs = manifest['packages'];
+      if (Array.isArray(pkgs)) {
+        for (const pkg of pkgs) {
+          if (!pkg || typeof pkg !== 'object') continue;
+          const obj = pkg as Record<string, unknown>;
+          const pkgType = obj['type'];
+          if (pkgType === 'path' && typeof obj['dir'] === 'string') {
+            allRelDeps.push(
+              classifyRelativeDep(workspace.lakeManifestPath, obj['dir'], allPaths),
+            );
+          } else if (pkgType === 'git') {
+            const rev = obj['rev'];
+            if (typeof rev !== 'string' || !/^[0-9a-f]{40}$/i.test(rev.trim())) {
+              lakeManifestHasUnpinnedRev = true;
+            }
+          }
+        }
+      }
+    } catch {
+      lakeManifestValidJson = false;
+    }
+  }
+
+  // Locked-in decision: waive missing lake-manifest.json for zero-dependency Lean 4 Core repos
+  const lakeManifestWaivedZeroDep =
+    !hasLakeManifest && hasLakefile && !hasExternalRequires;
+
+  const escapingOrMissingRelativeDeps = allRelDeps.filter(
+    (d) => d.escapesRepoRoot || d.missingInTree,
+  );
+  const internalRelativeDeps = allRelDeps.filter(
+    (d) => !d.escapesRepoRoot && !d.missingInTree,
+  );
+
+  // 4. CI workflow scanning
+  const ciSignalSet = new Set<string>();
+  for (const wfPath of workspace.ciWorkflowPaths) {
+    const wfTxt = (snapshot.files[wfPath] ?? '').toLowerCase();
+    for (const kw of CI_AUDIT_KEYWORDS) {
+      if (wfTxt.includes(kw.toLowerCase())) {
+        ciSignalSet.add(kw);
+      }
+    }
+  }
+  const ciSignals = Array.from(ciSignalSet).sort();
+  const hasCiBuild = ciSignalSet.has('lake build');
+  const hasCiAuditCheck = ciSignals.some((s) => CI_STRONG_AUDIT_SIGNALS.has(s));
+
+  return {
+    hasLeanToolchain,
+    leanToolchainRaw,
+    leanToolchainValid,
+    leanToolchainIsNightly,
+    hasLakefile,
+    lakefileKind,
+    declaredLibRoots,
+    hasExternalRequires,
+    hasLakeManifest,
+    lakeManifestValidJson,
+    lakeManifestHasUnpinnedRev,
+    lakeManifestWaivedZeroDep,
+    escapingOrMissingRelativeDeps,
+    internalRelativeDeps,
+    ciSignals,
+    hasCiBuild,
+    hasCiAuditCheck,
+  };
+}
