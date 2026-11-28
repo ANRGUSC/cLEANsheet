@@ -65,7 +65,8 @@ cLEANsheet/
 ├── docs/
 │   ├── product-description.md
 │   ├── architecture.md
-│   └── implementation-plan.md
+│   ├── implementation-plan.md
+│   └── premortem.md
 ├── src/
 │   ├── core/                        # Pure TS analysis engine (zero DOM/Node deps)
 │   │   ├── lexer/                   # Line-preserving Lean 4 & LaTeX comment strippers
@@ -253,8 +254,8 @@ All grading thresholds are centralized in a declarative, versioned configuration
 | # | Category | `Fail` Triggers | `Warn` Triggers (if no `Fail`) | `Pass` |
 | :-: | :--- | :--- | :--- | :--- |
 | **1** | **Soundness & TCB** | Any `sorry`, tactic `admit`, `native_decide`, `ofReduceBool`/`ofReduceNat`, `trustCompiler`, or undisclosed custom `axiom` in owned proof modules; or `0` `.lean` files found | Intentional custom `axiom` isolated in dedicated `Axioms.lean` *and* disclosed in README (caps overall tier at **Silver**); **or** zero author-supplied `#print axioms` / `collectAxioms` audit evidence | Zero soundness bypasses **and** explicit axiom audit script or CI check |
-| **2** | **Metaprogramming & Spec** | Any `unsafe` or `@[implemented_by]` in proof modules | Compile-time `#eval` in proof modules, or custom `macro`/`elab`/`syntax`/`notation` overrides without spec separation | Clean proof modules (bonus: P4 pinned spec / `comparator` detected) |
-| **3** | **Build & Packaging** | Missing `lean-toolchain` **or** missing `lakefile.*` **or** unbundled `../` relative path dependency | Missing `lake-manifest.json` *(waived when `lakefile.*` declares zero external `require`s, i.e., zero-dependency Lean 4 Core repos)*, unpinned/non-standard toolchain string, or no CI workflow executing `lake build` | Valid `lean-toolchain` + `lakefile.*` + `lake-manifest.json` (or zero-dep waiver) + automated build/check CI |
+| **2** | **Metaprogramming & Spec** | Any `unsafe` or `@[implemented_by]` in proof modules | Compile-time `#eval` in proof modules, or high-risk `macro_rules`/`elab`/`syntax` overrides without spec separation *(benign `local`/`scoped notation` is surfaced as informational and does not block Gold)* | Clean proof modules (bonus: P4 pinned spec / `comparator` detected) |
+| **3** | **Build & Packaging** | Missing `lean-toolchain` **or** missing `lakefile.*` **or** unbundled relative path dependency escaping the repository root (`../outside`) or pointing to a missing path | Missing `lake-manifest.json` *(waived when `lakefile.*` declares zero external `require`s, i.e., zero-dependency Lean 4 Core repos)*, unpinned/non-standard toolchain string, or no CI workflow executing `lake build` | Valid `lean-toolchain` + `lakefile.*` + `lake-manifest.json` (or zero-dep waiver) + automated build/check CI |
 | **4** | **Semantic Grounding** | *(Never hard-fails statically; Layer A requires human audit)* | Missing non-vacuity witnesses (`example : ∃ ...`), post-hoc **P1** paradigm without blueprint/spec lock, or high custom-def ratio when using Mathlib | Anchored definitions (or zero-Mathlib operational model noted) + non-vacuity witnesses + P3/P4 signals |
 | **5** | **Scale & Modularity** | *(Never hard-fails on size alone)* | Paper-owned LoC `> 20,000` (Mode #10 bloat) or `> 15,000` without a compact `<250`-line spec/statement summary module, or monolithic single-file dump `> 3,000` LoC | Compact/modular layout (or large codebase with isolated human-readable spec file) |
 | **6** | **Provenance & Alignment** | *(Never hard-fails statically)* | Missing README theorem correspondence table, missing `LICENSE`, missing AI-disclosure note, or significant `.tex` ↔ Lean theorem count gap when manuscript is supplied | Correspondence table + scope/AI disclosure + license (+ blueprint/theorem parity when `.tex` provided) |
@@ -403,7 +404,7 @@ Parsing thousands of lines of Lean 4 and scanning dozens of files on the UI thre
   - `script-src 'self'` (no `unsafe-inline`, no `eval`)
   - `connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://*.workers.dev`
   - `img-src 'self' data: https://img.shields.io`
-- **XSS Prevention:** Never render raw repository `README.md`, `.lean`, or `.tex` content as HTML. Render code snippets as plain text inside `<code>` elements, and validate all generated links strictly against `https://github.com/...` before binding `href`.
+- **XSS Prevention:** Build UI elements strictly through a ~30-line `h(tag, props, ...children)` helper using `document.createElement` + `textContent`, enforced by an ESLint rule banning `.innerHTML`, `.outerHTML`, and `insertAdjacentHTML`. Validate all generated links strictly against `https://github.com/...` before binding `href`, and automatically redact repo names/snippets from pre-filled GitHub Issue URLs whenever the source is a private repo or local `.zip` archive.
 
 ---
 

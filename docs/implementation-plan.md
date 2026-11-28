@@ -1,7 +1,7 @@
 # cLEANsheet — Implementation Plan
 
 > **Status:** Approved Implementation Plan  
-> **Companion Docs:** [Product Description](./product-description.md) · [Implementation Architecture](./architecture.md)  
+> **Companion Docs:** [Product Description](./product-description.md) · [Implementation Architecture](./architecture.md) · [Engineering Premortem](./premortem.md)  
 > **Reference Study Repo:** [`ANRGUSC/lean-engineering-study`](https://github.com/ANRGUSC/lean-engineering-study)  
 > **Target Deployment (v1):** `https://anrgusc.github.io/cLEANsheet/`
 
@@ -46,7 +46,7 @@ flowchart LR
 - `package.json` (standard `npm`, scripts: `dev`, `build`, `typecheck`, `test`, `test:e2e`, `lint`)
 - `tsconfig.json` (`strict: true`, `noUncheckedIndexedAccess: true`, ES2022 target)
 - `vite.config.ts` (`base: '/cLEANsheet/'`, module Web Worker support)
-- `vitest.config.ts`, `playwright.config.ts`, minimal ESLint config
+- `vitest.config.ts`, `playwright.config.ts`, minimal ESLint config (enforcing zero DOM/Node imports in `src/core/` and banning `.innerHTML` / `.outerHTML` / `insertAdjacentHTML` in `src/ui/`)
 - `index.html` with strict Content Security Policy (`default-src 'self'`, `connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://*.workers.dev`)
 - `src/core/metadata.ts` (single constant file holding tool version, rubric version `1.0.0`, citation BibTeX, and placeholder `arXiv:XXXX.XXXXX` for easy 1-line updates)
 - `.github/ISSUE_TEMPLATE/bug-report.yml` (structured GitHub Issue Form for tool failures & false-positive reports)
@@ -74,9 +74,9 @@ flowchart LR
    - Track owned LoC and excluded LoC separately.
 4. **Six Deterministic Scanners (`src/core/scanners/`):**
    - Port `src/patterns.py` and `src/profile_artifacts.py` from `ANRGUSC/lean-engineering-study`:
-     - `lean-soundness.ts` (Category 1): `sorry`, tactic `admit` (guarding TrustBound `| admit`), `axiom`, `native_decide`, `Lean.ofReduceBool`, `ofReduceNat`, `Lean.trustCompiler`, `#print axioms` / `Lean.collectAxioms`, dedicated `Axioms.lean` check.
-     - `lean-meta.ts` (Category 2): `unsafe`, `@[implemented_by]`, top-level `#eval`, `notation`/`macro`/`macro_rules`/`elab`/`syntax`, P4 `Challenge.lean`/`Solution.lean`/`Spec.lean` detection.
-     - `packaging.ts` (Category 3): `lean-toolchain` validation (`TOOLCHAIN_RE`), `lakefile.toml` (via `smol-toml`) & comment-stripped `lakefile.lean` scanning for external `require`s and `../` relative paths, `lake-manifest.json` pinned `rev` check (with zero-dependency waiver), `.github/workflows/*` CI audit scanner.
+     - `lean-soundness.ts` (Category 1): `sorry`, `sorryAx`, tactic `admit` (guarding TrustBound `| admit`), declaration-anchored `axiom`, `native_decide`, `Lean.ofReduceBool`, `ofReduceNat`, `Lean.trustCompiler`, `#print axioms` / `Lean.collectAxioms`, dedicated `Axioms.lean` check; distinguish `lakefile`-declared `lean_lib` roots from `test/`/`examples/`/`scripts/` (surfacing non-library hits as `Warn`/`Info` rather than `Fail`).
+     - `lean-meta.ts` (Category 2): `unsafe`, `@[implemented_by]`, top-level `#eval`, `macro_rules`/`elab`/`syntax` overrides (`local`/`scoped notation` surfaced informatively without blocking Gold), P4 `Challenge.lean`/`Solution.lean`/`Spec.lean` detection.
+     - `packaging.ts` (Category 3): `lean-toolchain` validation (`TOOLCHAIN_RE`), `lakefile.toml` (via `smol-toml`) & comment-stripped `lakefile.lean` scanning for external `require`s and relative paths escaping the repo root (`../outside`) or missing in tree (allowing valid internal `./SubPkg` paths), `lake-manifest.json` pinned `rev` check (with zero-dependency waiver), `.github/workflows/*` CI audit scanner.
      - `semantics.ts` (Category 4): `import Mathlib` coverage, `def`/`structure`/`class` vs. `theorem`/`lemma` counts, non-vacuity witnesses (`example ... ∃`), paradigm detection (`P1` / `P3` / `P4`), and **Zero-Mathlib Operational Model Guard**.
      - `scale.ts` (Category 5): Paper-owned non-empty LoC, file/theorem averages, compact `<250`-line spec module detection, `>15k` compact ceiling & `>20k` Mode #10 bloat thresholds.
      - `provenance.ts` & `latex.ts` (Category 6): README correspondence table, scope/limitations section, `LICENSE`, AI-disclosure keywords; LaTeX blueprint macros (`\inputleannode`, `\leanok`, `\uses`), theorem/lemma/proposition counts, AI-disclosure parity.
@@ -102,9 +102,10 @@ flowchart LR
    - Handle `owner/repo`, `https://github.com/owner/repo`, `.git` suffix, and `.../tree/<ref>/<subdir>` (including branch names containing `/`).
 2. **Hybrid GitHub Fetcher (`src/github/client.ts`):**
    - 2–3 REST API calls per scan: repo metadata, ref → 40-char immutable SHA, and `git/trees/{sha}?recursive=1` (with non-recursive subtree walk fallback when `truncated: true`).
-   - Parallel raw file fetching from `raw.githubusercontent.com/{owner}/{repo}/{sha}/{path}` (concurrency pool = 10, `AbortSignal`, retry/backoff, `0` REST quota).
-   - Authenticated PAT mode (transient in-memory only) using batched GraphQL/REST queries for private repos or 5,000 req/hr limit.
+   - Parallel raw file fetching from `raw.githubusercontent.com/{owner}/{repo}/{sha}/{path}` (per-segment `encodeURIComponent`, concurrency pool = 6–8, `AbortSignal`, jittered exponential backoff on `429`/`5xx`, `0` REST quota). Track unrecovered file fetch errors explicitly as **`Incomplete Scan`** (never issuing `Gold` on partial data).
+   - Authenticated PAT mode (transient in-memory only, with 1-click link to GitHub's zero-scope fine-grained read-only token page) using batched GraphQL/REST queries for private repos or 5,000 req/hr limit.
    - Friendly error states for `404` (private/missing repo), `403` rate limit (displaying reset countdown + optional PAT input), and network failures.
+   - **Local / Double-Blind `.zip` Archive Loader (`src/github/local-zip.ts`):** Client-side `fflate` `.zip` extractor producing a `RepoSnapshot` strictly in-browser (zero network uploads) so double-blind conference reviewers can audit OpenReview supplementary `.zip` submissions directly.
 3. **Pre-Download Budget Guardrails (`src/github/budget.ts`):**
    - Apply `src/core/scope/` exclusions on the tree manifest *before* downloading bodies.
    - Enforce soft cap (`400` `.lean` files / `20 MB`) and hard cap (`1,000` files / `50 MB`).
@@ -114,7 +115,7 @@ flowchart LR
 5. **Companion `.tex` & arXiv Ingestion (`src/github/arxiv.ts` + `cloudflare-worker/`):**
    - Auto-detect in-repo `.tex` files and `blueprint/src/`.
    - Client-side `.tex` / `.tar.gz` dropzone extractor via `fflate`.
-   - Build and deploy tiny `cloudflare-worker/src/index.ts` (`GET /arxiv/:id`): strict `ARXIV_ID_RE`, CORS restricted to `https://anrgusc.github.io` (+ `localhost` in dev), max body size limit, rate-limited per IP, zero request logging. Gracefully disable one-click arXiv fetch with a helpful dropzone link if `VITE_WORKER_URL` is unset.
+   - Build and deploy tiny `cloudflare-worker/src/index.ts` (`GET /arxiv/:id`): strict `ARXIV_ID_RE`, arXiv-compliant `User-Agent`, 24h Cloudflare Cache API (`caches.default`), **`arxiv.org/html/{id}` HTML5-first** with `e-print` fallback (gracefully reporting PDF-only papers), CORS restricted to `https://anrgusc.github.io` (+ `localhost` in dev), max body size limit, rate-limited per IP, zero request logging. Gracefully disable one-click arXiv fetch with a helpful dropzone link if `VITE_WORKER_URL` is unset.
 
 **Exit Criteria:**
 - Unit/integration tests verify `≤ 3` REST calls on a mocked 150-file public repo, truncated tree handling, monorepo subdir suggestion, and rate-limit error recovery.
@@ -134,7 +135,7 @@ flowchart LR
 3. **Subdirectory Picker Modal (`src/ui/components/subdir-picker.ts`):**
    - Shown automatically when a monorepo exceeds browser fetch budgets, displaying ranked candidate directories with `.lean` counts and one-click selection.
 4. **Executive Scorecard Dashboard (`src/ui/components/scorecard.ts`):**
-   - **Header Banner:** Tier badge (`Gold` / `Silver` / `Bronze` — *Static Hygiene*), `owner/repo@<short-sha>`, `subdir`, pinned `lean-toolchain`, paper-owned LoC (+ excluded LoC footnote), theorem count, authoring paradigm (`P1`/`P3`/`P4`), and zero-Mathlib operational-model note when triggered.
+   - **Header Banner:** Tier badge (`Gold` / `Silver` / `Bronze` — *Static Hygiene*, or `Incomplete Scan` warning when any blob fetch failed), `owner/repo@<short-sha>` (with subtle *"behind `main` — Audit latest"* notice if pinned SHA lags default branch `HEAD`), `subdir`, pinned `lean-toolchain`, paper-owned LoC (+ excluded LoC footnote), theorem count, authoring paradigm (`P1`/`P3`/`P4`), explicit Gold evidence badge (`CI: lake build` vs. `#print axioms`), and zero-Mathlib operational-model note when triggered.
    - **6-Row Grading Matrix:** Compact `Pass` / `Warn` / `Fail` pills, summary counts, and expandable drawers showing exact trimmed snippets and clickable GitHub `file:line` permalinks (rendered strictly as text—never `innerHTML` on untrusted repo content).
 5. **"Path to a cLEANsheet" Action Plan (`src/ui/components/action-plan.ts`):**
    - Priority-grouped next steps (`P0` blockers → `P1` Gold unlockers → `P2` polish) with one-click Copy buttons on parameterized templates.
@@ -173,7 +174,8 @@ flowchart LR
 
 **Tasks:**
 1. **Clean-Room Sandbox & CLI (`v2/cli/`, `v2/sandbox/`):**
-   - Port `sandbox/check_axioms.lean`, `sandbox/Dockerfile`, and two-phase runner (`Phase A` host cache prep + `Phase B` `--network=none`, `--user=65534:65534`, `--cap-drop=ALL`, `--pids-limit=256`, `timeout-minutes: 15`) from `ANRGUSC/lean-engineering-study`.
+   - Port `sandbox/check_axioms.lean`, `sandbox/Dockerfile`, and two-phase runner (`Phase A` host cache prep cloning **all** pinned `rev` Git dependencies from `lake-manifest.json` + Mathlib `.olean` cache mounted read-only into Phase B; `Phase B` `--network=none`, `--user=65534:65534`, `--cap-drop=ALL`, `--pids-limit=256`, `timeout-minutes: 15`) from `ANRGUSC/lean-engineering-study`.
+   - Include standard `ubuntu-latest` disk-reclaim step in `verify.yml` (removing preinstalled dotnet/Android/GHC SDKs frees ~25–30 GB) to prevent `No space left on device` on Mathlib builds.
    - Reuse `src/core/` directly inside the CLI for combined static + dynamic `cleansheet-dynamic.v2.json` output.
    - Publish minimal base container image as a public package on `ghcr.io` (`$0` storage/bandwidth).
 2. **Reusable GitHub Workflow & Sigstore Attestations (`.github/workflows/verify.yml`):**
