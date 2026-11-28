@@ -1,0 +1,83 @@
+export const TOOL_META = {
+  name: 'cLEANsheet',
+  tagline: 'Deterministic, zero-LLM hygiene grader for Lean 4 GitHub repositories',
+  version: '0.1.0',
+  schemaVersion: 'cleansheet-report.v1' as const,
+  rubricVersion: '1.0.0' as const,
+  repoOwner: 'ANRGUSC',
+  repoName: 'cLEANsheet',
+  repoUrl: 'https://github.com/ANRGUSC/cLEANsheet',
+  pagesUrl: 'https://anrgusc.github.io/cLEANsheet/',
+  studyRepoUrl: 'https://github.com/ANRGUSC/lean-engineering-study',
+  license: 'BSD-3-Clause',
+  copyright: 'Copyright (c) 2026, ANRG USC',
+} as const;
+
+export const CITATION_META = {
+  authors: 'Scott Moeller and Bhaskar Krishnamachari',
+  bibtexAuthors: 'Moeller, Scott and Krishnamachari, Bhaskar',
+  title:
+    'How Are Engineering Papers Adopting Lean? A Longitudinal Empirical Study of arXiv Preprints, Authoring Paradigms, Kernel Reproducibility, and Semantic Fidelity',
+  affiliation: 'Autonomous Networks Research Group (ANRG), University of Southern California',
+  year: 2026,
+  /** Replace once the final arXiv identifier is assigned. */
+  arxivId: 'XXXX.XXXXX',
+  studyUrl: TOOL_META.studyRepoUrl,
+} as const;
+
+export function formatBibtexCitation(): string {
+  return [
+    '@misc{moeller2026engineering_lean,',
+    `  author       = {${CITATION_META.bibtexAuthors}},`,
+    `  title        = {${CITATION_META.title}},`,
+    `  year         = {${CITATION_META.year}},`,
+    `  howpublished = {${CITATION_META.affiliation}; arXiv preprint [arXiv:${CITATION_META.arxivId}]},`,
+    `  url          = {${CITATION_META.studyUrl}}`,
+    '}',
+  ].join('\n');
+}
+
+export const GRADING_CATEGORIES = [
+  {
+    id: 1,
+    key: 'soundness_tcb',
+    title: 'Soundness & TCB Hygiene',
+    surveyModes: 'Layer B — Mode #6',
+    summary: 'Checks sorry, tactic admit, custom axioms, native_decide, and axiom audit scripts.',
+  },
+  {
+    id: 2,
+    key: 'metaprogramming_spec',
+    title: 'Metaprogramming & Spec Integrity',
+    surveyModes: 'Layer B — Modes #5 & #7',
+    summary: 'Flags unsafe, implemented_by, compile-time #eval, macro/elab overrides, and P4 spec locks.',
+  },
+  {
+    id: 3,
+    key: 'build_packaging',
+    title: 'Build Reproducibility & Packaging',
+    surveyModes: 'Layer C — Mode #12',
+    summary: 'Verifies lean-toolchain, lakefile.*, lake-manifest.json, escaping relative paths, and CI.',
+  },
+  {
+    id: 4,
+    key: 'semantic_grounding',
+    title: 'Semantic Grounding & Authoring Paradigm',
+    surveyModes: 'Layer A Proxies — Modes #1, #3, #4',
+    summary: 'Measures Mathlib anchoring (with Core-model guard), non-vacuity witnesses, and P1/P3/P4 signals.',
+  },
+  {
+    id: 5,
+    key: 'scale_modularity',
+    title: 'Scale, Modularity & Proof Bloat',
+    surveyModes: 'Layer C — Mode #10',
+    summary: 'Computes paper-owned LoC (excluding vendored/scratch trees), spec isolation, and bloat thresholds.',
+  },
+  {
+    id: 6,
+    key: 'provenance_alignment',
+    title: 'Provenance, Scope & Manuscript Alignment',
+    surveyModes: 'Layer A/C — Modes #2 & #12',
+    summary: 'Checks README theorem correspondence tables, license, AI disclosure, and optional LaTeX parity.',
+  },
+] as const;

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://*.workers.dev; img-src 'self' data: https://img.shields.io; base-uri 'self'; form-action 'self';"
+    />
+    <meta
+      name="description"
+      content="Deterministic, zero-LLM hygiene grader for Lean 4 GitHub repositories."
+    />
+    <title>cLEANsheet — Lean 4 Repository Hygiene Grader</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/ui/main.ts"></script>
+  </body>
+</html>

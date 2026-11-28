@@ -1,0 +1,50 @@
+name: Bug or False Positive Report
+description: Report a tool failure, parser edge case, or false positive on a Lean 4 repository.
+title: "[Bug/False Positive] "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping improve **cLEANsheet**!
+        **Privacy reminder:** Never paste GitHub Personal Access Tokens (PATs), private repository contents, or confidential double-blind submissions here.
+
+  - type: dropdown
+    id: report_type
+    attributes:
+      label: Report Category
+      options:
+        - False positive / incorrect grading verdict
+        - Parser or Lean 4 syntax edge case
+        - Fetch / GitHub API / arXiv error
+        - UI / export / badge issue
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: target_repo
+    attributes:
+      label: Target Repository & Commit SHA
+      description: Public GitHub repo and pinned 40-char commit SHA (omit for private/double-blind repos).
+      placeholder: owner/repo@<commit-sha>
+
+  - type: input
+    id: permalink
+    attributes:
+      label: cLEANsheet Permalink
+      placeholder: https://anrgusc.github.io/cLEANsheet/?repo=...&ref=...
+
+  - type: input
+    id: versions
+    attributes:
+      label: Tool & Rubric Version
+      placeholder: cLEANsheet 0.1.0 / rubric 1.0.0
+
+  - type: textarea
+    id: details
+    attributes:
+      label: Expected vs. Actual Behavior (and Minimal Lean Snippet)
+      description: Include the rule ID, file:line (if public), or a minimal synthetic Lean 4 snippet reproducing the issue.
+    validations:
+      required: true
