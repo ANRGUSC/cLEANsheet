@@ -1,0 +1,309 @@
+export type CategoryId = 1 | 2 | 3 | 4 | 5 | 6;
+
+export type CategoryKey =
+  | 'soundness_tcb'
+  | 'metaprogramming_spec'
+  | 'build_packaging'
+  | 'semantic_grounding'
+  | 'scale_modularity'
+  | 'provenance_alignment';
+
+export type GradeStatus = 'Pass' | 'Warn' | 'Fail';
+export type HygieneTier = 'Gold' | 'Silver' | 'Bronze';
+export type AuthoringParadigm = 'P1' | 'P3' | 'P4' | 'unknown';
+export type FindingSeverity = 'fail' | 'warn' | 'info';
+export type RemediationPriority = 'P0' | 'P1' | 'P2';
+export type RepoSourceKind = 'github-public' | 'github-private' | 'local-zip';
+
+/**
+ * Pure in-memory representation of a repository (or local .zip archive)
+ * passed into the deterministic static analysis pipeline.
+ */
+export interface RepoSnapshot {
+  sourceKind: RepoSourceKind;
+  owner: string;
+  repo: string;
+  requestedRef?: string;
+  commitSha: string;
+  defaultBranch?: string;
+  defaultBranchHeadSha?: string;
+  subdir?: string;
+  companionTexPath?: string;
+  arxivId?: string;
+  /** All file paths present in the repo tree (POSIX relative paths, no leading slash). */
+  allPaths: string[];
+  /** Fetched UTF-8 file contents keyed by POSIX relative path. */
+  files: Record<string, string>;
+  /** Optional external companion .tex files (from arXiv Worker or local dropzone). */
+  externalTexFiles?: Record<string, string>;
+  /** Optional repository-level license SPDX identifier from GitHub metadata. */
+  githubLicenseSpdx?: string | null;
+  /** Files that failed to fetch (triggers Incomplete Scan guard). */
+  failedFetches?: Array<{ path: string; reason: string }>;
+  /** Optional v2 dynamic attestation bridged from GitHub or local CLI JSON. */
+  dynamicAttestation?: DynamicAttestationV2;
+}
+
+export interface DynamicAttestationV2 {
+  source:
+    | 'github-sigstore-attestation'
+    | 'github-check-run'
+    | 'repo-artifact'
+    | 'uploaded-file';
+  schemaVersion: 'cleansheet-dynamic.v2';
+  commitSha: string;
+  buildPassed: boolean;
+  axiomClean: boolean;
+  checkedTheorems: number;
+  unexpectedAxioms: Array<{ theorem: string; axioms: string[] }>;
+  verifiedWorkflowRef?: string;
+  runnerEnvironment?: 'github-hosted' | 'self-hosted';
+  checkRunUrl?: string;
+}
+
+export interface ExcludedFileRecord {
+  path: string;
+  reason: string;
+  loc: number;
+}
+
+export interface ScopedWorkspace {
+  subdirPrefix: string;
+  /** Paper-owned .lean files inside scope (excluding vendored/build/scratch). */
+  ownedLeanPaths: string[];
+  /** Non-owned .lean files excluded by path rules, with reason and LoC if loaded. */
+  excludedLeanFiles: ExcludedFileRecord[];
+  /** Nearest resolved build/config paths (walking upward from subdir to repo root). */
+  leanToolchainPath?: string;
+  lakefilePath?: string;
+  lakeManifestPath?: string;
+  /** Whether build config was inherited from an ancestor directory outside subdir. */
+  inheritedRootBuildConfig: boolean;
+  /** CI workflow paths (.github/workflows/* and .gitlab-ci.yml). */
+  ciWorkflowPaths: string[];
+  /** README files (subdir README prioritized, plus root README if distinct). */
+  readmePaths: string[];
+  /** License file paths found in scope or root. */
+  licensePaths: string[];
+  /** Companion .tex paths (in-repo + external). */
+  inRepoTexPaths: string[];
+  hasBlueprintDir: boolean;
+  hasChallengeFile: boolean;
+  hasSolutionFile: boolean;
+}
+
+export interface CodeMatch {
+  path: string;
+  line: number;
+  snippet: string;
+  inNonLibraryPath?: boolean;
+}
+
+export interface LeanFileScanCounts {
+  sorry: number;
+  sorry_ax: number;
+  admit: number;
+  custom_axiom: number;
+  native_decide: number;
+  unsafe_or_impl_by: number;
+  eval_cmd: number;
+  print_axioms: number;
+  collect_axioms: number;
+  metaprog_override: number;
+  benign_notation: number;
+  high_risk_metaprog: number;
+  blueprint_attr: number;
+  theorem_decl: number;
+  def_decl: number;
+  mathlib_import: number;
+  non_vacuity_example: number;
+  loc_nonempty: number;
+  loc_code: number;
+}
+
+export interface SoundnessSignals {
+  sorryHits: CodeMatch[];
+  sorryAxHits: CodeMatch[];
+  admitHits: CodeMatch[];
+  customAxiomHits: CodeMatch[];
+  nativeDecideHits: CodeMatch[];
+  printAxiomsHits: CodeMatch[];
+  collectAxiomsHits: CodeMatch[];
+  hasDedicatedAxiomsFile: boolean;
+  allCustomAxiomsInDedicatedFile: boolean;
+  hasAuditScript: boolean;
+}
+
+export interface MetaprogSignals {
+  unsafeHits: CodeMatch[];
+  evalHits: CodeMatch[];
+  highRiskMetaprogHits: CodeMatch[];
+  benignNotationHits: CodeMatch[];
+  hasPinnedSpecPair: boolean;
+  hasSpecModule: boolean;
+  hasComparatorConfig: boolean;
+}
+
+export interface RelativeDepHit {
+  sourcePath: string;
+  depPath: string;
+  line?: number;
+  escapesRepoRoot: boolean;
+  missingInTree: boolean;
+}
+
+export interface PackagingSignals {
+  hasLeanToolchain: boolean;
+  leanToolchainRaw?: string;
+  leanToolchainValid: boolean;
+  leanToolchainIsNightly: boolean;
+  hasLakefile: boolean;
+  lakefileKind?: 'toml' | 'lean';
+  declaredLibRoots: string[];
+  hasExternalRequires: boolean;
+  hasLakeManifest: boolean;
+  lakeManifestValidJson: boolean;
+  lakeManifestHasUnpinnedRev: boolean;
+  lakeManifestWaivedZeroDep: boolean;
+  escapingOrMissingRelativeDeps: RelativeDepHit[];
+  internalRelativeDeps: RelativeDepHit[];
+  ciSignals: string[];
+  hasCiBuild: boolean;
+  hasCiAuditCheck: boolean;
+}
+
+export interface SemanticsSignals {
+  mathlibImportFiles: number;
+  operationalCoreModel: boolean;
+  theoremCount: number;
+  defCount: number;
+  nonVacuityWitnessCount: number;
+  blueprintAttrCount: number;
+  hasBlueprintDir: boolean;
+  authoringParadigm: AuthoringParadigm;
+  sampleTheoremNames: string[];
+}
+
+export interface ScaleSignals {
+  ownedLeanFiles: number;
+  ownedLoc: number;
+  ownedCodeLoc: number;
+  excludedLeanFiles: number;
+  excludedLoc: number;
+  largestFilePath?: string;
+  largestFileLoc: number;
+  avgLocPerTheorem: number | null;
+  hasCompactSpecModule: boolean;
+  compactSpecModulePath?: string;
+  exceedsCompactCeiling: boolean;
+  exceedsBloatThreshold: boolean;
+}
+
+export interface LatexSignals {
+  texFileCount: number;
+  inputleannode: number;
+  lean_macro: number;
+  blueprint_uses: number;
+  leanblueprint_pkg: number;
+  theorem_envs: number;
+  agent_tools: string[];
+}
+
+export interface ProvenanceSignals {
+  hasReadme: boolean;
+  hasCorrespondenceTable: boolean;
+  hasScopeNote: boolean;
+  hasAiDisclosureInReadme: boolean;
+  readmeDisclosesAxioms: boolean;
+  hasLicense: boolean;
+  licenseSpdx?: string;
+  latex?: LatexSignals;
+}
+
+export interface ExtractedSignals {
+  soundness: SoundnessSignals;
+  metaprog: MetaprogSignals;
+  packaging: PackagingSignals;
+  semantics: SemanticsSignals;
+  scale: ScaleSignals;
+  provenance: ProvenanceSignals;
+}
+
+export interface Finding {
+  ruleId: string;
+  severity: FindingSeverity;
+  message: string;
+  path?: string;
+  line?: number;
+  snippet?: string;
+  githubUrl?: string;
+}
+
+export interface CategoryVerdict {
+  id: CategoryId;
+  key: CategoryKey;
+  title: string;
+  status: GradeStatus;
+  surveyModes: string[];
+  metrics: Record<string, number | boolean | string | null>;
+  findings: Finding[];
+}
+
+export interface RemediationTemplate {
+  filename?: string;
+  language: 'lean' | 'yaml' | 'markdown' | 'text';
+  content: string;
+}
+
+export interface RemediationItem {
+  id: string;
+  priority: RemediationPriority;
+  categoryId: CategoryId;
+  title: string;
+  summary: string;
+  affectedLocations?: Array<{ path: string; line?: number; githubUrl?: string }>;
+  template?: RemediationTemplate;
+}
+
+export interface ScorecardReportV1 {
+  schemaVersion: 'cleansheet-report.v1';
+  rubricVersion: '1.0.0';
+  toolVersion: string;
+  generatedAt: string;
+
+  target: {
+    sourceKind: RepoSourceKind;
+    owner: string;
+    repo: string;
+    requestedRef?: string;
+    commitSha: string;
+    defaultBranch?: string;
+    defaultBranchHeadSha?: string;
+    isBehindDefaultBranchHead: boolean;
+    subdir?: string;
+    companionTexPath?: string;
+    arxivId?: string;
+    permalink?: string;
+  };
+
+  summary: {
+    tier: HygieneTier;
+    verificationScope: 'static' | 'dynamic-verified';
+    badgeLabel: string;
+    incompleteScan: boolean;
+    failedFetchCount: number;
+    goldEvidence: string[];
+    leanToolchain?: string;
+    authoringParadigm: AuthoringParadigm;
+    operationalCoreModel: boolean;
+    ownedLeanFiles: number;
+    ownedLoc: number;
+    excludedLoc: number;
+    theoremCount: number;
+    defCount: number;
+  };
+
+  categories: CategoryVerdict[];
+  remediation: RemediationItem[];
+  dynamicAttestation?: DynamicAttestationV2;
+}
