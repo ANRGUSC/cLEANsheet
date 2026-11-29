@@ -1,6 +1,6 @@
 # cLEANsheet
 
-> **Deterministic, zero-LLM hygiene grader for Lean 4 GitHub repositories**—static soundness & packaging audits, bloat checks, actionable remediation scorecards, and clean-room kernel verification.
+> **Deterministic, zero-LLM auditor for Lean 4 GitHub repositories**—static soundness & packaging audits, bloat checks, actionable remediation scorecards, and clean-room kernel verification.
 
 - **Live Web App (`v2.1.0`):** <https://anrgusc.github.io/cLEANsheet/> *(live Verified Gold demo: [`electronjoe/lifo-backpressure-lean@94cc56f`](https://anrgusc.github.io/cLEANsheet/?repo=electronjoe%2Flifo-backpressure-lean&ref=94cc56f0efcfa8c83605123613f70c916dc3dd75))*
 - **Current Status:** **`v2.1.0` Live in Production (M0–M5 + Guided Two-Tab UX)** — two-stage certification scorecard (**Stage 1: Static Hygiene** with AI-agent fix prompt export → **Stage 2: Clean-Room Kernel Verification** to earn **cLEANsheet Verified Gold**), 1-click zero-scope **Sign in with GitHub** OAuth on our `ANRGUSC` Cloudflare Worker (`10`/user/UTC day, permanent SHA `VERIFY_CACHE` KV), live async progress tracking with reload recovery, inline diagnostic error escalation, expandable paper terminology glossary, `v2/sandbox/` two-phase offline `--network=none` Docker harness (`ghcr.io/anrgusc/cleansheet-sandbox:v2`), `v2/cli/`, Sigstore-attested `.github/workflows/verify.yml`, and `v2/reviewer-fork/` fallback template.

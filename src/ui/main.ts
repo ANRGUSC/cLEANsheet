@@ -1054,7 +1054,7 @@ function renderLandingIntro(): HTMLElement {
   return h(
     'section',
     { className: 'landing-intro' },
-    h('h2', { className: 'landing-heading' }, 'Hygiene & Kernel Grader for Lean 4 Repositories'),
+    h('h2', { className: 'landing-heading' }, 'Static & Kernel Auditor for Lean 4 Repositories'),
     h(
       'p',
       { className: 'landing-tagline' },

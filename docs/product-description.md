@@ -1,6 +1,6 @@
 # cLEANsheet — Product Description
 
-> **Deterministic, zero-LLM hygiene grader for Lean 4 GitHub repositories**  
+> **Deterministic, zero-LLM auditor for Lean 4 GitHub repositories**  
 > **Host:** Static GitHub Pages web application (v1) + optional companion CLI / GitHub Action for dynamic kernel replay (v2)  
 > **License:** BSD 3-Clause (`Copyright (c) 2026, ANRG USC`)  
 > **Scientific Basis:** Grounded in Moeller & Krishnamachari (2026), *"How Are Engineering Papers Adopting Lean? A Longitudinal Empirical Study of arXiv Preprints, Authoring Paradigms, Kernel Reproducibility, and Semantic Fidelity"* (`[arXiv:XXXX.XXXXX]`; [companion repository](https://github.com/ANRGUSC/lean-engineering-study))
