@@ -20,8 +20,9 @@ export function renderExportBar(report: ScorecardReportV1): HTMLElement {
           className: 'btn btn-small btn-secondary',
           type: 'button',
           onClick: async (e) => {
-            if (report.target.permalink && (await copyToClipboard(report.target.permalink))) {
-              flashButtonLabel(e.currentTarget as HTMLButtonElement, 'Permalink copied!');
+            const btn = e.currentTarget as HTMLButtonElement | null;
+            if (report.target.permalink && (await copyToClipboard(report.target.permalink)) && btn) {
+              flashButtonLabel(btn, 'Permalink copied!');
             }
           },
         },
@@ -35,8 +36,9 @@ export function renderExportBar(report: ScorecardReportV1): HTMLElement {
       className: 'btn btn-small btn-secondary',
       type: 'button',
       onClick: async (e) => {
-        if (await copyToClipboard(badgeMd)) {
-          flashButtonLabel(e.currentTarget as HTMLButtonElement, 'Badge Markdown copied!');
+        const btn = e.currentTarget as HTMLButtonElement | null;
+        if ((await copyToClipboard(badgeMd)) && btn) {
+          flashButtonLabel(btn, 'Badge Markdown copied!');
         }
       },
     },
@@ -49,8 +51,9 @@ export function renderExportBar(report: ScorecardReportV1): HTMLElement {
       className: 'btn btn-small btn-secondary',
       type: 'button',
       onClick: async (e) => {
-        if (await copyToClipboard(formatReportMarkdown(report))) {
-          flashButtonLabel(e.currentTarget as HTMLButtonElement, 'Markdown copied!');
+        const btn = e.currentTarget as HTMLButtonElement | null;
+        if ((await copyToClipboard(formatReportMarkdown(report))) && btn) {
+          flashButtonLabel(btn, 'Markdown copied!');
         }
       },
     },

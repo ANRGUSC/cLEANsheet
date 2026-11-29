@@ -15,5 +15,12 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "test", "cloudflare-worker/src", "vite.config.ts", "vitest.config.ts"]
+  "include": [
+    "src",
+    "test",
+    "cloudflare-worker/src",
+    "vite.config.ts",
+    "vitest.config.ts",
+    "playwright.config.ts"
+  ]
 }

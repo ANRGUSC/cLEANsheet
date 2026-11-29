@@ -1,0 +1,462 @@
+import { readFile } from 'node:fs/promises';
+import { expect, test, type Page } from '@playwright/test';
+import { strToU8, zipSync } from 'fflate';
+import { installMockNetwork, type MockRepoSpec } from './mock-network';
+
+const GOLD_SHA_NEW = 'a'.repeat(40);
+const GOLD_SHA_OLD = 'b'.repeat(40);
+const MONO_SHA = 'c'.repeat(40);
+const XSS_SHA = 'd'.repeat(40);
+const DEP_SHA = 'e'.repeat(40);
+
+const GOLD_FILES: Record<string, string> = {
+  'lean-toolchain': 'leanprover/lean4:v4.14.0\n',
+  'lakefile.toml': [
+    'name = "gold_paper"',
+    '[[require]]',
+    'name = "mathlib"',
+    'git = "https://github.com/leanprover-community/mathlib4.git"',
+    '[[lean_lib]]',
+    'name = "Spec"',
+    '[[lean_lib]]',
+    'name = "Challenge"',
+    '[[lean_lib]]',
+    'name = "Solution"',
+  ].join('\n'),
+  'lake-manifest.json': JSON.stringify({
+    packages: [{ type: 'git', name: 'mathlib', rev: DEP_SHA }],
+  }),
+  'Spec.lean': [
+    'import Mathlib',
+    'def TargetClaim (n : Nat) : Prop := n + 0 = n',
+  ].join('\n'),
+  'Challenge.lean': [
+    'import Spec',
+    'theorem main_theorem (n : Nat) : TargetClaim n := by sorry',
+  ].join('\n'),
+  'Solution.lean': [
+    'import Mathlib',
+    'import Spec',
+    'theorem main_theorem (n : Nat) : TargetClaim n := by simp [TargetClaim]',
+    'example : ∃ n : Nat, TargetClaim n := ⟨0, rfl⟩',
+    '#print axioms main_theorem',
+  ].join('\n'),
+  '.github/workflows/ci.yml': 'steps:\n  - run: lake build && comparator\n',
+  'LICENSE': 'BSD 3-Clause License\n',
+  'README.md': [
+    '# Gold Paper Artifact',
+    '| Paper Result | Lean Declaration |',
+    '| :--- | :--- |',
+    '| Theorem 1 | `Solution.main_theorem` |',
+    '## Scope & Limitations',
+    'Formalizes Theorem 1 under standard axioms. Developed with Claude assistance.',
+  ].join('\n'),
+};
+
+const GOLD_REPO: MockRepoSpec = {
+  owner: 'example-lab',
+  repo: 'gold-paper',
+  defaultBranch: 'main',
+  licenseSpdx: 'BSD-3-Clause',
+  refs: {
+    main: GOLD_SHA_NEW,
+  },
+  commits: {
+    [GOLD_SHA_NEW]: GOLD_FILES,
+    [GOLD_SHA_OLD]: GOLD_FILES,
+  },
+};
+
+function attachPageErrorGuard(page: Page): string[] {
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') {
+      errors.push(`console.error: ${msg.text()}`);
+    }
+  });
+  return errors;
+}
+
+test.describe('cLEANsheet Playwright E2E Suite', () => {
+  test('1. Initial idle load, version pill, Scope & Limitations panel, and zero unauthorized requests', async ({
+    context,
+    page,
+  }) => {
+    const net = await installMockNetwork(context);
+    const errors = attachPageErrorGuard(page);
+
+    await page.goto('./');
+
+    await expect(page.getByRole('heading', { name: 'cLEANsheet', level: 1 })).toBeVisible();
+    await expect(page.locator('.hero .pill')).toHaveText('v1.0.0 · Rubric 1.0.0');
+    await expect(page.getByText('What cLEANsheet Grades (6 Deterministic Categories)')).toBeVisible();
+    await expect(page.locator('.category-item')).toHaveCount(6);
+
+    const limitations = page.locator('#scope-limitations');
+    await expect(limitations).not.toHaveAttribute('open', '');
+    await limitations.locator('summary').click();
+    await expect(limitations).toHaveAttribute('open', '');
+    await expect(
+      limitations.getByText('Static Hygiene ≠ Compiling Proof (v1 Boundary):'),
+    ).toBeVisible();
+
+    expect(net.unauthorizedExternalCalls).toEqual([]);
+    expect(net.githubApiCalls).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  test('2. Permalink auto-run, SHA canonicalization, limitations jump, and stale-HEAD re-audit', async ({
+    context,
+    page,
+  }) => {
+    const net = await installMockNetwork(context, { repos: [GOLD_REPO] });
+    const errors = attachPageErrorGuard(page);
+
+    // 2A: Permalink with branch ref auto-runs and canonicalizes URL to 40-char commit SHA
+    await page.goto('./?repo=example-lab/gold-paper&ref=main');
+
+    await expect(page.locator('.tier-gold')).toHaveText('cLEANsheet Static Gold');
+    await expect(page.locator('.target-link')).toHaveText(
+      `example-lab/gold-paper@${GOLD_SHA_NEW.slice(0, 7)}`,
+    );
+    await expect(page.locator('.cat-row .status-pass')).toHaveCount(6);
+
+    // URL was canonicalized via history.replaceState to the immutable 40-char SHA
+    await expect.poll(() => new URL(page.url()).searchParams.get('ref')).toBe(GOLD_SHA_NEW);
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get('repo'))
+      .toBe('example-lab/gold-paper');
+
+    // Public repo uses ≤ 3 GitHub REST calls
+    expect(net.githubApiCalls.length).toBeLessThanOrEqual(3);
+    expect(net.rawGithubCalls.length).toBeGreaterThan(0);
+
+    // Clicking "Read limitations →" opens #scope-limitations
+    await page.getByRole('link', { name: 'Read limitations →' }).click();
+    await expect(page.locator('#scope-limitations')).toHaveAttribute('open', '');
+
+    // 2B: Older pinned SHA surfaces stale-HEAD callout & "Audit latest main" upgrades to newest SHA
+    await page.goto(`./?repo=example-lab/gold-paper&ref=${GOLD_SHA_OLD}`);
+    await expect(page.getByText(`Viewing pinned commit ${GOLD_SHA_OLD.slice(0, 7)}`)).toBeVisible();
+    await page.getByRole('button', { name: 'Audit latest main' }).click();
+
+    await expect(page.locator('.target-link')).toHaveText(
+      `example-lab/gold-paper@${GOLD_SHA_NEW.slice(0, 7)}`,
+    );
+    await expect.poll(() => new URL(page.url()).searchParams.get('ref')).toBe(GOLD_SHA_NEW);
+
+    expect(net.unauthorizedExternalCalls).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  test('3. Monorepo budget guardrail triggers Subdirectory Picker with 0 raw downloads, then audits selected subdir', async ({
+    context,
+    page,
+  }) => {
+    const extraFiles: Array<{ path: string; size?: number }> = [];
+    for (let i = 0; i < 250; i++) {
+      extraFiles.push({ path: `papers/paper-beta/Mod${i}.lean`, size: 500 });
+    }
+    for (let i = 0; i < 160; i++) {
+      extraFiles.push({ path: `papers/paper-gamma/Part${i}.lean`, size: 500 });
+    }
+
+    const monoRepo: MockRepoSpec = {
+      owner: 'big-lab',
+      repo: 'lean-monorepo',
+      defaultBranch: 'main',
+      licenseSpdx: 'MIT',
+      refs: { main: MONO_SHA },
+      commits: {
+        [MONO_SHA]: {
+          'LICENSE': 'MIT License\n',
+          '.github/workflows/ci.yml': 'steps:\n  - run: lake build\n',
+          'papers/paper-alpha/lean-toolchain': 'leanprover/lean4:v4.14.0\n',
+          'papers/paper-alpha/lakefile.toml': 'name = "alpha"\n[[lean_lib]]\nname = "Alpha"\n',
+          'papers/paper-alpha/Alpha.lean': [
+            'theorem alpha_ok : True := trivial',
+            'example : ∃ x : Nat, x = 0 := ⟨0, rfl⟩',
+            '#print axioms alpha_ok',
+          ].join('\n'),
+          'papers/paper-alpha/README.md': [
+            '# Paper Alpha',
+            '| Result | Lean |',
+            '| :--- | :--- |',
+            '| Thm 1 | `alpha_ok` |',
+            'Scope: core operational model.',
+          ].join('\n'),
+        },
+      },
+      extraTreeEntries: {
+        [MONO_SHA]: extraFiles,
+      },
+    };
+
+    const net = await installMockNetwork(context, { repos: [monoRepo] });
+    const errors = attachPageErrorGuard(page);
+
+    await page.goto('./');
+    await page.locator('#repo-url-input').fill('https://github.com/big-lab/lean-monorepo');
+    await page.getByRole('button', { name: 'Grade Repository' }).click();
+
+    // Budget guardrail fires before downloading any raw file blobs
+    await expect(
+      page.getByRole('heading', { name: 'Large Monorepo Detected — Select a Subdirectory' }),
+    ).toBeVisible();
+    expect(net.rawGithubCalls).toEqual([]);
+
+    // Candidate subdir with lakefile + toolchain is ranked first
+    const alphaOption = page.locator('.subdir-option', { hasText: 'papers/paper-alpha' });
+    await expect(alphaOption).toBeVisible();
+    await alphaOption.click();
+
+    await expect(page.locator('.subdir-chip')).toHaveText('subdir: papers/paper-alpha');
+    await expect(page.locator('.tier-gold')).toHaveText('cLEANsheet Static Gold');
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get('subdir'))
+      .toBe('papers/paper-alpha');
+
+    expect(net.unauthorizedExternalCalls).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  test('4. Rate-limit UX (403 without Worker fallback) and transparent Cloudflare Worker NAT fallback', async ({
+    context,
+    page,
+  }) => {
+    const resetEpoch = Math.floor(Date.now() / 1000) + 1800;
+
+    // 4A: GitHub 403 + Worker unavailable -> friendly RATE_LIMITED error card + PAT focus shortcut
+    const netFail = await installMockNetwork(context, {
+      repos: [GOLD_REPO],
+      rateLimitGithub: { resetEpoch },
+      worker: { failGhTree: true },
+    });
+    const errors = attachPageErrorGuard(page);
+
+    await page.goto('./');
+    await page.locator('#repo-url-input').fill('example-lab/gold-paper');
+    await page.getByRole('button', { name: 'Grade Repository' }).click();
+
+    await expect(page.locator('.error-title')).toHaveText('Audit Failed (RATE_LIMITED)');
+    await expect(page.locator('.error-msg')).toContainText('Quota resets at');
+    await expect(
+      page.getByRole('link', { name: 'Report This Error on GitHub' }),
+    ).toHaveAttribute('href', /github\.com\/ANRGUSC\/cLEANsheet\/issues\/new/);
+
+    await page.getByRole('button', { name: 'Add Temporary Read-Only PAT' }).click();
+    await expect(page.locator('#pat-input')).toBeFocused();
+    expect(netFail.workerCalls.some((u) => u.includes('/gh-tree/example-lab/gold-paper/'))).toBe(
+      true,
+    );
+    expect(netFail.unauthorizedExternalCalls).toEqual([]);
+
+    // 4B: Fresh context with GitHub 403 + healthy Worker /gh-tree -> transparent Gold scorecard
+    const browser = context.browser()!;
+    const fallbackCtx = await browser.newContext();
+    const fallbackPage = await fallbackCtx.newPage();
+    const fallbackErrors = attachPageErrorGuard(fallbackPage);
+    const netFallback = await installMockNetwork(fallbackCtx, {
+      repos: [GOLD_REPO],
+      rateLimitGithub: { resetEpoch },
+      worker: { failGhTree: false },
+    });
+
+    await fallbackPage.goto('http://127.0.0.1:4173/cLEANsheet/?repo=example-lab/gold-paper');
+    await expect(fallbackPage.locator('.tier-gold')).toHaveText('cLEANsheet Static Gold');
+    expect(
+      netFallback.workerCalls.some((u) => u.includes('/gh-tree/example-lab/gold-paper/')),
+    ).toBe(true);
+    expect(netFallback.unauthorizedExternalCalls).toEqual([]);
+    expect(fallbackErrors).toEqual([]);
+    await fallbackCtx.close();
+
+    expect(errors).toEqual([]);
+  });
+
+  test('5. Companion arXiv ID lookup via Worker populates manuscript alignment', async ({
+    context,
+    page,
+  }) => {
+    const net = await installMockNetwork(context, {
+      repos: [GOLD_REPO],
+      worker: {
+        arxiv: {
+          '2611.18455': {
+            source: 'e-print',
+            texFiles: {
+              'main.tex':
+                '\\begin{theorem}\\leanok\\uses{thm:main}Main result.\\end{theorem}\n',
+            },
+            note: 'Fetched raw LaTeX source for arXiv:2611.18455 via Worker.',
+          },
+        },
+      },
+    });
+    const errors = attachPageErrorGuard(page);
+
+    await page.goto('./');
+    await page.locator('#repo-url-input').fill('example-lab/gold-paper');
+    await page.locator('.advanced-summary').click();
+    await page.locator('#arxiv-input').fill('2611.18455');
+    await page.getByRole('button', { name: 'Grade Repository' }).click();
+
+    await expect(page.locator('.tier-gold')).toHaveText('cLEANsheet Static Gold');
+    await expect(page.locator('.callout-info')).toContainText('arXiv:2611.18455');
+    await expect.poll(() => new URL(page.url()).searchParams.get('arxiv')).toBe('2611.18455');
+    expect(net.workerCalls.some((u) => u.endsWith('/arxiv/2611.18455'))).toBe(true);
+    expect(net.unauthorizedExternalCalls).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  test('6. Copy exports (Permalink, README Badge, Markdown) and Download JSON schema verification', async ({
+    context,
+    page,
+  }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    const net = await installMockNetwork(context, { repos: [GOLD_REPO] });
+    const errors = attachPageErrorGuard(page);
+
+    await page.goto('./?repo=example-lab/gold-paper&ref=main');
+    await expect(page.locator('.tier-gold')).toHaveText('cLEANsheet Static Gold');
+
+    // Copy Permalink
+    await page.getByRole('button', { name: 'Copy Permalink' }).click();
+    await expect(page.getByRole('button', { name: 'Permalink copied!' })).toBeVisible();
+    const permalinkText = await page.evaluate(() => navigator.clipboard.readText());
+    expect(permalinkText).toContain('repo=example-lab%2Fgold-paper');
+    expect(permalinkText).toContain(`ref=${GOLD_SHA_NEW}`);
+
+    // Copy README Badge
+    await page.getByRole('button', { name: 'Copy README Badge' }).click();
+    await expect(page.getByRole('button', { name: 'Badge Markdown copied!' })).toBeVisible();
+    const badgeText = await page.evaluate(() => navigator.clipboard.readText());
+    expect(badgeText).toContain('cLEANsheet_Static-Gold-D4AF37');
+
+    // Copy Markdown Summary
+    await page.getByRole('button', { name: 'Copy Markdown' }).click();
+    await expect(page.getByRole('button', { name: 'Markdown copied!', exact: true })).toBeVisible();
+    const mdText = await page.evaluate(() => navigator.clipboard.readText());
+    expect(mdText).toContain('cLEANsheet Static Gold');
+    expect(mdText).toContain('example-lab/gold-paper');
+
+    // Download JSON
+    const downloadPromise = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download JSON' }).click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toBe(
+      `cleansheet-gold-paper-${GOLD_SHA_NEW.slice(0, 7)}.v1.json`,
+    );
+
+    const downloadPath = await download.path();
+    expect(downloadPath).toBeTruthy();
+    const parsed = JSON.parse(await readFile(downloadPath!, 'utf8')) as {
+      schemaVersion: string;
+      summary: { tier: string };
+      target: { commitSha: string };
+    };
+    expect(parsed.schemaVersion).toBe('cleansheet-report.v1');
+    expect(parsed.summary.tier).toBe('Gold');
+    expect(parsed.target.commitSha).toBe(GOLD_SHA_NEW);
+
+    expect(net.unauthorizedExternalCalls).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  test('7. XSS safety: hostile payloads in filenames, Lean code, README, and toolchain never execute', async ({
+    context,
+    page,
+  }) => {
+    const imgPayload = '<img src=x onerror="window.__xss=1">';
+    const scriptPayload = '<script>window.__xss=2</script>';
+
+    const xssRepo: MockRepoSpec = {
+      owner: 'evil-org',
+      repo: 'xss-probe',
+      defaultBranch: 'main',
+      refs: { main: XSS_SHA },
+      commits: {
+        [XSS_SHA]: {
+          'lean-toolchain': `leanprover/lean4:v4.14.0${imgPayload}\n`,
+          'lakefile.toml': 'name = "xss"\n[[lean_lib]]\nname = "Xss"\n',
+          [`Xss/${imgPayload}.lean`]: `theorem bad : True := by sorry -- ${scriptPayload}\n`,
+          'README.md': `# ${imgPayload}\n${scriptPayload}\n`,
+        },
+      },
+    };
+
+    const net = await installMockNetwork(context, { repos: [xssRepo] });
+    const errors = attachPageErrorGuard(page);
+
+    await page.goto('./?repo=evil-org/xss-probe&ref=main');
+    await expect(page.locator('.tier-bronze')).toHaveText('cLEANsheet Static Bronze');
+
+    // Zero script execution & zero injected elements in scorecard
+    const xssTriggered = await page.evaluate(
+      () => (window as unknown as { __xss?: unknown }).__xss,
+    );
+    expect(xssTriggered).toBeUndefined();
+    await expect(page.locator('.scorecard-stack script')).toHaveCount(0);
+    await expect(page.locator('.scorecard-stack img')).toHaveCount(0);
+
+    // Hostile payload is rendered literally as escaped text
+    await expect(page.locator('.scorecard-stack')).toContainText(imgPayload);
+
+    expect(net.unauthorizedExternalCalls).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  test('8. Double-blind local .zip archive upload runs 100% offline with zero network calls and redacts archive name', async ({
+    context,
+    page,
+  }) => {
+    const net = await installMockNetwork(context);
+    const errors = attachPageErrorGuard(page);
+
+    const zipBytes = zipSync({
+      'blind-submission/lean-toolchain': strToU8('leanprover/lean4:v4.14.0\n'),
+      'blind-submission/lakefile.toml': strToU8(
+        'name = "blind"\n[[lean_lib]]\nname = "Blind"\n',
+      ),
+      'blind-submission/Blind.lean': strToU8(
+        [
+          'theorem blind_ok : True := trivial',
+          'example : ∃ n : Nat, n = 0 := ⟨0, rfl⟩',
+          '#print axioms blind_ok',
+        ].join('\n'),
+      ),
+      'blind-submission/.github/workflows/ci.yml': strToU8('steps:\n  - run: lake build\n'),
+      'blind-submission/LICENSE': strToU8('MIT License\n'),
+      'blind-submission/README.md': strToU8(
+        '# Double-Blind Artifact\n| Paper | Lean |\n| :--- | :--- |\n| Thm 1 | `blind_ok` |\nScope: standalone model.\n',
+      ),
+    });
+
+    await page.goto('./');
+    await page.locator('#local-zip-input').setInputFiles({
+      name: 'blind-submission.zip',
+      mimeType: 'application/zip',
+      buffer: Buffer.from(zipBytes),
+    });
+
+    await expect(page.locator('.tier-gold')).toHaveText('cLEANsheet Static Gold');
+    await expect(page.locator('.target-link')).toHaveText('Local archive: blind-submission.zip');
+
+    // Privacy check: GitHub issue link redacts local archive name
+    const bugHref = await page
+      .getByRole('link', { name: 'Report Bug / False Positive' })
+      .first()
+      .getAttribute('href');
+    expect(bugHref).toBeTruthy();
+    expect(bugHref).not.toContain('blind-submission');
+    expect(bugHref).toContain('redacted');
+
+    // Strictly zero network calls to GitHub, Worker, or any external host
+    expect(net.githubApiCalls).toEqual([]);
+    expect(net.rawGithubCalls).toEqual([]);
+    expect(net.workerCalls).toEqual([]);
+    expect(net.unauthorizedExternalCalls).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+});

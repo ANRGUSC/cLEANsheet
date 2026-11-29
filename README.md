@@ -28,8 +28,9 @@
 
 ```bash
 npm install
-npm run dev      # Start local Vite dev server
-npm run check    # Run ESLint, TypeScript typecheck, Vitest suite, and Vite production build
+npm run dev       # Start local Vite dev server
+npm run check     # Run ESLint, TypeScript typecheck, Vitest suite, and Vite production build
+npm run test:e2e  # Run Playwright Chromium E2E suite against mocked GitHub/Worker routes
 ```
 
 ## Design, Architecture & Planning Documentation
