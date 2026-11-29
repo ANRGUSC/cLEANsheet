@@ -278,6 +278,7 @@ function resolveSandboxScript(): string {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const candidates = [
     path.resolve(here, '../sandbox/run_cleanroom.py'),
+    path.resolve(here, '../v2/sandbox/run_cleanroom.py'),
     path.resolve(here, '../../v2/sandbox/run_cleanroom.py'),
     path.resolve(process.cwd(), 'v2/sandbox/run_cleanroom.py'),
   ];
