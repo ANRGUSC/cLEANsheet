@@ -7,7 +7,7 @@ const TABLE_THEOREM_ROW_RE =
 const TABLE_LEAN_REF_RE = /\|[^\n]*(?:\.lean\b|`[A-Za-z0-9_'.]+`)[^\n]*\|/i;
 
 const SCOPE_NOTE_RE =
-  /\b(?:scope|limitations?|caveats?|assumptions?|not\s+formalized|unformalized|partially\s+formalized|remaining\s+gaps?)\b/i;
+  /\b(?:scope|limitations?|caveats?|assumptions?|not\s+formalized|unformalized|partially\s+formalized|remaining\s+gaps?|trust\s+boundar(?:y|ies)|manuscript\s+findings?|known\s+(?:issues?|gaps?|differences?)|pending\s+(?:co-?author\s+)?review)\b/i;
 
 const AI_DISCLOSURE_RE =
   /\b(?:Claude|GPT-[456]|o[134]-|Gemini|DeepSeek|Aristotle|AlphaProof|LeanCopilot|Goedel-Prover|Kimina|Harmonic|Cursor|Codex|Antigravity|autoformaliz\w*|AI[- ]assisted|LLM[- ]assisted|large\s+language\s+model|human\s+audit|provenance)\b/i;

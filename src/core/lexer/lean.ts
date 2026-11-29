@@ -244,7 +244,10 @@ export const LEAN_CODE_PATTERNS = {
   def_decl: () =>
     /^\s*(?:private\s+|protected\s+|noncomputable\s+)?(?:def|structure|inductive|class|abbrev)\s+/gm,
   mathlib_import: () => /^\s*import\s+Mathlib\b/gm,
-  non_vacuity_example: () => /^\s*example\s*[^:=]*∃/gm,
+  non_vacuity_example: () =>
+    /^\s*example\b(?:(?!:=|\n\s*(?:theorem|lemma|def|structure|inductive|class|abbrev|example|axiom|end|namespace)\b)[\s\S]){0,600}?(?:∃|\bExists\b)/gm,
+  non_vacuity_witness_thm: () =>
+    /^\s*(?:private\s+|protected\s+)?(?:theorem|lemma)\s+[A-Za-z0-9_'.]*(?:witness|non_?vacu|satisfiab)[A-Za-z0-9_'.]*(?:(?!:=|\n\s*(?:theorem|lemma|def|structure|inductive|class|abbrev|example|axiom|end|namespace)\b)[\s\S]){0,600}?(?:∃|\bExists\b|\bNonempty\b)/gim,
 } as const;
 
 export function countMatches(text: string, pattern: RegExp): number {
@@ -285,7 +288,9 @@ export function scanLeanSource(code: string): LeanFileScanCounts {
     theorem_decl: countMatches(cleaned, LEAN_CODE_PATTERNS.theorem_decl()),
     def_decl: countMatches(cleaned, LEAN_CODE_PATTERNS.def_decl()),
     mathlib_import: countMatches(cleaned, LEAN_CODE_PATTERNS.mathlib_import()),
-    non_vacuity_example: countMatches(cleaned, LEAN_CODE_PATTERNS.non_vacuity_example()),
+    non_vacuity_example:
+      countMatches(cleaned, LEAN_CODE_PATTERNS.non_vacuity_example()) +
+      countMatches(cleaned, LEAN_CODE_PATTERNS.non_vacuity_witness_thm()),
     loc_nonempty: rawLines.filter((ln) => ln.trim().length > 0).length,
     loc_code: cleanedLines.filter((ln) => ln.trim().length > 0).length,
   };

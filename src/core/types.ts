@@ -123,6 +123,8 @@ export interface LeanFileScanCounts {
 
 export interface SoundnessSignals {
   sorryHits: CodeMatch[];
+  /** Intentional `sorry` stubs in a verified P4 `Challenge.lean` paired with a clean `Solution.lean`. */
+  p4ChallengeSorryHits: CodeMatch[];
   sorryAxHits: CodeMatch[];
   admitHits: CodeMatch[];
   customAxiomHits: CodeMatch[];
@@ -159,8 +161,11 @@ export interface PackagingSignals {
   leanToolchainIsNightly: boolean;
   hasLakefile: boolean;
   lakefileKind?: 'toml' | 'lean';
+  /** Directory containing the resolved Lake package (`""` if repo root). */
+  packageDir?: string;
   declaredLibRoots: string[];
   hasExternalRequires: boolean;
+  hasMathlibDep: boolean;
   hasLakeManifest: boolean;
   lakeManifestValidJson: boolean;
   lakeManifestHasUnpinnedRev: boolean;

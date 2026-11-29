@@ -39,6 +39,11 @@ const CI_STRONG_AUDIT_SIGNALS = new Set([
   'SafeVerify',
 ]);
 
+const LAKE_BUILD_RE = /\blake(?:\s+--?[A-Za-z0-9_-]+)*\s+build\b/i;
+const LEAN_ACTION_RE = /\bleanprover\/lean-action\b/i;
+const ELAN_CI_RE = /\belan(?:-init\.sh|\.lean-lang\.org|\s+toolchain|\s+default)\b/i;
+const LEAN_SCRIPT_VERIFY_RE = /\blake\s+(?:env\s+lean|check|exe)\b|\bverify[_-]ci\b/i;
+
 /**
  * Resolves a relative dependency path against `baseDir` inside the repository.
  * Returns `{ escapesRepoRoot, resolvedPath }`.
@@ -99,10 +104,12 @@ function parseLakefileToml(
 ): {
   declaredLibRoots: string[];
   hasExternalRequires: boolean;
+  hasMathlibDep: boolean;
   relDeps: RelativeDepHit[];
 } {
   const declaredLibRoots: string[] = [];
   let hasExternalRequires = false;
+  let hasMathlibDep = false;
   const relDeps: RelativeDepHit[] = [];
 
   try {
@@ -130,6 +137,11 @@ function parseLakefileToml(
       for (const req of requires) {
         if (!req || typeof req !== 'object') continue;
         const obj = req as Record<string, unknown>;
+        const reqName = typeof obj['name'] === 'string' ? obj['name'].trim().toLowerCase() : '';
+        const reqGit = typeof obj['git'] === 'string' ? obj['git'].toLowerCase() : '';
+        if (reqName === 'mathlib' || reqGit.includes('mathlib')) {
+          hasMathlibDep = true;
+        }
         if (typeof obj['path'] === 'string' && obj['path'].trim()) {
           const depPath = obj['path'].trim();
           const hit = classifyRelativeDep(lakefilePath, depPath, allPaths);
@@ -148,6 +160,9 @@ function parseLakefileToml(
     if (/\[\[require\]\]/.test(content)) {
       hasExternalRequires = true;
     }
+    if (/\bmathlib\b/i.test(content)) {
+      hasMathlibDep = true;
+    }
     const pathRe = /\bpath\s*=\s*"([^"]+)"/g;
     const lineStarts = buildLineIndex(content);
     let m: RegExpExecArray | null;
@@ -162,6 +177,7 @@ function parseLakefileToml(
   return {
     declaredLibRoots: Array.from(new Set(declaredLibRoots)),
     hasExternalRequires,
+    hasMathlibDep,
     relDeps,
   };
 }
@@ -173,6 +189,7 @@ function parseLakefileLean(
 ): {
   declaredLibRoots: string[];
   hasExternalRequires: boolean;
+  hasMathlibDep: boolean;
   relDeps: RelativeDepHit[];
 } {
   // Keep strings intact so we can inspect `from "..."` paths while stripping comments
@@ -188,13 +205,18 @@ function parseLakefileLean(
 
   const relDeps: RelativeDepHit[] = [];
   let hasExternalRequires = false;
+  let hasMathlibDep = false;
 
   // Detect `require <name> from "..."` (local path) vs `require <name> from git "..."`
   const requireLineRe =
-    /^\s*require\s+[A-Za-z0-9_«».-]+(?:\s+from\s+(git\s+)?"([^"]+)")?/gm;
+    /^\s*require\s+([A-Za-z0-9_«».-]+)(?:\s+from\s+(git\s+)?"([^"]+)")?/gm;
   while ((m = requireLineRe.exec(noComments)) !== null) {
-    const isGit = Boolean(m[1]);
-    const quoted = m[2];
+    const reqName = (m[1] ?? '').replace(/[«»]/g, '').toLowerCase();
+    const isGit = Boolean(m[2]);
+    const quoted = m[3];
+    if (reqName === 'mathlib' || (quoted && quoted.toLowerCase().includes('mathlib'))) {
+      hasMathlibDep = true;
+    }
     if (isGit || !quoted) {
       hasExternalRequires = true;
     } else {
@@ -225,6 +247,7 @@ function parseLakefileLean(
   return {
     declaredLibRoots: Array.from(new Set(declaredLibRoots)),
     hasExternalRequires,
+    hasMathlibDep,
     relDeps,
   };
 }
@@ -261,8 +284,15 @@ export function scanPackaging(
       ? 'lean'
       : undefined;
 
+  const packageDir = workspace.lakefilePath
+    ? dirnamePosix(workspace.lakefilePath)
+    : workspace.leanToolchainPath
+      ? dirnamePosix(workspace.leanToolchainPath)
+      : workspace.subdirPrefix.replace(/\/$/, '');
+
   let declaredLibRoots: string[] = [];
   let hasExternalRequires = false;
+  let hasMathlibDep = false;
   const allRelDeps: RelativeDepHit[] = [];
 
   if (workspace.lakefilePath && snapshot.files[workspace.lakefilePath] !== undefined) {
@@ -273,6 +303,7 @@ export function scanPackaging(
         : parseLakefileLean(lakeContent, workspace.lakefilePath, allPaths);
     declaredLibRoots = parsed.declaredLibRoots;
     hasExternalRequires = parsed.hasExternalRequires;
+    hasMathlibDep = parsed.hasMathlibDep;
     allRelDeps.push(...parsed.relDeps);
   }
 
@@ -293,6 +324,10 @@ export function scanPackaging(
         for (const pkg of pkgs) {
           if (!pkg || typeof pkg !== 'object') continue;
           const obj = pkg as Record<string, unknown>;
+          const pkgName = typeof obj['name'] === 'string' ? obj['name'].trim().toLowerCase() : '';
+          if (pkgName === 'mathlib') {
+            hasMathlibDep = true;
+          }
           const pkgType = obj['type'];
           if (pkgType === 'path' && typeof obj['dir'] === 'string') {
             allRelDeps.push(
@@ -324,16 +359,35 @@ export function scanPackaging(
 
   // 4. CI workflow scanning
   const ciSignalSet = new Set<string>();
+  let hasElanVerifiedCi = false;
   for (const wfPath of workspace.ciWorkflowPaths) {
-    const wfTxt = (snapshot.files[wfPath] ?? '').toLowerCase();
+    const wfRaw = snapshot.files[wfPath] ?? '';
+    const wfTxt = wfRaw.toLowerCase();
+    let wfStrongAudit = false;
     for (const kw of CI_AUDIT_KEYWORDS) {
       if (wfTxt.includes(kw.toLowerCase())) {
         ciSignalSet.add(kw);
+        if (CI_STRONG_AUDIT_SIGNALS.has(kw)) {
+          wfStrongAudit = true;
+        }
       }
+    }
+    if (LAKE_BUILD_RE.test(wfRaw)) {
+      ciSignalSet.add('lake build');
+    }
+    if (LEAN_ACTION_RE.test(wfRaw)) {
+      ciSignalSet.add('leanprover/lean-action');
+    }
+    if (ELAN_CI_RE.test(wfRaw) && (wfStrongAudit || LEAN_SCRIPT_VERIFY_RE.test(wfRaw))) {
+      hasElanVerifiedCi = true;
+      ciSignalSet.add('elan-ci-verify');
     }
   }
   const ciSignals = Array.from(ciSignalSet).sort();
-  const hasCiBuild = ciSignalSet.has('lake build');
+  const hasCiBuild =
+    ciSignalSet.has('lake build') ||
+    ciSignalSet.has('leanprover/lean-action') ||
+    hasElanVerifiedCi;
   const hasCiAuditCheck = ciSignals.some((s) => CI_STRONG_AUDIT_SIGNALS.has(s));
 
   return {
@@ -343,8 +397,10 @@ export function scanPackaging(
     leanToolchainIsNightly,
     hasLakefile,
     lakefileKind,
+    packageDir: packageDir || undefined,
     declaredLibRoots,
     hasExternalRequires,
+    hasMathlibDep,
     hasLakeManifest,
     lakeManifestValidJson,
     lakeManifestHasUnpinnedRev,

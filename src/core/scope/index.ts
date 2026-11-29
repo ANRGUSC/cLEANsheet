@@ -27,6 +27,18 @@ const NON_LIBRARY_DIR_SEGMENTS = new Set([
   'benchmarks',
 ]);
 
+const NON_MANUSCRIPT_TEX_SEGMENTS = new Set(['references', 'bibliography', 'citations']);
+
+/**
+ * Checks whether a `.tex` path lives inside a cited-references directory
+ * (e.g. `references/0904.3795v1/...`) rather than the paper's own manuscript.
+ */
+export function isReferenceTexPath(relPath: string): boolean {
+  const norm = normalizePosixPath(relPath);
+  const dirParts = norm.split('/').slice(0, -1);
+  return dirParts.some((seg) => NON_MANUSCRIPT_TEX_SEGMENTS.has(seg.toLowerCase()));
+}
+
 export function normalizePosixPath(p: string): string {
   return p
     .replace(/\\/g, '/')
@@ -73,6 +85,70 @@ export function classifyExcludedPath(relPath: string): string | null {
     }
   }
   return null;
+}
+
+/**
+ * Discovers the primary nested Lean package directory (e.g. `lean/`) inside `subdirPrefix`
+ * when no `lakefile.*` or `lean-toolchain` exists at `subdir` itself.
+ */
+function findPrimaryNestedPackageDir(
+  allPaths: string[],
+  ownedLeanPaths: string[],
+  subdirPrefix: string,
+): string | undefined {
+  if (ownedLeanPaths.length === 0) return undefined;
+  const currentDir = subdirPrefix.replace(/\/$/, '');
+  const candidates = new Map<string, { hasLakefile: boolean; hasToolchain: boolean }>();
+
+  for (const p of allPaths) {
+    if (subdirPrefix && !p.startsWith(subdirPrefix)) continue;
+    if (classifyExcludedPath(p)) continue;
+    const base = basenamePosix(p).toLowerCase();
+    const isLake = base === 'lakefile.toml' || base === 'lakefile.lean';
+    const isTc = base === 'lean-toolchain';
+    if (!isLake && !isTc) continue;
+
+    const dir = dirnamePosix(p);
+    if (dir === currentDir) continue;
+    const prev = candidates.get(dir) ?? { hasLakefile: false, hasToolchain: false };
+    if (isLake) prev.hasLakefile = true;
+    if (isTc) prev.hasToolchain = true;
+    candidates.set(dir, prev);
+  }
+
+  if (candidates.size === 0) return undefined;
+
+  const ranked: Array<{
+    dir: string;
+    hasBoth: boolean;
+    hasLakefile: boolean;
+    leanCount: number;
+    depth: number;
+  }> = [];
+
+  for (const [dir, flags] of candidates.entries()) {
+    const dirPrefix = `${dir}/`;
+    const leanCount = ownedLeanPaths.filter((lp) => lp.startsWith(dirPrefix)).length;
+    if (leanCount === 0) continue;
+    ranked.push({
+      dir,
+      hasBoth: flags.hasLakefile && flags.hasToolchain,
+      hasLakefile: flags.hasLakefile,
+      leanCount,
+      depth: dir.split('/').length,
+    });
+  }
+
+  ranked.sort(
+    (a, b) =>
+      Number(b.hasBoth) - Number(a.hasBoth) ||
+      Number(b.hasLakefile) - Number(a.hasLakefile) ||
+      b.leanCount - a.leanCount ||
+      a.depth - b.depth ||
+      a.dir.localeCompare(b.dir),
+  );
+
+  return ranked[0]?.dir;
 }
 
 /**
@@ -203,7 +279,7 @@ export function resolveScopedWorkspace(snapshot: RepoSnapshot): ScopedWorkspace 
         if (path === companionTex || path.startsWith(`${companionTex}/`)) {
           inRepoTexPaths.push(path);
         }
-      } else if (inSubdir) {
+      } else if (inSubdir && !isReferenceTexPath(path)) {
         inRepoTexPaths.push(path);
       }
     }
@@ -218,15 +294,40 @@ export function resolveScopedWorkspace(snapshot: RepoSnapshot): ScopedWorkspace 
     });
   }
 
-  // Resolve build files walking upward from subdir to repo root
-  const leanToolchainPath = findNearestUpward(allPathsSet, allPaths, subdir, ['lean-toolchain']);
-  const lakefilePath = findNearestUpward(allPathsSet, allPaths, subdir, [
+  // Resolve build files walking upward from subdir to repo root, with downward fallback
+  // when a repository places its Lean package inside a nested directory (e.g. `lean/`).
+  let leanToolchainPath = findNearestUpward(allPathsSet, allPaths, subdir, ['lean-toolchain']);
+  let lakefilePath = findNearestUpward(allPathsSet, allPaths, subdir, [
     'lakefile.toml',
     'lakefile.lean',
   ]);
-  const lakeManifestPath = findNearestUpward(allPathsSet, allPaths, subdir, [
+  let lakeManifestPath = findNearestUpward(allPathsSet, allPaths, subdir, [
     'lake-manifest.json',
   ]);
+
+  const nestedPkgDir =
+    !lakefilePath || !leanToolchainPath
+      ? findPrimaryNestedPackageDir(allPaths, ownedLeanPaths, subdirPrefix)
+      : undefined;
+
+  if (nestedPkgDir) {
+    if (!leanToolchainPath) {
+      leanToolchainPath = findNearestUpward(allPathsSet, allPaths, nestedPkgDir, [
+        'lean-toolchain',
+      ]);
+    }
+    if (!lakefilePath) {
+      lakefilePath = findNearestUpward(allPathsSet, allPaths, nestedPkgDir, [
+        'lakefile.toml',
+        'lakefile.lean',
+      ]);
+    }
+    if (!lakeManifestPath) {
+      lakeManifestPath = findNearestUpward(allPathsSet, allPaths, nestedPkgDir, [
+        'lake-manifest.json',
+      ]);
+    }
+  }
 
   const inheritedRootBuildConfig = Boolean(
     subdirPrefix &&
@@ -245,10 +346,15 @@ export function resolveScopedWorkspace(snapshot: RepoSnapshot): ScopedWorkspace 
     })
     .sort();
 
-  // README files: prefer subdir README, also include root README if distinct
+  // README files: prefer subdir/package README, also include root README if distinct
   const readmeNames = ['README.md', 'readme.md', 'README.rst', 'README.txt', 'README'];
   const readmePaths: string[] = [];
-  const nearReadme = findNearestUpward(allPathsSet, allPaths, subdir, readmeNames);
+  const nearReadme = findNearestUpward(
+    allPathsSet,
+    allPaths,
+    nestedPkgDir ?? subdir,
+    readmeNames,
+  );
   if (nearReadme) readmePaths.push(nearReadme);
   const rootReadme = findNearestUpward(allPathsSet, allPaths, '', readmeNames);
   if (rootReadme && !readmePaths.includes(rootReadme)) {

@@ -46,6 +46,8 @@ describe('Archetypal Lean 4 repository golden fixtures', () => {
     expect(report.summary.tier).toBe('Gold');
     expect(report.summary.badgeLabel).toBe('cLEANsheet Static Gold');
     expect(report.summary.authoringParadigm).toBe('P4');
+    expect(report.categories[3]!.status).toBe('Pass');
+    expect(report.categories[3]!.metrics['nonVacuityWitnessCount']).toBe(1);
     expect(report.summary.goldEvidence).toContain('CI: lake build');
     expect(report.summary.goldEvidence).toContain('Paradigm P4: pinned spec / comparator');
     expect(buildShieldsBadgeMarkdown(report)).toContain('cLEANsheet_Static-Gold-D4AF37');
@@ -264,5 +266,115 @@ describe('Archetypal Lean 4 repository golden fixtures', () => {
     expect(issueUrl).not.toContain('SecretModel');
     expect(issueUrl).not.toContain('blind-submission');
     expect(issueUrl).toContain('redacted');
+  });
+
+  it('10. Real-world P4 nested lean/ package (Challenge.lean sorry stubs + clean Solution.lean + named witnesses + Elan paranoid CI) -> Static Gold (6/6 Pass)', () => {
+    const report = analyzeSnapshot(
+      snap({
+        'lean/lean-toolchain': 'leanprover/lean4:v4.33.1\n',
+        'lean/lakefile.toml': [
+          'name = "Lifo"',
+          '[[require]]',
+          'name = "mathlib"',
+          'git = "https://github.com/leanprover-community/mathlib4.git"',
+          '[[lean_lib]]',
+          'name = "Statements"',
+          '[[lean_lib]]',
+          'name = "Proofs"',
+          '[[lean_lib]]',
+          'name = "Examples"',
+          '[[lean_lib]]',
+          'name = "Challenge"',
+          '[[lean_lib]]',
+          'name = "Solution"',
+        ].join('\n'),
+        'lean/lake-manifest.json': JSON.stringify({
+          packages: [{ type: 'git', name: 'mathlib', rev: SHA_B }],
+        }),
+        'lean/Statements.lean': 'import Mathlib\ndef Thm1 : Prop := True\ndef Thm2 : Prop := True\n',
+        'lean/Proofs.lean':
+          'import Statements\ntheorem thm1_proof : Thm1 := trivial\ntheorem thm2_proof : Thm2 := trivial\n',
+        'lean/Examples/Witness.lean':
+          'import Statements\ntheorem theorem1_witness :\n    ∃ x : Nat, x = 0 := ⟨0, rfl⟩\n',
+        'lean/Challenge.lean':
+          'import Statements\ntheorem thm1 : Thm1 := by sorry\ntheorem thm2 : Thm2 := by sorry\n',
+        'lean/Solution.lean':
+          'import Proofs\ntheorem thm1 : Thm1 := thm1_proof\ntheorem thm2 : Thm2 := thm2_proof\n',
+        '.github/workflows/verify-lean.yml': [
+          'steps:',
+          '  - run: curl -sSf https://elan.lean-lang.org/elan-init.sh | sh',
+          '  - name: Run offline paranoid verification (Comparator / lean4checker)',
+          '    run: python3 tools/verify_ci.py --offline',
+        ].join('\n'),
+        'paper/main.tex':
+          '\\begin{theorem}One\\end{theorem}\n\\begin{theorem}Two\\end{theorem}\n',
+        'references/cited/other.tex':
+          '\\begin{theorem}External1\\end{theorem}\n\\begin{theorem}External2\\end{theorem}\n',
+        'LICENSE': 'MIT License',
+        'README.md': [
+          '# LIFO Paper',
+          '| Paper Result | Lean |',
+          '| :--- | :--- |',
+          '| Theorem 1 | `Solution.lean` |',
+          '### Documented Manuscript Findings',
+          'Developed with Gemini assistance. Trust boundary: kernel checked.',
+        ].join('\n'),
+      }),
+      FIXED_TIME,
+    );
+
+    expect(report.summary.tier).toBe('Gold');
+    expect(report.summary.badgeLabel).toBe('cLEANsheet Static Gold');
+    expect(report.summary.leanToolchain).toBe('leanprover/lean4:v4.33.1');
+    expect(report.categories.every((c) => c.status === 'Pass')).toBe(true);
+    expect(report.categories[0]!.metrics['sorryCount']).toBe(0);
+    expect(report.categories[0]!.metrics['p4ChallengeStubCount']).toBe(2);
+    expect(report.categories[3]!.metrics['nonVacuityWitnessCount']).toBe(1);
+    expect(report.categories[5]!.metrics['latexTheoremEnvs']).toBe(2);
+    expect(report.remediation).toHaveLength(0);
+  });
+
+  it('11. Security guard: Challenge.lean sorry still FAILS (Bronze) if unmatched, dirty Solution, or imported by Proofs', () => {
+    const base = {
+      'lean-toolchain': 'leanprover/lean4:v4.14.0\n',
+      'lakefile.toml': 'name = "p"\n[[lean_lib]]\nname = "Challenge"\n[[lean_lib]]\nname = "Solution"\n[[lean_lib]]\nname = "Proofs"\n',
+      'lake-manifest.json': JSON.stringify({ packages: [] }),
+      '.github/workflows/ci.yml': 'run: lake build && comparator\n',
+      'Challenge.lean': 'theorem thm1 : True := by sorry\ntheorem thm2 : True := by sorry\n',
+    };
+
+    // Case A: Solution.lean misses thm2 -> must Fail (Bronze)
+    const unmatched = analyzeSnapshot(
+      snap({
+        ...base,
+        'Solution.lean': 'theorem thm1 : True := trivial\n',
+      }),
+      FIXED_TIME,
+    );
+    expect(unmatched.summary.tier).toBe('Bronze');
+    expect(unmatched.categories[0]!.status).toBe('Fail');
+
+    // Case B: Solution.lean itself has sorry -> must Fail (Bronze)
+    const dirtySol = analyzeSnapshot(
+      snap({
+        ...base,
+        'Solution.lean': 'theorem thm1 : True := trivial\ntheorem thm2 : True := by sorry\n',
+      }),
+      FIXED_TIME,
+    );
+    expect(dirtySol.summary.tier).toBe('Bronze');
+    expect(dirtySol.categories[0]!.status).toBe('Fail');
+
+    // Case C: Proofs.lean imports Challenge -> must Fail (Bronze)
+    const importedChallenge = analyzeSnapshot(
+      snap({
+        ...base,
+        'Solution.lean': 'theorem thm1 : True := trivial\ntheorem thm2 : True := trivial\n',
+        'Proofs.lean': 'import Challenge\ntheorem cheated : True := thm1\n',
+      }),
+      FIXED_TIME,
+    );
+    expect(importedChallenge.summary.tier).toBe('Bronze');
+    expect(importedChallenge.categories[0]!.status).toBe('Fail');
   });
 });

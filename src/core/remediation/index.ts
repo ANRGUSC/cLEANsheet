@@ -42,9 +42,8 @@ export function buildRemediationPlan(
     signals.semantics.sampleTheoremNames.length > 0
       ? signals.semantics.sampleTheoremNames
       : ['main_theorem'];
-  const workingDirLine = snapshot.subdir
-    ? `\n        working-directory: ${snapshot.subdir}`
-    : '';
+  const effectiveDir = snapshot.subdir || signals.packaging.packageDir || '';
+  const workingDirLine = effectiveDir ? `\n        working-directory: ${effectiveDir}` : '';
 
   // --- P0: Blocking Bronze -> Silver fixes ---
   if (

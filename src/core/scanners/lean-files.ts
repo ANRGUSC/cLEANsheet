@@ -21,10 +21,23 @@ import type {
 
 const DEDICATED_AXIOMS_FILE_RE = /^axioms?\.lean$/i;
 const AUDIT_SCRIPT_FILE_RE = /^(?:audit|check_axioms|verify_axioms)\.lean$/i;
+const CHALLENGE_FILE_RE = /^challenge\.lean$/i;
+const SOLUTION_FILE_RE = /^solution\.lean$/i;
+const IMPORT_CHALLENGE_RE = /^\s*import\s+(?:[A-Za-z0-9_'.]+\.)*Challenge\b/m;
 const COMPACT_SPEC_FILE_RE =
   /^(?:spec|specification|maintheorems|statements|challenge|theoremstatements|interface)\.lean$/i;
 const THEOREM_NAME_RE =
   /^\s*(?:private\s+|protected\s+)?(?:theorem|lemma)\s+([A-Za-z0-9_'.]+)/gm;
+
+function extractDeclaredTheoremNames(cleaned: string): Set<string> {
+  const names = new Set<string>();
+  THEOREM_NAME_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = THEOREM_NAME_RE.exec(cleaned)) !== null) {
+    if (m[1]) names.add(m[1]);
+  }
+  return names;
+}
 
 function findCodeMatches(
   cleaned: string,
@@ -78,12 +91,30 @@ export function scanLeanCorpus(
     rawNonLibFlags.length > 0 && rawNonLibFlags.every((flag) => flag === true);
 
   const sorryHits: CodeMatch[] = [];
+  const p4ChallengeSorryHits: CodeMatch[] = [];
   const sorryAxHits: CodeMatch[] = [];
   const admitHits: CodeMatch[] = [];
   const customAxiomHits: CodeMatch[] = [];
   const nativeDecideHits: CodeMatch[] = [];
   const printAxiomsHits: CodeMatch[] = [];
   const collectAxiomsHits: CodeMatch[] = [];
+
+  // Track P4 Challenge.lean / Solution.lean pairing so intentional Challenge stubs
+  // are only exempted when matched by a clean Solution.lean and never imported elsewhere.
+  const challengeCandidates: Array<{
+    path: string;
+    dir: string;
+    theoremNames: Set<string>;
+    sorryHits: CodeMatch[];
+    hasOtherBypass: boolean;
+  }> = [];
+  const solutionCandidates: Array<{
+    path: string;
+    dir: string;
+    theoremNames: Set<string>;
+    isClean: boolean;
+  }> = [];
+  let challengeImportedElsewhere = false;
 
   const unsafeHits: CodeMatch[] = [];
   const evalHits: CodeMatch[] = [];
@@ -99,6 +130,7 @@ export function scanLeanCorpus(
   let defCount = 0;
   let nonVacuityWitnessCount = 0;
   let blueprintAttrCount = 0;
+  const sampleTheoremNameSet = new Set<string>();
   const sampleTheoremNames: string[] = [];
 
   let ownedLoc = 0;
@@ -139,56 +171,87 @@ export function scanLeanCorpus(
     }
 
     // Category 1: Soundness & TCB
-    sorryHits.push(
-      ...findCodeMatches(
-        cleaned,
-        originalLines,
-        lineStarts,
-        path,
-        LEAN_CODE_PATTERNS.sorry(),
-        inNonLib,
-      ),
+    const fileSorryHits = findCodeMatches(
+      cleaned,
+      originalLines,
+      lineStarts,
+      path,
+      LEAN_CODE_PATTERNS.sorry(),
+      inNonLib,
     );
-    sorryAxHits.push(
-      ...findCodeMatches(
-        cleaned,
-        originalLines,
-        lineStarts,
-        path,
-        LEAN_CODE_PATTERNS.sorry_ax(),
-        inNonLib,
-      ),
+    const fileSorryAxHits = findCodeMatches(
+      cleaned,
+      originalLines,
+      lineStarts,
+      path,
+      LEAN_CODE_PATTERNS.sorry_ax(),
+      inNonLib,
     );
-    admitHits.push(
-      ...findCodeMatches(
-        cleaned,
-        originalLines,
-        lineStarts,
-        path,
-        LEAN_CODE_PATTERNS.admit(),
-        inNonLib,
-      ),
+    const fileAdmitHits = findCodeMatches(
+      cleaned,
+      originalLines,
+      lineStarts,
+      path,
+      LEAN_CODE_PATTERNS.admit(),
+      inNonLib,
     );
-    customAxiomHits.push(
-      ...findCodeMatches(
-        cleaned,
-        originalLines,
-        lineStarts,
-        path,
-        LEAN_CODE_PATTERNS.custom_axiom(),
-        inNonLib,
-      ),
+    const fileCustomAxiomHits = findCodeMatches(
+      cleaned,
+      originalLines,
+      lineStarts,
+      path,
+      LEAN_CODE_PATTERNS.custom_axiom(),
+      inNonLib,
     );
-    nativeDecideHits.push(
-      ...findCodeMatches(
-        cleaned,
-        originalLines,
-        lineStarts,
-        path,
-        LEAN_CODE_PATTERNS.native_decide(),
-        inNonLib,
-      ),
+    const fileNativeDecideHits = findCodeMatches(
+      cleaned,
+      originalLines,
+      lineStarts,
+      path,
+      LEAN_CODE_PATTERNS.native_decide(),
+      inNonLib,
     );
+
+    const isChallengeFile = CHALLENGE_FILE_RE.test(base);
+    const isSolutionFile = SOLUTION_FILE_RE.test(base);
+    if (!isChallengeFile && IMPORT_CHALLENGE_RE.test(cleaned)) {
+      challengeImportedElsewhere = true;
+    }
+
+    if (isChallengeFile) {
+      challengeCandidates.push({
+        path,
+        dir: dirnamePosix(path),
+        theoremNames: extractDeclaredTheoremNames(cleaned),
+        sorryHits: fileSorryHits,
+        hasOtherBypass:
+          fileSorryAxHits.length > 0 ||
+          fileAdmitHits.length > 0 ||
+          fileCustomAxiomHits.length > 0 ||
+          fileNativeDecideHits.length > 0,
+      });
+    } else {
+      sorryHits.push(...fileSorryHits);
+    }
+
+    if (isSolutionFile) {
+      solutionCandidates.push({
+        path,
+        dir: dirnamePosix(path),
+        theoremNames: extractDeclaredTheoremNames(cleaned),
+        isClean:
+          fileSorryHits.length === 0 &&
+          fileSorryAxHits.length === 0 &&
+          fileAdmitHits.length === 0 &&
+          fileCustomAxiomHits.length === 0 &&
+          fileNativeDecideHits.length === 0,
+      });
+    }
+
+    sorryAxHits.push(...fileSorryAxHits);
+    admitHits.push(...fileAdmitHits);
+    customAxiomHits.push(...fileCustomAxiomHits);
+    nativeDecideHits.push(...fileNativeDecideHits);
     printAxiomsHits.push(
       ...findCodeMatches(
         cleaned,
@@ -258,18 +321,41 @@ export function scanLeanCorpus(
     }
     theoremCount += countMatches(cleaned, LEAN_CODE_PATTERNS.theorem_decl());
     defCount += countMatches(cleaned, LEAN_CODE_PATTERNS.def_decl());
-    nonVacuityWitnessCount += countMatches(cleaned, LEAN_CODE_PATTERNS.non_vacuity_example());
+    nonVacuityWitnessCount +=
+      countMatches(cleaned, LEAN_CODE_PATTERNS.non_vacuity_example()) +
+      countMatches(cleaned, LEAN_CODE_PATTERNS.non_vacuity_witness_thm());
 
     const bpCleaned = countMatches(cleaned, LEAN_CODE_PATTERNS.blueprint_attr());
     const bpRaw = countMatches(code, LEAN_CODE_PATTERNS.blueprint_attr());
     blueprintAttrCount += Math.max(bpCleaned, bpRaw);
 
-    if (sampleTheoremNames.length < 5) {
+    if (!isChallengeFile && sampleTheoremNames.length < 5) {
       THEOREM_NAME_RE.lastIndex = 0;
       let tm: RegExpExecArray | null;
       while ((tm = THEOREM_NAME_RE.exec(cleaned)) !== null && sampleTheoremNames.length < 5) {
-        if (tm[1]) sampleTheoremNames.push(tm[1]);
+        if (tm[1] && !sampleTheoremNameSet.has(tm[1])) {
+          sampleTheoremNameSet.add(tm[1]);
+          sampleTheoremNames.push(tm[1]);
+        }
       }
+    }
+  }
+
+  // Classify Challenge.lean `sorry` hits: exempt ONLY when paired with a clean Solution.lean
+  // declaring every challenged theorem and never imported by any other owned module.
+  for (const ch of challengeCandidates) {
+    if (ch.sorryHits.length === 0) continue;
+    const sameDirSol = solutionCandidates.find((s) => s.dir === ch.dir && s.isClean);
+    const anyCleanSol = sameDirSol ?? solutionCandidates.find((s) => s.isClean);
+    const allMatchedInSolution =
+      Boolean(anyCleanSol) &&
+      ch.theoremNames.size > 0 &&
+      Array.from(ch.theoremNames).every((name) => anyCleanSol!.theoremNames.has(name));
+
+    if (!challengeImportedElsewhere && !ch.hasOtherBypass && allMatchedInSolution) {
+      p4ChallengeSorryHits.push(...ch.sorryHits);
+    } else {
+      sorryHits.push(...ch.sorryHits);
     }
   }
 
@@ -285,7 +371,9 @@ export function scanLeanCorpus(
   const hasComparatorConfig = packaging.ciSignals.includes('comparator');
 
   const operationalCoreModel =
-    workspace.ownedLeanPaths.length > 0 && mathlibImportFiles === 0;
+    workspace.ownedLeanPaths.length > 0 &&
+    mathlibImportFiles === 0 &&
+    !packaging.hasMathlibDep;
 
   let authoringParadigm: AuthoringParadigm = 'unknown';
   if (workspace.ownedLeanPaths.length > 0) {
@@ -305,6 +393,7 @@ export function scanLeanCorpus(
   return {
     soundness: {
       sorryHits,
+      p4ChallengeSorryHits,
       sorryAxHits,
       admitHits,
       customAxiomHits,

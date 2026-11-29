@@ -1,4 +1,9 @@
-import { classifyExcludedPath, dirnamePosix, normalizePosixPath } from '../core/scope';
+import {
+  classifyExcludedPath,
+  dirnamePosix,
+  isReferenceTexPath,
+  normalizePosixPath,
+} from '../core/scope';
 
 export interface GitTreeEntry {
   path: string;
@@ -41,6 +46,17 @@ export interface BudgetPlan {
   oversizedSkippedFiles: Array<{ path: string; size: number }>;
   candidateSubdirs: CandidateSubdir[];
 }
+
+const NESTED_PACKAGE_SUPPORT_NAMES = new Set([
+  'lean-toolchain',
+  'lakefile.toml',
+  'lakefile.lean',
+  'lake-manifest.json',
+  'readme.md',
+  'readme.rst',
+  'readme.txt',
+  'readme',
+]);
 
 const BUILD_AND_DOC_NAMES = new Set([
   'lean-toolchain',
@@ -162,6 +178,8 @@ export function planTreeFetch(
   const companionTex = options.companionTexPath ? normalizePosixPath(options.companionTexPath) : '';
 
   const pathsToFetch = new Set<string>();
+  const ownedLeanPaths: string[] = [];
+  const nestedSupportCandidates: string[] = [];
   const oversizedSkippedFiles: Array<{ path: string; size: number }> = [];
   let ownedLeanCount = 0;
   let ownedLeanBytes = 0;
@@ -176,6 +194,7 @@ export function planTreeFetch(
       if (classifyExcludedPath(path)) continue;
       ownedLeanCount++;
       ownedLeanBytes += size;
+      ownedLeanPaths.push(path);
       if (size > budget.maxSingleFileBytes) {
         oversizedSkippedFiles.push({ path, size });
       } else {
@@ -187,7 +206,7 @@ export function planTreeFetch(
     if (path.endsWith('.tex') && !classifyExcludedPath(path)) {
       const matchTex = companionTex
         ? path === companionTex || path.startsWith(`${companionTex}/`)
-        : !subdirPrefix || path.startsWith(subdirPrefix);
+        : (!subdirPrefix || path.startsWith(subdirPrefix)) && !isReferenceTexPath(path);
       if (matchTex && size <= budget.maxSingleFileBytes) {
         pathsToFetch.add(path);
       }
@@ -196,6 +215,30 @@ export function planTreeFetch(
 
     if (isRelevantSupportFile(path, subdirPrefix) && size <= budget.maxSingleFileBytes) {
       pathsToFetch.add(path);
+      continue;
+    }
+
+    if (
+      !subdirPrefix &&
+      path.includes('/') &&
+      !classifyExcludedPath(path) &&
+      size <= budget.maxSingleFileBytes
+    ) {
+      const base = path.slice(path.lastIndexOf('/') + 1).toLowerCase();
+      if (NESTED_PACKAGE_SUPPORT_NAMES.has(base)) {
+        nestedSupportCandidates.push(path);
+      }
+    }
+  }
+
+  // Include build/doc files inside nested Lean package directories (e.g. `lean/lakefile.toml`)
+  // whenever owned `.lean` files live inside that directory.
+  if (nestedSupportCandidates.length > 0 && ownedLeanPaths.length > 0) {
+    for (const cand of nestedSupportCandidates) {
+      const dirPrefix = `${dirnamePosix(cand)}/`;
+      if (ownedLeanPaths.some((lp) => lp.startsWith(dirPrefix))) {
+        pathsToFetch.add(cand);
+      }
     }
   }
 

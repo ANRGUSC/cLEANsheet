@@ -93,6 +93,26 @@ describe('Pre-download fetch budget & monorepo subdir suggester', () => {
     const suggestions = suggestLeanSubdirs(entries);
     expect(suggestions[0]!.subdir).toBe('papers/alpha');
   });
+
+  it('fetches nested lean/ build files and skips references/*.tex on repo-root scans', () => {
+    const entries: GitTreeEntry[] = [
+      { path: 'README.md', type: 'blob', sha: '1', size: 300 },
+      { path: 'LICENSE', type: 'blob', sha: '2', size: 100 },
+      { path: 'lean/lean-toolchain', type: 'blob', sha: '3', size: 25 },
+      { path: 'lean/lakefile.toml', type: 'blob', sha: '4', size: 150 },
+      { path: 'lean/lake-manifest.json', type: 'blob', sha: '5', size: 400 },
+      { path: 'lean/Main.lean', type: 'blob', sha: '6', size: 500 },
+      { path: 'paper/main.tex', type: 'blob', sha: '7', size: 1200 },
+      { path: 'references/1008.0200v1/cited.tex', type: 'blob', sha: '8', size: 1200 },
+    ];
+
+    const plan = planTreeFetch(entries);
+    expect(plan.pathsToFetch).toContain('lean/lean-toolchain');
+    expect(plan.pathsToFetch).toContain('lean/lakefile.toml');
+    expect(plan.pathsToFetch).toContain('lean/lake-manifest.json');
+    expect(plan.pathsToFetch).toContain('paper/main.tex');
+    expect(plan.pathsToFetch).not.toContain('references/1008.0200v1/cited.tex');
+  });
 });
 
 describe('MemoryBlobCache LRU eviction', () => {

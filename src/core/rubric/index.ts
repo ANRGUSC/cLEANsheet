@@ -172,6 +172,23 @@ export function evaluateRubric(
     }
   }
 
+  if (soundness.p4ChallengeSorryHits.length > 0) {
+    cat1Findings.push({
+      ruleId: 'p4_challenge_stub_sorry',
+      severity: 'info',
+      message: `Detected ${soundness.p4ChallengeSorryHits.length} Paradigm P4 \`sorry\` stub(s) in \`Challenge.lean\` matched by clean proofs in \`Solution.lean\` and not imported by proof modules (informational; does not block Gold).`,
+      path: soundness.p4ChallengeSorryHits[0]?.path,
+      line: soundness.p4ChallengeSorryHits[0]?.line,
+      githubUrl: soundness.p4ChallengeSorryHits[0]
+        ? buildGithubBlobUrl(
+            snapshot,
+            soundness.p4ChallengeSorryHits[0].path,
+            soundness.p4ChallengeSorryHits[0].line,
+          )
+        : undefined,
+    });
+  }
+
   if (scale.ownedLeanFiles > 0 && !soundness.hasAuditScript && !packaging.hasCiAuditCheck) {
     cat1Findings.push({
       ruleId: 'missing_axiom_audit',
@@ -189,6 +206,7 @@ export function evaluateRubric(
     surveyModes: [GRADING_CATEGORIES[0].surveyModes],
     metrics: {
       sorryCount: soundness.sorryHits.length,
+      p4ChallengeStubCount: soundness.p4ChallengeSorryHits.length,
       sorryAxCount: soundness.sorryAxHits.length,
       admitCount: soundness.admitHits.length,
       customAxiomCount: soundness.customAxiomHits.length,

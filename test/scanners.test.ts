@@ -109,4 +109,71 @@ describe('Scope resolution and deterministic scanners', () => {
     expect(sig.soundness.sorryHits).toHaveLength(1);
     expect(sig.soundness.sorryHits[0]!.inNonLibraryPath).toBe(true);
   });
+
+  it('auto-discovers nested lean/ package config, excludes references/*.tex, and recognizes lean-action/elan CI', () => {
+    const snap = makeSnapshot({
+      'lean/lean-toolchain': 'leanprover/lean4:v4.33.1\n',
+      'lean/lakefile.toml': [
+        'name = "PaperPkg"',
+        '[[require]]',
+        'name = "mathlib"',
+        'git = "https://github.com/leanprover-community/mathlib4.git"',
+        '[[lean_lib]]',
+        'name = "Main"',
+      ].join('\n'),
+      'lean/lake-manifest.json': JSON.stringify({
+        packages: [{ type: 'git', name: 'mathlib', rev: 'c'.repeat(40) }],
+      }),
+      'lean/Main.lean': 'theorem ok : True := trivial\n',
+      'paper/main.tex': '\\begin{theorem}Main\\end{theorem}\n',
+      'references/1008.0200v1/ref.tex': '\\begin{theorem}Cited\\end{theorem}\n',
+      '.github/workflows/ci.yml':
+        'steps:\n  - uses: actions/checkout@v4\n  - uses: leanprover/lean-action@v1\n',
+      'README.md': '# Paper\nTrust boundary: kernel checked.\n',
+    });
+
+    const ws = resolveScopedWorkspace(snap);
+    expect(ws.leanToolchainPath).toBe('lean/lean-toolchain');
+    expect(ws.lakefilePath).toBe('lean/lakefile.toml');
+    expect(ws.lakeManifestPath).toBe('lean/lake-manifest.json');
+    expect(ws.inRepoTexPaths).toEqual(['paper/main.tex']);
+
+    const sig = extractAllSignals(snap, ws);
+    expect(sig.packaging.hasLeanToolchain).toBe(true);
+    expect(sig.packaging.hasLakefile).toBe(true);
+    expect(sig.packaging.hasLakeManifest).toBe(true);
+    expect(sig.packaging.packageDir).toBe('lean');
+    expect(sig.packaging.hasMathlibDep).toBe(true);
+    expect(sig.packaging.hasCiBuild).toBe(true);
+    expect(sig.semantics.operationalCoreModel).toBe(false);
+    expect(sig.provenance.hasScopeNote).toBe(true);
+    expect(sig.provenance.latex?.texFileCount).toBe(1);
+    expect(sig.provenance.latex?.theorem_envs).toBe(1);
+  });
+
+  it('recognizes flagged lake --no-cache build and elan script-delegated paranoid CI', () => {
+    const snapFlagged = makeSnapshot({
+      'lean-toolchain': 'leanprover/lean4:v4.14.0\n',
+      'lakefile.toml': 'name = "m"\n[[lean_lib]]\nname = "M"\n',
+      'M/Main.lean': 'theorem t : True := trivial\n',
+      '.github/workflows/ci.yml': 'run: lake --no-cache build M\n',
+    });
+    const sigFlagged = extractAllSignals(snapFlagged, resolveScopedWorkspace(snapFlagged));
+    expect(sigFlagged.packaging.hasCiBuild).toBe(true);
+
+    const snapElan = makeSnapshot({
+      'lean-toolchain': 'leanprover/lean4:v4.33.1\n',
+      'lakefile.toml': 'name = "m"\n[[lean_lib]]\nname = "M"\n',
+      'M/Main.lean': 'theorem t : True := trivial\n',
+      '.github/workflows/verify-lean.yml': [
+        'steps:',
+        '  - run: curl -sSf https://elan.lean-lang.org/elan-init.sh | sh',
+        '  - name: Run offline paranoid verification (Comparator / lean4checker)',
+        '    run: python3 tools/verify_ci.py --offline',
+      ].join('\n'),
+    });
+    const sigElan = extractAllSignals(snapElan, resolveScopedWorkspace(snapElan));
+    expect(sigElan.packaging.hasCiBuild).toBe(true);
+    expect(sigElan.packaging.hasCiAuditCheck).toBe(true);
+  });
 });

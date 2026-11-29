@@ -123,6 +123,21 @@ describe('Lean 4 comment stripping and scanner parity (lean-engineering-study)',
     expect(counts.high_risk_metaprog).toBe(1);
     expect(counts.metaprog_override).toBe(2);
   });
+
+  it('detects Lean 4 existential non-vacuity examples and named witness theorems without bleeding across :=', () => {
+    const code = [
+      'example : ∃ x : Nat, x = 0 := ⟨0, rfl⟩',
+      'example (n : Nat) : Exists (fun m => m > n) := ⟨n + 1, Nat.lt_succ_self n⟩',
+      'theorem theorem1_witness :',
+      '    ∃ (x : Nat), x = 0 :=',
+      '  ⟨0, rfl⟩',
+      'example : True := trivial',
+      'theorem regular_exists : ∃ x : Nat, x = 0 := ⟨0, rfl⟩',
+    ].join('\n');
+
+    const counts = scanLeanSource(code);
+    expect(counts.non_vacuity_example).toBe(3);
+  });
 });
 
 describe('LaTeX scanner parity (lean-engineering-study)', () => {
