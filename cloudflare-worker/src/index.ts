@@ -1,5 +1,6 @@
 import { ARXIV_ID_RE } from '../../src/github/arxiv';
 import { extractTexFromArxivPayload } from '../../src/github/tar-tex';
+import { resolveReadOnlyGitHubToken } from './github-app';
 import {
   handleVerifyDispatchEndpoint,
   handleVerifyRecordEndpoint,
@@ -9,6 +10,13 @@ import {
 } from './verify';
 
 export type { WorkerKvStore } from './verify';
+export {
+  isGitHubAppConfigured,
+  pemToPkcs8Der,
+  pkcs1ToPkcs8,
+  resetGitHubAppTokenCache,
+  signGitHubAppJwt,
+} from './github-app';
 
 export interface WorkerEnv extends VerifyEnv {
   /** Comma-separated allowed CORS origins (defaults to https://anrgusc.github.io + localhost). */
@@ -182,8 +190,9 @@ async function handleGhTreeEndpoint(
     'X-GitHub-Api-Version': '2022-11-28',
     'User-Agent': ARXIV_USER_AGENT,
   };
-  if (env.GITHUB_READONLY_TOKEN) {
-    headers['Authorization'] = `Bearer ${env.GITHUB_READONLY_TOKEN}`;
+  const ghToken = await resolveReadOnlyGitHubToken(env, fetchFn);
+  if (ghToken) {
+    headers['Authorization'] = `Bearer ${ghToken}`;
   }
 
   const metaRes = await fetchFn(

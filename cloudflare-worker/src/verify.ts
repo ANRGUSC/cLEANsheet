@@ -10,6 +10,12 @@ import {
   type RepoSnapshot,
   type StaticPreGateResult,
 } from '../../src/core';
+import {
+  isGitHubAppConfigured,
+  resolveDispatchGitHubToken,
+  resolveReadOnlyGitHubToken,
+  type GitHubAppEnv,
+} from './github-app';
 
 export interface WorkerKvStore {
   get(key: string): Promise<string | null>;
@@ -17,11 +23,7 @@ export interface WorkerKvStore {
   delete?(key: string): Promise<void>;
 }
 
-export interface VerifyEnv {
-  /** Read-only GitHub token for public repo tree inspection during static pre-gate. */
-  GITHUB_READONLY_TOKEN?: string;
-  /** Scoped `actions:write` token solely for dispatching `ANRGUSC/cLEANsheet/.github/workflows/verify.yml`. */
-  GITHUB_DISPATCH_TOKEN?: string;
+export interface VerifyEnv extends GitHubAppEnv {
   /** Target verifier repository (defaults to `ANRGUSC/cLEANsheet`). */
   VERIFY_DISPATCH_REPO?: string;
   /** Target workflow ref for dispatch (defaults to `main`). */
@@ -239,6 +241,7 @@ async function runWorkerStaticPreGate(
   subdir: string,
   env: VerifyEnv,
   fetchFn: typeof fetch,
+  now: Date,
 ): Promise<
   | { ok: true; preGate: StaticPreGateResult }
   | { ok: false; status: number; code: string; error: string; preGate?: StaticPreGateResult }
@@ -248,8 +251,9 @@ async function runWorkerStaticPreGate(
     'X-GitHub-Api-Version': '2022-11-28',
     'User-Agent': WORKER_USER_AGENT,
   };
-  if (env.GITHUB_READONLY_TOKEN) {
-    ghHeaders['Authorization'] = `Bearer ${env.GITHUB_READONLY_TOKEN}`;
+  const readToken = await resolveReadOnlyGitHubToken(env, fetchFn, now);
+  if (readToken) {
+    ghHeaders['Authorization'] = `Bearer ${readToken}`;
   }
 
   const metaRes = await fetchFn(
@@ -396,13 +400,14 @@ export async function handleVerifyStatusEndpoint(
 
   const kv = deps.kv ?? env.VERIFY_CACHE;
   const cacheKey = buildDynamicCacheKey(owner, repo, commitSha, subdir);
+  const poolConfigured = isGitHubAppConfigured(env) || Boolean(env.GITHUB_DISPATCH_TOKEN);
   if (!kv) {
     return deps.makeJsonResponse(
       {
         status: 'not_found',
         cached: false,
         cacheKey,
-        poolConfigured: Boolean(env.GITHUB_DISPATCH_TOKEN),
+        poolConfigured,
       },
       200,
       corsOrigin,
@@ -449,7 +454,7 @@ export async function handleVerifyStatusEndpoint(
       status: 'not_found',
       cached: false,
       cacheKey,
-      poolConfigured: Boolean(env.GITHUB_DISPATCH_TOKEN),
+      poolConfigured,
     },
     200,
     corsOrigin,
@@ -595,7 +600,7 @@ export async function handleVerifyDispatchEndpoint(
   }
 
   // 4. v1 Static Pre-Gate (official lean-toolchain, valid lakefile, zero live sorry/admit/native_decide, <= 15k LoC)
-  const gate = await runWorkerStaticPreGate(owner, repo, commitSha, subdir, env, deps.fetchImpl);
+  const gate = await runWorkerStaticPreGate(owner, repo, commitSha, subdir, env, deps.fetchImpl, now);
   if (!gate.ok) {
     return deps.makeJsonResponse(
       {
@@ -612,12 +617,26 @@ export async function handleVerifyDispatchEndpoint(
     );
   }
 
-  // 5. Dispatch ANRGUSC/cLEANsheet/.github/workflows/verify.yml
-  if (!env.GITHUB_DISPATCH_TOKEN) {
+  // 5. Dispatch ANRGUSC/cLEANsheet/.github/workflows/verify.yml (ANRGUSC GitHub App preferred; PAT fallback)
+  let dispatchToken: string | undefined;
+  try {
+    dispatchToken = await resolveDispatchGitHubToken(env, deps.fetchImpl, now);
+  } catch (err) {
+    return deps.makeJsonResponse(
+      {
+        error: err instanceof Error ? err.message : 'GitHub App authentication failed.',
+        code: 'GITHUB_APP_AUTH_FAILED',
+        fallback: 'reviewer-fork',
+      },
+      502,
+      corsOrigin,
+    );
+  }
+  if (!dispatchToken) {
     return deps.makeJsonResponse(
       {
         error:
-          'Shared public runner dispatch token is not configured on this Worker. Use the Reviewer Fork Runner fallback or local CLI.',
+          'Shared public runner dispatch credentials are not configured on this Worker. Use the Reviewer Fork Runner fallback or local CLI.',
         code: 'DISPATCH_NOT_CONFIGURED',
         fallback: 'reviewer-fork',
       },
@@ -634,7 +653,7 @@ export async function handleVerifyDispatchEndpoint(
     method: 'POST',
     headers: {
       Accept: 'application/vnd.github+json',
-      Authorization: `Bearer ${env.GITHUB_DISPATCH_TOKEN}`,
+      Authorization: `Bearer ${dispatchToken}`,
       'Content-Type': 'application/json',
       'X-GitHub-Api-Version': '2022-11-28',
       'User-Agent': WORKER_USER_AGENT,

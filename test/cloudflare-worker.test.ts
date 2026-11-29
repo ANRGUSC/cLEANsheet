@@ -1,6 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { createVerify, generateKeyPairSync } from 'node:crypto';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { gzipSync, strToU8 } from 'fflate';
-import { handleWorkerRequest, type WorkerEnv, type WorkerKvStore } from '../cloudflare-worker/src/index';
+import {
+  handleWorkerRequest,
+  resetGitHubAppTokenCache,
+  signGitHubAppJwt,
+  type WorkerEnv,
+  type WorkerKvStore,
+} from '../cloudflare-worker/src/index';
+
+beforeEach(() => {
+  resetGitHubAppTokenCache();
+});
 
 function makeMemoryKv(): WorkerKvStore {
   const store = new Map<string, string>();
@@ -358,5 +369,117 @@ describe('v2 Gated Clean-Room Verification Worker (/verify, /verify/status, /ver
     expect(cachedBody.status).toBe('cached');
     expect(cachedBody.attestation.axiomClean).toBe(true);
     expect(dispatched).toHaveLength(1);
+  });
+
+  it('authenticates via org-owned GitHub App (both PKCS#1 RSA and PKCS#8 PEM), verifies RS256 JWT, caches installation token, and dispatches verify.yml', async () => {
+    // Generate real ephemeral 2048-bit RSA keypair and export in BOTH GitHub's default PKCS#1 and PKCS#8 formats
+    const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const pkcs1Pem = privateKey.export({ type: 'pkcs1', format: 'pem' }).toString();
+    const pkcs8Pem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+    expect(pkcs1Pem).toContain('BEGIN RSA PRIVATE KEY');
+    expect(pkcs8Pem).toContain('BEGIN PRIVATE KEY');
+
+    // 1. Both PKCS#1 and PKCS#8 PEMs produce cryptographically valid RS256 JWTs verifiable with publicKey
+    for (const pem of [pkcs1Pem, pkcs8Pem]) {
+      const jwt = await signGitHubAppJwt('123456', pem, 1_800_000_000);
+      const parts = jwt.split('.');
+      expect(parts).toHaveLength(3);
+      const payload = JSON.parse(Buffer.from(parts[1]!, 'base64url').toString('utf8')) as {
+        iss: string;
+        iat: number;
+        exp: number;
+      };
+      expect(payload.iss).toBe('123456');
+      expect(payload.iat).toBe(1_800_000_000 - 60);
+      expect(payload.exp).toBe(1_800_000_000 + 540);
+
+      const verifier = createVerify('RSA-SHA256');
+      verifier.update(`${parts[0]}.${parts[1]}`);
+      verifier.end();
+      const sigBytes = Buffer.from(parts[2]!, 'base64url');
+      expect(verifier.verify(publicKey, sigBytes)).toBe(true);
+    }
+
+    // 2. End-to-end POST /verify using GitHub App PKCS#1 PEM (with literal \n escapes too!)
+    const kv = makeMemoryKv();
+    let tokenExchanges = 0;
+    const authHeadersSeen: string[] = [];
+    const env: WorkerEnv = {
+      GITHUB_APP_ID: '98765',
+      GITHUB_APP_INSTALLATION_ID: '555444',
+      GITHUB_APP_PRIVATE_KEY: pkcs1Pem.replace(/\n/g, '\\n'),
+      REVIEWER_PASSCODES: 'APP-PASS',
+    };
+
+    const appFetch: typeof fetch = async (url, init) => {
+      const s = String(url);
+      const auth = new Headers(init?.headers).get('Authorization') ?? '';
+      if (s === 'https://api.github.com/app/installations/555444/access_tokens') {
+        tokenExchanges++;
+        expect(auth.startsWith('Bearer eyJ')).toBe(true);
+        return new Response(
+          JSON.stringify({
+            token: 'ghs_ephemeral_install_token_123',
+            expires_at: new Date(NOW.getTime() + 60 * 60 * 1000).toISOString(),
+          }),
+          { status: 201 },
+        );
+      }
+      if (s.endsWith('/repos/example-lab/clean-paper')) {
+        authHeadersSeen.push(auth);
+        return new Response(
+          JSON.stringify({ default_branch: 'main', private: false, license: { spdx_id: 'MIT' } }),
+          { status: 200 },
+        );
+      }
+      if (s.includes('/git/trees/')) {
+        return new Response(
+          JSON.stringify({
+            truncated: false,
+            tree: [
+              { path: 'lean-toolchain', type: 'blob', size: 30 },
+              { path: 'lakefile.toml', type: 'blob', size: 80 },
+              { path: 'Main.lean', type: 'blob', size: 120 },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (s.startsWith('https://raw.githubusercontent.com/')) {
+        if (s.endsWith('/lean-toolchain')) return new Response('leanprover/lean4:v4.14.0\n', { status: 200 });
+        if (s.endsWith('/lakefile.toml')) return new Response('name = "clean"\n[[lean_lib]]\nname = "Main"\n', { status: 200 });
+        if (s.endsWith('/Main.lean')) return new Response('theorem ok : True := trivial\n#print axioms ok\n', { status: 200 });
+      }
+      if (s.endsWith('/actions/workflows/verify.yml/dispatches') && init?.method === 'POST') {
+        authHeadersSeen.push(auth);
+        return new Response(null, { status: 204 });
+      }
+      return new Response('Not found', { status: 404 });
+    };
+
+    // Status endpoint reports poolConfigured=true when GitHub App secrets are present
+    const statusRes = await handleWorkerRequest(
+      new Request(`https://worker.dev/verify/status/example-lab/clean-paper/${SHA}`),
+      env,
+      { kv, now: () => NOW, fetchImpl: appFetch },
+    );
+    expect(((await statusRes.json()) as { poolConfigured: boolean }).poolConfigured).toBe(true);
+
+    // Dispatch uses cached installation token for BOTH pre-gate read and workflow dispatch (only 1 exchange!)
+    const dispatchRes = await handleWorkerRequest(
+      new Request('https://worker.dev/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Reviewer-Passcode': 'APP-PASS' },
+        body: JSON.stringify({ owner: 'example-lab', repo: 'clean-paper', commitSha: SHA }),
+      }),
+      env,
+      { kv, now: () => NOW, fetchImpl: appFetch },
+    );
+    expect(dispatchRes.status).toBe(202);
+    expect(tokenExchanges).toBe(1);
+    expect(authHeadersSeen).toEqual([
+      'Bearer ghs_ephemeral_install_token_123',
+      'Bearer ghs_ephemeral_install_token_123',
+    ]);
   });
 });

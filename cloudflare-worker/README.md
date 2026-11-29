@@ -18,16 +18,27 @@ A zero-logging Cloudflare Worker supporting v1 read-only ingestion and v2 gated 
   5. **Workflow Dispatch:** Dispatches `verify.yml` on standard public `ubuntu-latest` runners (`$0/min`).
 - **`POST /verify/record`**: Authenticated callback (`VERIFY_CALLBACK_SECRET`) invoked by `verify.yml` on completion to persist verified `cleansheet-dynamic.v2.json` results permanently into `VERIFY_CACHE`.
 
-## Deploy
+## Deploy & Configure (Recommended: `ANRGUSC` Org-Owned GitHub App)
+
+Using an organization-owned GitHub App (`https://github.com/organizations/ANRGUSC/settings/apps/new`) avoids personal PAT expiration and ties bot identity cleanly to `ANRGUSC`:
+
+1. Create a GitHub App under `ANRGUSC` (e.g., `cLEANsheet Verifier`) with:
+   - **Webhook:** Unchecked (not needed)
+   - **Repository permissions:** `Actions: Read and write`, `Metadata: Read-only` (zero code write permissions)
+   - **Install App:** Only on `ANRGUSC/cLEANsheet` (note the numeric **App ID** and **Installation ID** from the installation URL `.../installations/<INSTALLATION_ID>`)
+   - Generate and download a **Private Key** (`.pem` — the Worker accepts GitHub's default PKCS#1 `RSA PRIVATE KEY` PEM directly via Web Crypto, no `openssl` conversion needed)
+2. Upload secrets and deploy:
 
 ```bash
 cd cloudflare-worker
-npx wrangler kv namespace create VERIFY_CACHE   # Paste resulting id into wrangler.toml
-npx wrangler secret put GITHUB_READONLY_TOKEN   # Optional: zero-write public-repo token (NAT fallback + pre-gate)
-npx wrangler secret put GITHUB_DISPATCH_TOKEN   # v2: fine-grained actions:write scoped ONLY to ANRGUSC/cLEANsheet
-npx wrangler secret put REVIEWER_PASSCODES      # Optional: comma-separated conference/journal reviewer passcodes
-npx wrangler secret put VERIFY_CALLBACK_SECRET  # Shared secret matching GitHub Actions secret VERIFY_CALLBACK_SECRET
-npx wrangler deploy
+wrangler secret put GITHUB_APP_ID               # Numeric App ID from GitHub App General settings
+wrangler secret put GITHUB_APP_INSTALLATION_ID  # Numeric Installation ID on ANRGUSC/cLEANsheet
+wrangler secret put GITHUB_APP_PRIVATE_KEY < path/to/cleansheet-verifier.private-key.pem
+wrangler secret put REVIEWER_PASSCODES          # Optional: comma-separated conference/journal passcodes
+wrangler secret put VERIFY_CALLBACK_SECRET      # Already synced with GitHub Actions secret VERIFY_CALLBACK_SECRET
+wrangler deploy
 ```
 
-Then set `VITE_WORKER_URL=https://cleansheet-worker.<your-subdomain>.workers.dev` in **GitHub Repository Settings → Secrets and variables → Actions → Variables** so GitHub Pages builds enable both v1 and v2 endpoints automatically.
+*(Legacy fine-grained PAT fallbacks `GITHUB_DISPATCH_TOKEN` and `GITHUB_READONLY_TOKEN` remain supported if GitHub App secrets are omitted.)*
+
+Set `VITE_WORKER_URL=https://cleansheet-worker.<your-subdomain>.workers.dev` in **GitHub Repository Settings → Secrets and variables → Actions → Variables** so GitHub Pages builds enable both v1 and v2 endpoints automatically.
