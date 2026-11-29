@@ -6,6 +6,7 @@ import type { WorkerRequest, WorkerResponse } from '../worker/protocol';
 import { renderActionPlan } from './components/action-plan';
 import { renderExportBar } from './components/export-bar';
 import { renderInputForm, type FormValues } from './components/input-form';
+import { renderLimitationsPanel } from './components/limitations';
 import { renderScorecard } from './components/scorecard';
 import { renderSubdirPicker, type SubdirPickerState } from './components/subdir-picker';
 import { clearNode, h } from './dom';
@@ -545,6 +546,7 @@ function renderApp(): void {
     contentNodes.push(renderIdleOverview());
   }
 
+  contentNodes.push(renderLimitationsPanel());
   contentNodes.push(renderFooter());
 
   root.appendChild(renderAnrgBar());

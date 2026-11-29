@@ -703,6 +703,102 @@ code,
   padding-top: 0.65rem;
 }
 
+.trust-more-link {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Expandable Scope & Limitations Panel */
+.limitations-box {
+  padding: 0;
+  overflow: hidden;
+  border-left: 4px solid var(--usc-gold);
+}
+
+.limitations-summary {
+  padding: 0.9rem 1.35rem;
+  cursor: pointer;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  list-style: none;
+  user-select: none;
+  transition: background-color 0.15s ease;
+}
+
+.limitations-summary::-webkit-details-marker {
+  display: none;
+}
+
+.limitations-summary:hover {
+  background: var(--surface-subtle);
+}
+
+.limitations-summary-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.limitations-pill {
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+}
+
+.limitations-teaser {
+  font-size: 0.88rem;
+  font-weight: 550;
+  color: var(--text);
+}
+
+.limitations-toggle {
+  font-size: 0.82rem;
+  font-weight: 650;
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  white-space: nowrap;
+}
+
+.limitations-toggle::after {
+  content: '▾';
+  display: inline-block;
+  transition: transform 0.15s ease;
+}
+
+.limitations-box[open] .limitations-toggle::after {
+  transform: rotate(180deg);
+}
+
+.limitations-body {
+  padding: 1rem 1.45rem 1.25rem;
+  border-top: 1px solid var(--border);
+  background: var(--surface-subtle);
+  font-size: 0.86rem;
+  color: var(--text-muted);
+}
+
+.limitations-intro {
+  margin: 0 0 0.7rem;
+  color: var(--text);
+}
+
+.limitations-list {
+  margin: 0;
+  padding-left: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.limitations-list strong {
+  color: var(--text);
+}
+
 /* 6-Row Matrix */
 .cat-matrix {
   display: flex;

@@ -4,6 +4,7 @@ import { analyzeSnapshot, type RepoSnapshot } from '../src/core';
 import { safeHref } from '../src/ui/dom';
 import { renderActionPlan } from '../src/ui/components/action-plan';
 import { renderExportBar } from '../src/ui/components/export-bar';
+import { renderLimitationsPanel } from '../src/ui/components/limitations';
 import { renderScorecard } from '../src/ui/components/scorecard';
 import { renderSubdirPicker } from '../src/ui/components/subdir-picker';
 
@@ -88,5 +89,14 @@ describe('UI components & XSS safety (happy-dom)', () => {
     expect(optBtn).not.toBeNull();
     optBtn!.click();
     expect(onPick).toHaveBeenCalledWith('papers/foo');
+  });
+
+  it('renders Limitations panel collapsed by default with all explicit survey boundaries', () => {
+    const panel = renderLimitationsPanel() as HTMLDetailsElement;
+    expect(panel.tagName.toLowerCase()).toBe('details');
+    expect(panel.open).toBe(false);
+    expect(panel.textContent).toContain('Static Hygiene ≠ Compiling Proof');
+    expect(panel.textContent).toContain('Clean Kernel ≠ Semantic Fidelity');
+    expect(panel.textContent).toContain('Operational System-Verification Caveat');
   });
 });

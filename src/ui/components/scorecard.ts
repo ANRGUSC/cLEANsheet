@@ -244,8 +244,24 @@ export function renderScorecard(
       'p',
       { className: 'trust-line' },
       summary.verificationScope === 'dynamic-verified'
-        ? 'Verified via clean-room kernel replay + static hygiene. Semantic equivalence with manuscript prose still requires Layer A review.'
-        : 'Static hygiene check only — does not execute lake build, check transitive dependency axioms, or verify prose equivalence.',
+        ? 'Verified via clean-room kernel replay + static hygiene. Semantic equivalence with manuscript prose still requires Layer A review. '
+        : 'Static hygiene check only — does not execute lake build, check transitive dependency axioms, or verify prose equivalence. ',
+      h(
+        'a',
+        {
+          className: 'trust-more-link',
+          href: '#scope-limitations',
+          onClick: (e) => {
+            e.preventDefault();
+            const panel = document.getElementById('scope-limitations') as HTMLDetailsElement | null;
+            if (panel) {
+              panel.open = true;
+              panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
+          },
+        },
+        'Read limitations →',
+      ),
     ),
   );
 
