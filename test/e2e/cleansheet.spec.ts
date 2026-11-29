@@ -480,4 +480,134 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
     expect(net.unauthorizedExternalCalls).toEqual([]);
     expect(errors).toEqual([]);
   });
+
+  test('9. v2 Cached Worker verification upgrades Static Gold to cLEANsheet Verified Gold with 0 extra GitHub API calls', async ({
+    context,
+    page,
+  }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    const net = await installMockNetwork(context, {
+      repos: [GOLD_REPO],
+      worker: {
+        verifyStatus: {
+          [`example-lab/gold-paper@${GOLD_SHA_NEW}`]: {
+            status: 'cached',
+            cached: true,
+            attestation: {
+              source: 'worker-verified-cache',
+              schemaVersion: 'cleansheet-dynamic.v2',
+              verifierVersion: '2.0.0',
+              commitSha: GOLD_SHA_NEW,
+              buildStatus: 'pass',
+              buildPassed: true,
+              axiomClean: true,
+              checkedTheorems: 14,
+              unexpectedAxioms: [],
+              wallTimeSec: 21.3,
+              verifiedWorkflowRef: 'ANRGUSC/cLEANsheet/.github/workflows/verify.yml@v2',
+              runnerEnvironment: 'github-hosted',
+              checkRunUrl: 'https://github.com/ANRGUSC/cLEANsheet/actions/runs/12345',
+            },
+          },
+        },
+      },
+    });
+    const errors = attachPageErrorGuard(page);
+
+    await page.goto('./?repo=example-lab/gold-paper&ref=main');
+
+    await expect(page.locator('.tier-gold')).toHaveText('cLEANsheet Verified Gold');
+    await expect(page.locator('.verdict-headline')).toContainText(
+      'Clean-room Lean 4 kernel build & axiom audit verified (14 theorems',
+    );
+    await expect(page.locator('#dynamic-result-summary')).toContainText('Verified Gold (Sigstore OIDC)');
+    expect(net.githubApiCalls.length).toBeLessThanOrEqual(3);
+
+    // Export badge reflects Verified Gold
+    await page.locator('.export-trigger').click();
+    await page.getByRole('menuitem', { name: 'Copy README Badge' }).click();
+    const badgeText = await page.evaluate(() => navigator.clipboard.readText());
+    expect(badgeText).toContain('cLEANsheet_Verified-Gold-D4AF37');
+
+    expect(net.unauthorizedExternalCalls).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  test('10. v2 Dynamic verification ladder: local JSON upload stays Self-Reported, and 429 cap falls back to Reviewer Fork', async ({
+    context,
+    page,
+  }) => {
+    const net = await installMockNetwork(context, {
+      repos: [GOLD_REPO],
+      allowReviewerForkDispatch: true,
+      worker: {
+        verifyDispatch: {
+          status: 429,
+          body: {
+            error: 'Shared public runner pool reached its global daily cap (40 builds/day).',
+            code: 'GLOBAL_QUOTA_EXCEEDED',
+            fallback: 'reviewer-fork',
+          },
+        },
+      },
+    });
+    const errors = attachPageErrorGuard(page);
+
+    await page.goto('./?repo=example-lab/gold-paper&ref=main');
+    await expect(page.locator('.tier-gold')).toHaveText('cLEANsheet Static Gold');
+
+    // Expand v2 dynamic verification panel
+    await page.locator('#dynamic-verification-panel summary').click();
+
+    // 10A: Upload local cleansheet-dynamic.v2.json -> displays Self-Reported Dynamic Result (never Verified Gold!)
+    const localDynamicJson = JSON.stringify({
+      schemaVersion: 'cleansheet-dynamic.v2',
+      verifierVersion: '2.0.0',
+      executedAt: '2026-11-29T03:00:00Z',
+      target: { owner: 'example-lab', repo: 'gold-paper', commitSha: GOLD_SHA_NEW },
+      environment: {
+        networkMode: 'none',
+        securityFlags: ['--network=none'],
+        runnerEnvironment: 'local',
+      },
+      build: { status: 'pass', exitCode: 0, passed: true, wallTimeSec: 9.5 },
+      axioms: {
+        clean: true,
+        targetModulesCount: 2,
+        checkedTheorems: 8,
+        standardAxiomsUsed: ['propext'],
+        nonstandardAxiomsDetected: [],
+        sorryAxDetected: false,
+        ofReduceBoolDetected: false,
+        trustCompilerDetected: false,
+        unexpectedAxioms: [],
+      },
+    });
+
+    await page.locator('#dynamic-json-input').setInputFiles({
+      name: 'cleansheet-dynamic.v2.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(localDynamicJson, 'utf8'),
+    });
+
+    await expect(page.locator('.tier-gold')).toHaveText('cLEANsheet Static Gold');
+    await expect(page.locator('.banner-badges')).toContainText('Self-Reported Dynamic Result');
+    await expect(page.locator('#dynamic-result-summary')).toContainText('Clean (8 theorems)');
+
+    // 10B: Click shared pool verify -> hits 429 cap -> highlights Reviewer Fork fallback -> dispatch succeeds
+    await page.locator('#verify-passcode-input').fill('CONF-2026');
+    await page.locator('#dispatch-public-pool-btn').click();
+    await expect(page.locator('#reviewer-fork-section')).toHaveClass(/dynamic-option-highlight/);
+
+    await page.locator('#reviewer-fork-repo-input').fill('reviewer-alice/cleansheet-runner');
+    await page.locator('#reviewer-fork-pat-input').fill('ghp_reviewer_token');
+    await page.locator('#dispatch-reviewer-fork-btn').click();
+    await expect(page.locator('#dynamic-verification-panel')).toContainText(
+      'Dispatched clean-room verification on reviewer-alice/cleansheet-runner',
+    );
+
+    expect(net.unauthorizedExternalCalls).toEqual([]);
+    // Ignore Chromium's expected network log for the intentionally mocked 429 quota response
+    expect(errors.filter((e) => !e.includes('status of 429'))).toEqual([]);
+  });
 });

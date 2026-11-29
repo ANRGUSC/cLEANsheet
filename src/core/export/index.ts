@@ -71,6 +71,16 @@ export function formatReportMarkdown(report: ScorecardReportV1): string {
   if (report.summary.goldEvidence.length > 0) {
     lines.push(`- **Audit Evidence:** ${report.summary.goldEvidence.join(', ')}`);
   }
+  if (report.dynamicAttestation) {
+    const att = report.dynamicAttestation;
+    const provenanceLabel =
+      report.summary.verificationScope === 'dynamic-verified'
+        ? `Verified via \`${att.verifiedWorkflowRef ?? 'ANRGUSC/cLEANsheet'}\` (${att.runnerEnvironment ?? 'github-hosted'})`
+        : 'Self-Reported Dynamic Result (unattested / local run)';
+    lines.push(
+      `- **Dynamic Clean-Room Kernel Replay:** ${att.buildPassed ? 'Build Passed' : 'Build Failed'} · ${att.axiomClean ? `Axiom-Clean (${att.checkedTheorems} theorems)` : `Non-standard axioms detected (${att.unexpectedAxioms.length})`} · ${provenanceLabel}`,
+    );
+  }
   if (report.target.permalink) {
     lines.push(`- **Permalink:** ${report.target.permalink}`);
   }

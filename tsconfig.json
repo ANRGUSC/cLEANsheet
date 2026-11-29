@@ -18,8 +18,10 @@
   "include": [
     "src",
     "test",
+    "v2/cli",
     "cloudflare-worker/src",
     "vite.config.ts",
+    "vite.cli.config.ts",
     "vitest.config.ts",
     "playwright.config.ts"
   ]

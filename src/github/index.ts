@@ -5,3 +5,4 @@ export * from './client';
 export * from './local-zip';
 export * from './tar-tex';
 export * from './arxiv';
+export * from './dynamic-bridge';

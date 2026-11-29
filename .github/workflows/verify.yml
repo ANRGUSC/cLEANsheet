@@ -1,0 +1,266 @@
+name: cLEANsheet Clean-Room Verify
+
+on:
+  workflow_call:
+    inputs:
+      target_repo:
+        description: 'Target GitHub repository (owner/repo); defaults to calling repo'
+        required: false
+        type: string
+        default: ''
+      commit_sha:
+        description: 'Pinned 40-char commit SHA to verify; defaults to calling SHA'
+        required: false
+        type: string
+        default: ''
+      subdir:
+        description: 'Optional subdirectory containing the Lean 4 project'
+        required: false
+        type: string
+        default: ''
+      run_comparator:
+        description: 'Run lake exe comparator if comparator.json is present'
+        required: false
+        type: boolean
+        default: false
+      force_bypass_pregate:
+        description: 'Allow bypassing the 15k LoC static pre-gate (reviewer fork / author CI)'
+        required: false
+        type: boolean
+        default: false
+    outputs:
+      build_passed:
+        description: 'Whether clean-room lake build succeeded'
+        value: ${{ jobs.verify.outputs.build_passed }}
+      axiom_clean:
+        description: 'Whether all audited theorems used only standard Lean axioms'
+        value: ${{ jobs.verify.outputs.axiom_clean }}
+      checked_theorems:
+        description: 'Number of theorems audited by Lean.collectAxioms'
+        value: ${{ jobs.verify.outputs.checked_theorems }}
+
+  workflow_dispatch:
+    inputs:
+      target_repo:
+        description: 'Public GitHub repository (owner/repo)'
+        required: true
+        type: string
+      commit_sha:
+        description: 'Pinned 40-char commit SHA'
+        required: true
+        type: string
+      subdir:
+        description: 'Optional subdirectory containing the Lean 4 project'
+        required: false
+        type: string
+        default: ''
+      run_comparator:
+        description: 'Run lake exe comparator if comparator.json is present'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: cleansheet-verify-${{ inputs.target_repo || github.repository }}-${{ inputs.commit_sha || github.sha }}-${{ inputs.subdir }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    # Strictly standard public ubuntu-latest runners ($0/min on public repositories)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      max-parallel: 2
+      matrix:
+        slot: [1]
+    outputs:
+      build_passed: ${{ steps.summary.outputs.build_passed }}
+      axiom_clean: ${{ steps.summary.outputs.axiom_clean }}
+      checked_theorems: ${{ steps.summary.outputs.checked_theorems }}
+
+    steps:
+      - name: Validate inputs and enforce immutable SHA
+        id: meta
+        env:
+          RAW_REPO: ${{ inputs.target_repo || github.repository }}
+          RAW_SHA: ${{ inputs.commit_sha || github.sha }}
+          RAW_SUBDIR: ${{ inputs.subdir }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RAW_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "Invalid target_repo: $RAW_REPO" >&2
+            exit 1
+          fi
+          if [[ ! "$RAW_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "commit_sha must be a pinned 40-char hexadecimal SHA: $RAW_SHA" >&2
+            exit 1
+          fi
+          if [[ -n "$RAW_SUBDIR" ]] && [[ "$RAW_SUBDIR" == *".."* || "$RAW_SUBDIR" == /* ]]; then
+            echo "Invalid subdir: $RAW_SUBDIR" >&2
+            exit 1
+          fi
+          OWNER="${RAW_REPO%%/*}"
+          REPO="${RAW_REPO#*/}"
+          echo "target_repo=$RAW_REPO" >> "$GITHUB_OUTPUT"
+          echo "owner=$OWNER" >> "$GITHUB_OUTPUT"
+          echo "repo=$REPO" >> "$GITHUB_OUTPUT"
+          echo "commit_sha=${RAW_SHA,,}" >> "$GITHUB_OUTPUT"
+          echo "subdir=$RAW_SUBDIR" >> "$GITHUB_OUTPUT"
+
+      - name: Reclaim runner disk space for Lean 4 + Mathlib cache
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost || true
+          df -h /
+
+      - name: Checkout cLEANsheet verifier tooling
+        uses: actions/checkout@v4
+        with:
+          repository: ANRGUSC/cLEANsheet
+          path: cleansheet-tooling
+
+      - name: Setup Node.js for static pre-gate & CLI
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: cleansheet-tooling/package-lock.json
+
+      - name: Build cLEANsheet v2 CLI
+        working-directory: cleansheet-tooling
+        run: |
+          npm ci --ignore-scripts
+          npm run build:cli
+
+      - name: Fetch target repository at pinned SHA (hooks disabled)
+        env:
+          TARGET_REPO: ${{ steps.meta.outputs.target_repo }}
+          COMMIT_SHA: ${{ steps.meta.outputs.commit_sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p target-repo
+          git -c core.hooksPath=/dev/null init target-repo
+          git -c core.hooksPath=/dev/null -C target-repo remote add origin "https://github.com/${TARGET_REPO}.git"
+          git -c core.hooksPath=/dev/null -C target-repo fetch --depth=1 origin "$COMMIT_SHA"
+          git -c core.hooksPath=/dev/null -C target-repo checkout --detach FETCH_HEAD
+
+      - name: Pull clean-room sandbox image (fallback to local build)
+        id: image
+        run: |
+          set -euo pipefail
+          IMAGE="ghcr.io/anrgusc/cleansheet-sandbox:v2"
+          if docker pull "$IMAGE"; then
+            echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+          else
+            docker build -t "$IMAGE" cleansheet-tooling/v2/sandbox
+            echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run two-phase clean-room verification (Phase A cache -> Phase B --network=none)
+        id: run_verify
+        continue-on-error: true
+        env:
+          TARGET_OWNER: ${{ steps.meta.outputs.owner }}
+          TARGET_REPO_NAME: ${{ steps.meta.outputs.repo }}
+          COMMIT_SHA: ${{ steps.meta.outputs.commit_sha }}
+          SUBDIR: ${{ steps.meta.outputs.subdir }}
+          SANDBOX_IMAGE: ${{ steps.image.outputs.image }}
+          RUN_COMPARATOR: ${{ inputs.run_comparator }}
+          FORCE_BYPASS: ${{ inputs.force_bypass_pregate }}
+          RUNNER_ENV: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          ARGS=(
+            verify "$PWD/target-repo"
+            --owner "$TARGET_OWNER"
+            --repo "$TARGET_REPO_NAME"
+            --commit-sha "$COMMIT_SHA"
+            --image "$SANDBOX_IMAGE"
+            --cache-dir "$PWD/.cleansheet-cache"
+            --timeout 720
+            --cpus 2
+            --memory 8g
+            --pids-limit 256
+            --runner-env "${RUNNER_ENV:-github-hosted}"
+            --workflow-ref "${GITHUB_WORKFLOW_REF}"
+            --out "$PWD/out/cleansheet-dynamic.v2.json"
+            --static-out "$PWD/out/cleansheet-report.v1.json"
+            --badge-out "$PWD/out/cleansheet-badge.json"
+          )
+          if [[ -n "$SUBDIR" ]]; then
+            ARGS+=(--subdir "$SUBDIR")
+          fi
+          if [[ "$RUN_COMPARATOR" == "true" ]]; then
+            ARGS+=(--run-comparator)
+          fi
+          if [[ "$FORCE_BYPASS" == "true" ]]; then
+            ARGS+=(--force)
+          fi
+          node cleansheet-tooling/dist-cli/cleansheet-cli.mjs "${ARGS[@]}"
+
+      - name: Extract dynamic verification summary
+        id: summary
+        if: always()
+        run: |
+          set -euo pipefail
+          if [[ -f out/cleansheet-dynamic.v2.json ]]; then
+            python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          with open("out/cleansheet-dynamic.v2.json", "r", encoding="utf-8") as fh:
+              doc = json.load(fh)
+          print(f"build_passed={'true' if doc.get('build', {}).get('passed') else 'false'}")
+          print(f"axiom_clean={'true' if doc.get('axioms', {}).get('clean') else 'false'}")
+          print(f"checked_theorems={int(doc.get('axioms', {}).get('checkedTheorems', 0))}")
+          PY
+          else
+            echo "build_passed=false" >> "$GITHUB_OUTPUT"
+            echo "axiom_clean=false" >> "$GITHUB_OUTPUT"
+            echo "checked_theorems=0" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Attest clean-room dynamic report via GitHub OIDC + Sigstore
+        if: ${{ hashFiles('out/cleansheet-dynamic.v2.json') != '' }}
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: out/cleansheet-dynamic.v2.json
+
+      - name: Publish result to Cloudflare Worker SHA cache (if configured)
+        if: ${{ hashFiles('out/cleansheet-dynamic.v2.json') != '' && vars.VITE_WORKER_URL != '' && secrets.VERIFY_CALLBACK_SECRET != '' }}
+        env:
+          WORKER_URL: ${{ vars.VITE_WORKER_URL }}
+          CALLBACK_SECRET: ${{ secrets.VERIFY_CALLBACK_SECRET }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' | curl -fsS -X POST "${WORKER_URL%/}/verify/record" \
+            -H "Content-Type: application/json" \
+            -H "Authorization: Bearer ${CALLBACK_SECRET}" \
+            --data-binary @-
+          import json, os
+          with open("out/cleansheet-dynamic.v2.json", "r", encoding="utf-8") as fh:
+              report = json.load(fh)
+          payload = {
+              "report": report,
+              "checkRunUrl": os.environ.get("RUN_URL", ""),
+          }
+          print(json.dumps(payload))
+          PY
+
+      - name: Upload tiny JSON verification artifacts (1-day retention)
+        if: always() && hashFiles('out/*.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: cleansheet-dynamic-${{ steps.meta.outputs.commit_sha }}
+          path: out/*.json
+          retention-days: 1
+
+      - name: Fail job if clean-room build or axiom audit failed
+        if: ${{ steps.summary.outputs.build_passed != 'true' || steps.summary.outputs.axiom_clean != 'true' }}
+        run: |
+          echo "Clean-room verification failed (build_passed=${{ steps.summary.outputs.build_passed }}, axiom_clean=${{ steps.summary.outputs.axiom_clean }})." >&2
+          exit 1

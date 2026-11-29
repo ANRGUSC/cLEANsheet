@@ -1,0 +1,40 @@
+name: cLEANsheet Reviewer Fork Verify
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_repo:
+        description: 'Public GitHub repository to verify (owner/repo)'
+        required: true
+        type: string
+      commit_sha:
+        description: 'Pinned 40-char commit SHA to verify'
+        required: true
+        type: string
+      subdir:
+        description: 'Optional project subdirectory'
+        required: false
+        type: string
+        default: ''
+      run_comparator:
+        description: 'Run lake exe comparator if comparator.json is present'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+
+jobs:
+  clean-room-verify:
+    # Calls ANRG's pinned reusable clean-room workflow so GitHub OIDC + Sigstore
+    # mints an unforgeable provenance attestation (job_workflow_ref + github-hosted).
+    uses: ANRGUSC/cLEANsheet/.github/workflows/verify.yml@v2
+    with:
+      target_repo: ${{ inputs.target_repo }}
+      commit_sha: ${{ inputs.commit_sha }}
+      subdir: ${{ inputs.subdir }}
+      run_comparator: ${{ inputs.run_comparator }}
+      force_bypass_pregate: true

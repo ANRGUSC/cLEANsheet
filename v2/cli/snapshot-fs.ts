@@ -1,0 +1,157 @@
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import {
+  analyzeSnapshot,
+  classifyExcludedPath,
+  evaluateStaticPreGate,
+  type RepoSnapshot,
+  type ScorecardReportV1,
+  type StaticPreGateResult,
+} from '../../src/core';
+
+const MAX_READ_BYTES = 1_500_000;
+const SKIP_WALK_DIRS = new Set([
+  '.git',
+  '.lake',
+  'lake-packages',
+  'node_modules',
+  'dist',
+  '.e2e-dist',
+  '__pycache__',
+]);
+
+const RELEVANT_BASENAMES = new Set([
+  'lean-toolchain',
+  'lakefile.toml',
+  'lakefile.lean',
+  'lake-manifest.json',
+  'license',
+  'license.md',
+  'license.txt',
+  'copying',
+  'comparator.json',
+]);
+
+function isRelevantTextFile(posixPath: string): boolean {
+  const lower = posixPath.toLowerCase();
+  const base = lower.split('/').pop() ?? lower;
+  if (lower.endsWith('.lean')) {
+    return classifyExcludedPath(posixPath) === null;
+  }
+  if (lower.endsWith('.tex')) return true;
+  if (RELEVANT_BASENAMES.has(base)) return true;
+  if (base.startsWith('readme')) return true;
+  if (lower.startsWith('.github/workflows/') && (lower.endsWith('.yml') || lower.endsWith('.yaml'))) {
+    return true;
+  }
+  if (lower === '.gitlab-ci.yml') return true;
+  if (lower.includes('comparator') && lower.endsWith('.json')) return true;
+  return false;
+}
+
+export function detectGitCommitSha(repoDir: string): string {
+  if (existsSync(path.join(repoDir, '.git'))) {
+    try {
+      const sha = execFileSync('git', ['-C', repoDir, 'rev-parse', 'HEAD'], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim();
+      if (/^[0-9a-f]{40}$/i.test(sha)) {
+        return sha.toLowerCase();
+      }
+    } catch {
+      // Fall back to deterministic content hash below
+    }
+  }
+  return '';
+}
+
+export interface LocalSnapshotOptions {
+  repoDir: string;
+  owner?: string;
+  repo?: string;
+  commitSha?: string;
+  subdir?: string;
+}
+
+/**
+ * Builds an in-memory `RepoSnapshot` from a local filesystem directory,
+ * reusing `src/core/scope/` exclusions so `.git`/`.lake`/vendored directories
+ * never bloat memory.
+ */
+export function buildSnapshotFromLocalDir(options: LocalSnapshotOptions): RepoSnapshot {
+  const rootDir = path.resolve(options.repoDir);
+  if (!existsSync(rootDir) || !statSync(rootDir).isDirectory()) {
+    throw new Error(`Repository directory does not exist: ${rootDir}`);
+  }
+
+  const allPaths: string[] = [];
+  const files: Record<string, string> = {};
+  const hash = createHash('sha256');
+
+  function walk(currentAbs: string, relPrefix: string): void {
+    const entries = readdirSync(currentAbs, { withFileTypes: true }).sort((a, b) =>
+      a.name.localeCompare(b.name),
+    );
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        if (SKIP_WALK_DIRS.has(entry.name)) continue;
+        walk(path.join(currentAbs, entry.name), relPrefix ? `${relPrefix}/${entry.name}` : entry.name);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      const posixPath = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+      allPaths.push(posixPath);
+
+      if (isRelevantTextFile(posixPath)) {
+        const absFile = path.join(currentAbs, entry.name);
+        const st = statSync(absFile);
+        if (st.size <= MAX_READ_BYTES) {
+          const content = readFileSync(absFile, 'utf8');
+          files[posixPath] = content;
+          if (posixPath.endsWith('.lean')) {
+            hash.update(posixPath);
+            hash.update('\0');
+            hash.update(content);
+            hash.update('\0');
+          }
+        }
+      }
+    }
+  }
+
+  walk(rootDir, '');
+
+  const resolvedSha =
+    options.commitSha?.trim() ||
+    detectGitCommitSha(rootDir) ||
+    hash.digest('hex').slice(0, 40);
+
+  const repoName = options.repo?.trim() || path.basename(rootDir);
+  const owner = options.owner?.trim() || 'local';
+
+  return {
+    sourceKind: options.owner ? 'github-public' : 'local-zip',
+    owner,
+    repo: repoName,
+    commitSha: resolvedSha,
+    subdir: options.subdir?.trim() || undefined,
+    allPaths,
+    files,
+  };
+}
+
+export interface StaticAuditOutput {
+  snapshot: RepoSnapshot;
+  report: ScorecardReportV1;
+  preGate: StaticPreGateResult;
+}
+
+export function runLocalStaticAudit(options: LocalSnapshotOptions): StaticAuditOutput {
+  const snapshot = buildSnapshotFromLocalDir(options);
+  const report = analyzeSnapshot(snapshot);
+  const preGate = evaluateStaticPreGate(report);
+  return { snapshot, report, preGate };
+}

@@ -15,6 +15,7 @@ export * from './scanners';
 export * from './rubric';
 export * from './remediation';
 export * from './export';
+export * from './dynamic';
 
 /**
  * Runs the full deterministic cLEANsheet v1 static hygiene analysis pipeline

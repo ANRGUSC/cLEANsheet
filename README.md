@@ -2,8 +2,8 @@
 
 > **Deterministic, zero-LLM hygiene grader for Lean 4 GitHub repositories**—static soundness & packaging audits, bloat checks, actionable remediation scorecards, and clean-room kernel verification.
 
-- **Live Web App (`v1.1.1`):** <https://anrgusc.github.io/cLEANsheet/>
-- **Current Status:** **`v1.1.1` Released (M0–M4 Complete)** — live interactive static grader with Focused Triage UX, validated against real repositories from `ANRGUSC/lean-engineering-study` (55/55 unit & parity tests + 8/8 Playwright Chromium E2E tests passing); **M5 (v2 dynamic clean-room verification)** planned next.
+- **Live Web App (`v2.0.0`):** <https://anrgusc.github.io/cLEANsheet/>
+- **Current Status:** **`v2.0.0` Complete (M0–M5)** — live interactive static hygiene grader with Focused Triage UX (`src/core/`, `src/ui/`), plus **v2 Clean-Room Dynamic Verification** (`v2/sandbox/` two-phase offline `--network=none` Docker harness, `v2/cli/` combined static+dynamic CLI, `.github/workflows/verify.yml` reusable workflow with Sigstore OIDC attestations, gated Cloudflare Worker `/verify` API, `v2/reviewer-fork/` fallback template, and frontend v2 bridge).
 - **Scientific Basis:** Grounded in **Moeller & Krishnamachari (2026)**, *"How Are Engineering Papers Adopting Lean? A Longitudinal Empirical Study of arXiv Preprints, Authoring Paradigms, Kernel Reproducibility, and Semantic Fidelity"* (arXiv ID TBD; companion study repository: [`ANRGUSC/lean-engineering-study`](https://github.com/ANRGUSC/lean-engineering-study)).
 - **Lab:** Developed by the [Autonomous Networks Research Group (ANRG)](https://anrg.usc.edu/), University of Southern California.
 
@@ -22,14 +22,21 @@
 5. **Scale, Modularity & Proof Bloat:** Paper-owned non-empty LoC (excluding vendored/build/scratch trees), compact spec module isolation, and bloat thresholds (`15k` / `20k` LoC).
 6. **Provenance, Scope & Manuscript Alignment:** README correspondence table, scope/limitations notes, `LICENSE`, AI-disclosure signals, and optional in-repo / local `.tex` (or `.tar.gz`) theorem & blueprint alignment.
 
-> **Trust Boundary (`v1`):** `cLEANsheet v1` performs deterministic static analysis only and does **not** run `lake build` or invoke the Lean 4 kernel. Passing all static checks awards `cLEANsheet Static Gold`, not kernel-verified execution. Dynamic clean-room verification (`cLEANsheet Verified Gold`) is planned for M5 (v2).
+> **Trust Boundary (`v1` Static vs. `v2` Verified):** Static scans award `cLEANsheet Static Gold` without executing `lake build`. Upgrading to **`cLEANsheet Verified Gold`** requires offline clean-room kernel execution (`--network=none`, `lake build` + `Lean.collectAxioms`) backed by GitHub OIDC + Sigstore build provenance (`ANRGUSC/cLEANsheet/.github/workflows/verify.yml@v2` on `github-hosted` runners). Locally uploaded `cleansheet-dynamic.v2.json` files are always honestly labeled **`Self-Reported Dynamic Result`**.
+
+### v2 Clean-Room Dynamic Verification (`v2/`)
+
+- **Clean-Room Sandbox (`v2/sandbox/`):** Two-phase harness (Phase A host cache prep cloning all pinned `lake-manifest.json` revisions + Mathlib `.olean` cache mounted `:ro`; Phase B `--network=none --user=65534:65534 --cap-drop=ALL --read-only` container running `lake build` + `check_axioms.lean`).
+- **Combined CLI (`v2/cli/`):** `npm run build:cli && node dist-cli/cleansheet-cli.mjs verify <repo-dir> --out cleansheet-dynamic.v2.json` reuses `src/core/` directly for static pre-gate + dynamic kernel verification.
+- **Reusable Workflow & Sigstore Attestation (`.github/workflows/verify.yml`):** Runs on `$0/min` public `ubuntu-latest` runners with disk reclaim, `timeout-minutes: 15`, `retention-days: 1`, and `actions/attest-build-provenance@v2`.
+- **Gated Public Pool & Reviewer Fork Fallback:** Extended `cloudflare-worker/` (`POST /verify`, `GET /verify/status/...`, `POST /verify/record`) with GitHub OAuth (`≥ 30d`) / reviewer passcodes, daily quotas (`3`/user, `40`/global), v1 static pre-gate (`≤ 15k` LoC), permanent SHA KV cache, and 1-click fallback to [`v2/reviewer-fork/`](v2/reviewer-fork/README.md).
 
 ## Local Development
 
 ```bash
 npm install
 npm run dev       # Start local Vite dev server
-npm run check     # Run ESLint, TypeScript typecheck, Vitest suite, and Vite production build
+npm run check     # Run ESLint, TypeScript typecheck, Vitest suite, web build, and v2 CLI build
 npm run test:e2e  # Run Playwright Chromium E2E suite against mocked GitHub/Worker routes
 ```
 

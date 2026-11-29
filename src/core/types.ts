@@ -44,21 +44,110 @@ export interface RepoSnapshot {
   dynamicAttestation?: DynamicAttestationV2;
 }
 
+export type DynamicBuildStatus =
+  | 'pass'
+  | 'fail_build'
+  | 'fail_packaging'
+  | 'fail_missing_local_dep'
+  | 'fail_network_dep'
+  | 'timeout'
+  | 'fail_runner';
+
+export type DynamicAttestationSource =
+  | 'github-sigstore-attestation'
+  | 'worker-verified-cache'
+  | 'github-check-run'
+  | 'repo-artifact'
+  | 'uploaded-file';
+
+export type DynamicRunnerEnvironment = 'github-hosted' | 'self-hosted' | 'local';
+
 export interface DynamicAttestationV2 {
-  source:
-    | 'github-sigstore-attestation'
-    | 'github-check-run'
-    | 'repo-artifact'
-    | 'uploaded-file';
+  source: DynamicAttestationSource;
   schemaVersion: 'cleansheet-dynamic.v2';
+  verifierVersion?: string;
   commitSha: string;
+  subdir?: string;
+  buildStatus?: DynamicBuildStatus;
   buildPassed: boolean;
   axiomClean: boolean;
   checkedTheorems: number;
+  targetModulesCount?: number;
+  standardAxiomsUsed?: string[];
   unexpectedAxioms: Array<{ theorem: string; axioms: string[] }>;
+  sorryAxDetected?: boolean;
+  ofReduceBoolDetected?: boolean;
+  trustCompilerDetected?: boolean;
+  wallTimeSec?: number;
+  leanToolchain?: string;
+  executedAt?: string;
   verifiedWorkflowRef?: string;
-  runnerEnvironment?: 'github-hosted' | 'self-hosted';
+  runnerEnvironment?: DynamicRunnerEnvironment;
   checkRunUrl?: string;
+  attestationUrl?: string;
+  errorSummary?: string;
+  trustLevel?: 'verified-gold-eligible' | 'self-reported';
+}
+
+export interface DynamicVerificationReportV2 {
+  schemaVersion: 'cleansheet-dynamic.v2';
+  verifierVersion: string;
+  executedAt: string;
+  target: {
+    owner?: string;
+    repo?: string;
+    commitSha: string;
+    subdir?: string;
+  };
+  environment: {
+    networkMode: 'none';
+    securityFlags: string[];
+    leanToolchain?: string;
+    sandboxImage?: string;
+    runnerEnvironment?: DynamicRunnerEnvironment;
+    workflowRef?: string;
+  };
+  staticSummary?: {
+    tier: HygieneTier;
+    ownedLoc: number;
+    ownedLeanFiles: number;
+    preGatePassed: boolean;
+    preGateReasons: string[];
+  };
+  build: {
+    status: DynamicBuildStatus;
+    exitCode: number;
+    passed: boolean;
+    wallTimeSec: number;
+    errorSummary?: string;
+  };
+  axioms: {
+    clean: boolean;
+    targetModulesCount: number;
+    checkedTheorems: number;
+    standardAxiomsUsed: string[];
+    nonstandardAxiomsDetected: string[];
+    sorryAxDetected: boolean;
+    ofReduceBoolDetected: boolean;
+    trustCompilerDetected: boolean;
+    unexpectedAxioms: Array<{ theorem: string; axioms: string[] }>;
+    wallTimeSec?: number;
+    error?: string;
+  };
+  comparator?: {
+    ran: boolean;
+    passed: boolean;
+    details?: string;
+  };
+}
+
+export interface StaticPreGateResult {
+  eligible: boolean;
+  reasons: string[];
+  exceedsCompactCeiling: boolean;
+  recommendedFallback?: 'reviewer-fork' | 'local-cli';
+  ownedLoc: number;
+  compactCeilingLoc: number;
 }
 
 export interface ExcludedFileRecord {

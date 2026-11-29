@@ -35,7 +35,16 @@ export interface MockNetworkOptions {
         note?: string;
       }
     >;
+    /** Map `${owner}/${repo}@${sha}` -> cached /verify/status response */
+    verifyStatus?: Record<string, unknown>;
+    /** Custom POST /verify response */
+    verifyDispatch?: {
+      status: number;
+      body: unknown;
+    };
   };
+  /** Accept POST /repos/<fork>/actions/workflows/cleansheet-verify.yml/dispatches */
+  allowReviewerForkDispatch?: boolean;
 }
 
 export interface NetworkAuditLog {
@@ -182,6 +191,21 @@ export async function installMockNetwork(
         return;
       }
 
+      if (
+        options.allowReviewerForkDispatch &&
+        route.request().method() === 'POST' &&
+        /^\/repos\/[^/]+\/[^/]+\/actions\/workflows\/cleansheet-verify\.yml\/dispatches$/.test(
+          url.pathname,
+        )
+      ) {
+        await route.fulfill({
+          status: 204,
+          headers: { 'access-control-allow-origin': '*' },
+          body: '',
+        });
+        return;
+      }
+
       await route.fulfill({ status: 404, headers: jsonHeaders(), body: JSON.stringify({ message: 'Unhandled GitHub API route' }) });
       return;
     }
@@ -269,6 +293,37 @@ export async function installMockNetwork(
           status: 200,
           headers: jsonHeaders(),
           body: JSON.stringify(payload),
+        });
+        return;
+      }
+
+      const verifyStatusMatch = /^\/verify\/status\/([^/]+)\/([^/]+)\/([^/]+)$/.exec(url.pathname);
+      if (verifyStatusMatch) {
+        const key = `${decodeURIComponent(verifyStatusMatch[1]!)}/${decodeURIComponent(verifyStatusMatch[2]!)}@${decodeURIComponent(verifyStatusMatch[3]!)}`;
+        const custom = options.worker?.verifyStatus?.[key];
+        await route.fulfill({
+          status: 200,
+          headers: jsonHeaders(),
+          body: JSON.stringify(
+            custom ?? { status: 'not_found', cached: false, poolConfigured: true },
+          ),
+        });
+        return;
+      }
+
+      if (url.pathname === '/verify' && route.request().method() === 'POST') {
+        const custom = options.worker?.verifyDispatch ?? {
+          status: 202,
+          body: {
+            status: 'queued',
+            cached: false,
+            actionsUrl: 'https://github.com/ANRGUSC/cLEANsheet/actions/workflows/verify.yml',
+          },
+        };
+        await route.fulfill({
+          status: custom.status,
+          headers: jsonHeaders(),
+          body: JSON.stringify(custom.body),
         });
         return;
       }

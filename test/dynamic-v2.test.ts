@@ -1,0 +1,407 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  analyzeSnapshot,
+  applyDynamicAttestation,
+  buildDynamicBadgeEndpointJson,
+  evaluateStaticPreGate,
+  parseDynamicReportV2,
+  verifyGitHubAttestationBundle,
+  type DynamicVerificationReportV2,
+  type RepoSnapshot,
+} from '../src/core';
+import {
+  dispatchReviewerForkVerification,
+  dispatchWorkerVerification,
+  fetchGithubDynamicAttestation,
+  fetchWorkerDynamicStatus,
+} from '../src/github/dynamic-bridge';
+import { attachStaticSummaryToDynamic, parseCliArgs } from '../v2/cli/index';
+import { runLocalStaticAudit } from '../v2/cli/snapshot-fs';
+
+const SHA_1 = 'a'.repeat(40);
+const SHA_2 = 'b'.repeat(40);
+const DEP_SHA = 'c'.repeat(40);
+
+function makeGoldSnapshot(overrides: Partial<RepoSnapshot> = {}): RepoSnapshot {
+  return {
+    sourceKind: 'github-public',
+    owner: 'example-lab',
+    repo: 'clean-paper',
+    commitSha: SHA_1,
+    defaultBranch: 'main',
+    defaultBranchHeadSha: SHA_1,
+    allPaths: [
+      'lean-toolchain',
+      'lakefile.toml',
+      'lake-manifest.json',
+      'Main.lean',
+      '.github/workflows/ci.yml',
+      'README.md',
+      'LICENSE',
+    ],
+    files: {
+      'lean-toolchain': 'leanprover/lean4:v4.14.0\n',
+      'lakefile.toml': 'name = "clean_paper"\n[[lean_lib]]\nname = "Main"\n',
+      'lake-manifest.json': JSON.stringify({
+        packages: [{ type: 'git', name: 'mathlib', rev: DEP_SHA }],
+      }),
+      'Main.lean': [
+        'theorem ok : True := trivial',
+        'example : ∃ n : Nat, n = 0 := ⟨0, rfl⟩',
+        '#print axioms ok',
+      ].join('\n'),
+      '.github/workflows/ci.yml': 'steps:\n  - run: lake build\n',
+      'README.md':
+        '# Clean Paper\n| Result | Lean |\n| :--- | :--- |\n| Thm 1 | `ok` |\nScope: exact model. Assisted by Claude.\n',
+      LICENSE: 'BSD-3-Clause\n',
+    },
+    ...overrides,
+  };
+}
+
+function makeSampleDynamicV2(
+  overrides: Partial<DynamicVerificationReportV2> = {},
+): DynamicVerificationReportV2 {
+  return {
+    schemaVersion: 'cleansheet-dynamic.v2',
+    verifierVersion: '2.0.0',
+    executedAt: '2026-11-29T03:00:00Z',
+    target: {
+      owner: 'example-lab',
+      repo: 'clean-paper',
+      commitSha: SHA_1,
+    },
+    environment: {
+      networkMode: 'none',
+      securityFlags: ['--network=none', '--user=65534:65534', '--cap-drop=ALL'],
+      leanToolchain: 'leanprover/lean4:v4.14.0',
+      runnerEnvironment: 'github-hosted',
+      workflowRef: 'ANRGUSC/cLEANsheet/.github/workflows/verify.yml@v2',
+    },
+    build: {
+      status: 'pass',
+      exitCode: 0,
+      passed: true,
+      wallTimeSec: 18.4,
+    },
+    axioms: {
+      clean: true,
+      targetModulesCount: 1,
+      checkedTheorems: 12,
+      standardAxiomsUsed: ['propext', 'Classical.choice', 'Quot.sound'],
+      nonstandardAxiomsDetected: [],
+      sorryAxDetected: false,
+      ofReduceBoolDetected: false,
+      trustCompilerDetected: false,
+      unexpectedAxioms: [],
+    },
+    ...overrides,
+  };
+}
+
+function encodeDsseBundle(statement: unknown): unknown {
+  const b64 = Buffer.from(JSON.stringify(statement), 'utf8').toString('base64');
+  return {
+    dsseEnvelope: {
+      payloadType: 'application/vnd.in-toto+json',
+      payload: b64,
+    },
+  };
+}
+
+const tempDirs: string[] = [];
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const d = tempDirs.pop()!;
+    rmSync(d, { recursive: true, force: true });
+  }
+});
+
+describe('v2 Dynamic Clean-Room Core (pre-gate, Sigstore provenance, attestation upgrade)', () => {
+  it('passes static pre-gate for compact official-toolchain repos and blocks >15k LoC with Reviewer Fork fallback', () => {
+    const cleanReport = analyzeSnapshot(makeGoldSnapshot());
+    const okGate = evaluateStaticPreGate(cleanReport);
+    expect(okGate.eligible).toBe(true);
+    expect(okGate.reasons).toEqual([]);
+    expect(okGate.exceedsCompactCeiling).toBe(false);
+
+    // Oversized (>15,000 LoC) repo -> routes to Reviewer Fork fallback
+    const hugeLean = Array.from({ length: 15_200 }, (_, i) => `theorem t_${i} : True := trivial`).join('\n');
+    const bigSnap = makeGoldSnapshot({
+      files: {
+        ...makeGoldSnapshot().files,
+        'Main.lean': hugeLean,
+      },
+    });
+    const bigReport = analyzeSnapshot(bigSnap);
+    const bigGate = evaluateStaticPreGate(bigReport);
+    expect(bigGate.eligible).toBe(false);
+    expect(bigGate.exceedsCompactCeiling).toBe(true);
+    expect(bigGate.recommendedFallback).toBe('reviewer-fork');
+
+    // Live sorry -> blocked by pre-gate
+    const sorrySnap = makeGoldSnapshot({
+      files: {
+        ...makeGoldSnapshot().files,
+        'Main.lean': 'theorem bad : True := by sorry\n',
+      },
+    });
+    const sorryGate = evaluateStaticPreGate(analyzeSnapshot(sorrySnap));
+    expect(sorryGate.eligible).toBe(false);
+    expect(sorryGate.reasons.some((r) => r.includes('soundness bypass'))).toBe(true);
+  });
+
+  it('verifies Sigstore OIDC DSSE provenance and blocks spoofed workflows or self-hosted runners', () => {
+    const validBundle = encodeDsseBundle({
+      subject: [{ name: 'cleansheet-dynamic.v2.json', digest: { sha256: 'f'.repeat(64) } }],
+      predicateType: 'https://slsa.dev/provenance/v1',
+      predicate: {
+        buildDefinition: {
+          internalParameters: {
+            github: {
+              job_workflow_ref: 'ANRGUSC/cLEANsheet/.github/workflows/verify.yml@v2',
+              runner_environment: 'github-hosted',
+              repository: 'example-lab/clean-paper',
+              sha: SHA_1,
+            },
+          },
+        },
+      },
+    });
+    const validCheck = verifyGitHubAttestationBundle(validBundle, SHA_1);
+    expect(validCheck.trusted).toBe(true);
+    expect(validCheck.runnerEnvironment).toBe('github-hosted');
+    expect(validCheck.workflowRef).toBe('ANRGUSC/cLEANsheet/.github/workflows/verify.yml@v2');
+
+    // Spoofed workflow repository -> REJECTED
+    const spoofedWorkflow = encodeDsseBundle({
+      predicate: {
+        buildDefinition: {
+          internalParameters: {
+            github: {
+              job_workflow_ref: 'attacker/cLEANsheet/.github/workflows/verify.yml@v2',
+              runner_environment: 'github-hosted',
+              sha: SHA_1,
+            },
+          },
+        },
+      },
+    });
+    expect(verifyGitHubAttestationBundle(spoofedWorkflow, SHA_1).trusted).toBe(false);
+
+    // Self-hosted runner -> REJECTED (prevents compromised runner tampering)
+    const selfHosted = encodeDsseBundle({
+      predicate: {
+        buildDefinition: {
+          internalParameters: {
+            github: {
+              job_workflow_ref: 'ANRGUSC/cLEANsheet/.github/workflows/verify.yml@v2',
+              runner_environment: 'self-hosted',
+              sha: SHA_1,
+            },
+          },
+        },
+      },
+    });
+    expect(verifyGitHubAttestationBundle(selfHosted, SHA_1).trusted).toBe(false);
+
+    // Mismatched SHA -> REJECTED
+    expect(verifyGitHubAttestationBundle(validBundle, SHA_2).trusted).toBe(false);
+  });
+
+  it('upgrades Static Gold to Verified Gold ONLY on verified provenance, labeling uploads Self-Reported', () => {
+    const staticGold = analyzeSnapshot(makeGoldSnapshot());
+    expect(staticGold.summary.badgeLabel).toBe('cLEANsheet Static Gold');
+
+    // 1. Uploaded local JSON -> NEVER upgrades to Verified Gold
+    const uploadedAtt = parseDynamicReportV2(makeSampleDynamicV2(), 'uploaded-file');
+    expect(uploadedAtt.trustLevel).toBe('self-reported');
+    const withUpload = applyDynamicAttestation(staticGold, uploadedAtt);
+    expect(withUpload.summary.verificationScope).toBe('static');
+    expect(withUpload.summary.badgeLabel).toBe('cLEANsheet Static Gold');
+
+    // 2. Cryptographically verified Sigstore / Worker attestation -> upgrades to Verified Gold
+    const verifiedAtt = parseDynamicReportV2(makeSampleDynamicV2(), 'github-sigstore-attestation');
+    expect(verifiedAtt.trustLevel).toBe('verified-gold-eligible');
+    const withVerified = applyDynamicAttestation(staticGold, verifiedAtt);
+    expect(withVerified.summary.verificationScope).toBe('dynamic-verified');
+    expect(withVerified.summary.badgeLabel).toBe('cLEANsheet Verified Gold');
+
+    const badgeJson = buildDynamicBadgeEndpointJson(withVerified, makeSampleDynamicV2());
+    expect(badgeJson).toEqual({
+      schemaVersion: 1,
+      label: 'cLEANsheet Verified',
+      message: 'Gold',
+      color: 'D4AF37',
+    });
+
+    // 3. Axiom failure prevents Verified Gold even with trusted provenance
+    const dirtyDyn = makeSampleDynamicV2({
+      axioms: {
+        clean: false,
+        targetModulesCount: 1,
+        checkedTheorems: 12,
+        standardAxiomsUsed: ['propext'],
+        nonstandardAxiomsDetected: ['sorryAx'],
+        sorryAxDetected: true,
+        ofReduceBoolDetected: false,
+        trustCompilerDetected: false,
+        unexpectedAxioms: [{ theorem: 'Main.ok', axioms: ['sorryAx'] }],
+      },
+    });
+    const dirtyAtt = parseDynamicReportV2(dirtyDyn, 'github-sigstore-attestation');
+    const withDirty = applyDynamicAttestation(staticGold, dirtyAtt);
+    expect(withDirty.summary.verificationScope).toBe('static');
+    expect(buildDynamicBadgeEndpointJson(withDirty, dirtyDyn).message).toBe('Axiom Check Failed');
+  });
+});
+
+describe('v2 CLI local snapshot loader & combined report builder', () => {
+  it('audits a local repo directory using src/core, skips .lake/vendor, and merges staticSummary', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'cleansheet-cli-test-'));
+    tempDirs.push(dir);
+    mkdirSync(path.join(dir, '.lake', 'packages', 'mathlib'), { recursive: true });
+    mkdirSync(path.join(dir, '.github', 'workflows'), { recursive: true });
+
+    writeFileSync(path.join(dir, 'lean-toolchain'), 'leanprover/lean4:v4.14.0\n');
+    writeFileSync(path.join(dir, 'lakefile.toml'), 'name = "demo"\n[[lean_lib]]\nname = "Demo"\n');
+    writeFileSync(
+      path.join(dir, 'Demo.lean'),
+      'theorem demo_ok : True := trivial\nexample : ∃ x : Nat, x = 0 := ⟨0, rfl⟩\n#print axioms demo_ok\n',
+    );
+    // Excluded .lake file containing sorry must NEVER poison the static audit
+    writeFileSync(
+      path.join(dir, '.lake', 'packages', 'mathlib', 'Noise.lean'),
+      'theorem noise : False := by sorry\n',
+    );
+    writeFileSync(path.join(dir, '.github', 'workflows', 'ci.yml'), 'steps:\n  - run: lake build\n');
+    writeFileSync(path.join(dir, 'LICENSE'), 'BSD-3-Clause\n');
+    writeFileSync(
+      path.join(dir, 'README.md'),
+      '# Demo\n| Result | Lean |\n| :--- | :--- |\n| Thm 1 | `demo_ok` |\nScope: standalone.\n',
+    );
+
+    const { report, preGate } = runLocalStaticAudit({
+      repoDir: dir,
+      owner: 'example-lab',
+      repo: 'demo',
+      commitSha: SHA_1,
+    });
+    expect(report.summary.tier).toBe('Gold');
+    expect(preGate.eligible).toBe(true);
+
+    const combined = attachStaticSummaryToDynamic(makeSampleDynamicV2(), report, preGate);
+    expect(combined.staticSummary?.tier).toBe('Gold');
+    expect(combined.staticSummary?.preGatePassed).toBe(true);
+
+    const parsedArgs = parseCliArgs([
+      'verify',
+      dir,
+      '--subdir',
+      'lean',
+      '--cpus',
+      '2',
+      '--memory',
+      '8g',
+      '--force',
+      '--out',
+      'out.json',
+    ]);
+    expect(parsedArgs.command).toBe('verify');
+    expect(parsedArgs.subdir).toBe('lean');
+    expect(parsedArgs.force).toBe(true);
+    expect(parsedArgs.outPath).toBe('out.json');
+  });
+});
+
+describe('Frontend v2 Dynamic Bridge (src/github/dynamic-bridge.ts)', () => {
+  it('reads cached Worker verification status and dispatches / handles fallback cleanly', async () => {
+    const cachedAtt = parseDynamicReportV2(makeSampleDynamicV2(), 'worker-verified-cache');
+    const statusRes = await fetchWorkerDynamicStatus({
+      workerUrl: 'https://worker.dev',
+      owner: 'example-lab',
+      repo: 'clean-paper',
+      commitSha: SHA_1,
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({ status: 'cached', cached: true, attestation: cachedAtt }),
+          { status: 200 },
+        ),
+    });
+    expect(statusRes.status).toBe('cached');
+    expect(statusRes.attestation?.axiomClean).toBe(true);
+
+    const quotaFallback = await dispatchWorkerVerification({
+      workerUrl: 'https://worker.dev',
+      owner: 'example-lab',
+      repo: 'clean-paper',
+      commitSha: SHA_1,
+      passcode: 'CONF-2026',
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            error: 'Global daily cap reached',
+            code: 'GLOBAL_QUOTA_EXCEEDED',
+            fallback: 'reviewer-fork',
+          }),
+          { status: 429 },
+        ),
+    });
+    expect(quotaFallback.kind).toBe('fallback');
+    expect(quotaFallback.fallback).toBe('reviewer-fork');
+  });
+
+  it('verifies GitHub Sigstore attestations and dispatches Reviewer Fork Runner workflow', async () => {
+    const validBundle = encodeDsseBundle({
+      predicate: {
+        buildDefinition: {
+          internalParameters: {
+            github: {
+              job_workflow_ref: 'ANRGUSC/cLEANsheet/.github/workflows/verify.yml@v2',
+              runner_environment: 'github-hosted',
+              sha: SHA_1,
+            },
+          },
+        },
+      },
+    });
+
+    const sigRes = await fetchGithubDynamicAttestation({
+      owner: 'example-lab',
+      repo: 'clean-paper',
+      commitSha: SHA_1,
+      subjectSha256: 'e'.repeat(64),
+      fetchImpl: async (url) => {
+        if (String(url).includes('/attestations/')) {
+          return new Response(JSON.stringify({ attestations: [{ bundle: validBundle }] }), {
+            status: 200,
+          });
+        }
+        return new Response('{}', { status: 404 });
+      },
+    });
+    expect(sigRes.attestation?.source).toBe('github-sigstore-attestation');
+    expect(sigRes.attestation?.runnerEnvironment).toBe('github-hosted');
+
+    // Reviewer Fork dispatch
+    let capturedUrl = '';
+    const forkRes = await dispatchReviewerForkVerification({
+      forkRepo: 'alice/cleansheet-runner',
+      targetOwner: 'example-lab',
+      targetRepo: 'clean-paper',
+      commitSha: SHA_1,
+      pat: 'ghp_test',
+      fetchImpl: async (url) => {
+        capturedUrl = String(url);
+        return new Response(null, { status: 204 });
+      },
+    });
+    expect(forkRes.ok).toBe(true);
+    expect(capturedUrl).toBe(
+      'https://api.github.com/repos/alice/cleansheet-runner/actions/workflows/cleansheet-verify.yml/dispatches',
+    );
+  });
+});

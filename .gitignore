@@ -1,5 +1,6 @@
 node_modules/
 dist/
+dist-cli/
 .e2e-dist/
 .vite/
 coverage/

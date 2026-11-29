@@ -3,6 +3,7 @@ import {
   extractCompanionTexUpload,
   fetchCompanionArxiv,
   fetchGithubRepoSnapshot,
+  fetchWorkerDynamicStatus,
   loadLocalZipSnapshot,
   ScanError,
 } from '../github';
@@ -90,6 +91,21 @@ async function handleGithubScan(req: ScanGithubRequest, controller: AbortControl
       notices.push(
         `Companion arXiv lookup skipped: ${err instanceof Error ? err.message : String(err)}`,
       );
+    }
+  }
+
+  // Auto-detect permanently cached v2 dynamic verification from Cloudflare Worker (0 GitHub API calls)
+  if (req.workerUrl && snapshot.sourceKind === 'github-public') {
+    const dynStatus = await fetchWorkerDynamicStatus({
+      workerUrl: req.workerUrl,
+      owner: snapshot.owner,
+      repo: snapshot.repo,
+      commitSha: snapshot.commitSha,
+      subdir: snapshot.subdir,
+      signal: controller.signal,
+    });
+    if (dynStatus.status === 'cached' && dynStatus.attestation) {
+      snapshot.dynamicAttestation = dynStatus.attestation;
     }
   }
 

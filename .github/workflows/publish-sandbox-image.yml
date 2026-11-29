@@ -1,0 +1,38 @@
+name: Publish Clean-Room Sandbox Image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'v2/sandbox/**'
+      - '.github/workflows/publish-sandbox-image.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push minimal sandbox base image
+        uses: docker/build-push-action@v6
+        with:
+          context: v2/sandbox
+          file: v2/sandbox/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/anrgusc/cleansheet-sandbox:v2
+            ghcr.io/anrgusc/cleansheet-sandbox:sha-${{ github.sha }}

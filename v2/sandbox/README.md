@@ -1,0 +1,36 @@
+# cLEANsheet v2 Clean-Room Sandbox (`v2/sandbox/`)
+
+Ported from [`ANRGUSC/lean-engineering-study/sandbox/`](https://github.com/ANRGUSC/lean-engineering-study/tree/main/sandbox) for general-purpose offline Lean 4 kernel verification.
+
+## Two-Phase Security Boundary
+
+Untrusted Lean 4 repositories can execute arbitrary code during `lake build` (via `lakefile.lean`, `#eval`, `unsafe`, `@[implemented_by]`, or `native_decide`). Therefore, verification is strictly split into two isolated phases:
+
+1. **Phase A — Trusted Host Cache Prep (Network Allowed, Zero Untrusted Repo Code Executed):**
+   - Reads only `lean-toolchain` (strict regex `^leanprover/lean4:v4\.\d+\.\d+(?:-rc\d+)?$`) and `lake-manifest.json` (pure JSON parsed in Python; `lakefile.lean` is never executed).
+   - Installs the exact pinned Lean 4 toolchain into `<cache>/elan`.
+   - Materializes Mathlib `.olean` caches (`lake exe cache get`) on a synthetic minimal project and clones **all** additional pinned `rev` Git dependencies from `lake-manifest.json` with `git -c core.hooksPath=/dev/null` so multi-dependency projects succeed offline.
+2. **Phase B — Isolated Ephemeral Container (`--network=none`, Unprivileged):**
+   - Runs `docker run --rm` with:
+     - `--network=none`
+     - `--user=65534:65534`
+     - `--cap-drop=ALL`
+     - `--security-opt=no-new-privileges:true`
+     - `--read-only`
+     - `--tmpfs /work:rw,size=4g,mode=1777` and `--tmpfs /tmp:rw,size=2g,mode=1777`
+     - `--cpus=2`, `--memory=8g`, `--pids-limit=256`
+     - Read-only mounts: `/opt/elan:ro`, `/src/repo:ro`, `/src/packages:ro`
+   - Copies `/src/repo` into ephemeral `/work/repo`, stages read-only `.olean` caches via symlinks (avoiding multi-GB copies into tmpfs), executes `lake build`, and runs `check_axioms.lean` (`Lean.collectAxioms`) across 100% of built project theorems.
+
+## Quick Usage
+
+```bash
+# Build local sandbox image (or pull ghcr.io/anrgusc/cleansheet-sandbox:v2)
+docker build -t ghcr.io/anrgusc/cleansheet-sandbox:v2 v2/sandbox/
+
+# Run standalone two-phase clean-room verification on a local checkout
+python3 v2/sandbox/run_cleanroom.py \
+  --repo-dir /path/to/lean-repo \
+  --owner example-lab --repo my-paper \
+  --out cleansheet-dynamic.v2.json
+```

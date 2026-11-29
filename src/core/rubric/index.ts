@@ -1,3 +1,4 @@
+import { isCryptographicallyVerifiedAttestation } from '../dynamic';
 import { GRADING_CATEGORIES } from '../metadata';
 import type {
   CategoryVerdict,
@@ -57,8 +58,6 @@ export interface RubricEvaluationResult {
   goldEvidence: string[];
   incompleteScan: boolean;
 }
-
-const TRUSTED_V2_WORKFLOW_PREFIX = 'ANRGUSC/cLEANsheet/.github/workflows/verify.yml@';
 
 /**
  * Evaluates all 6 deterministic grading categories and computes overall static/verified tier.
@@ -629,19 +628,11 @@ export function evaluateRubric(
     tier = 'Silver';
   }
 
-  // Optional v2 Sigstore-verified dynamic upgrade
-  const att = snapshot.dynamicAttestation;
+  // Optional v2 Sigstore / Worker-verified dynamic upgrade
   const hasVerifiedDynamic =
     tier === 'Gold' &&
-    Boolean(
-      att &&
-        att.source === 'github-sigstore-attestation' &&
-        att.commitSha === snapshot.commitSha &&
-        att.buildPassed &&
-        att.axiomClean &&
-        att.runnerEnvironment === 'github-hosted' &&
-        att.verifiedWorkflowRef?.startsWith(TRUSTED_V2_WORKFLOW_PREFIX),
-    );
+    !incompleteScan &&
+    isCryptographicallyVerifiedAttestation(snapshot.dynamicAttestation, snapshot.commitSha);
 
   const verificationScope = hasVerifiedDynamic ? 'dynamic-verified' : 'static';
   const badgeLabel = hasVerifiedDynamic

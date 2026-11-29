@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
-import { analyzeSnapshot, type RepoSnapshot } from '../src/core';
+import { analyzeSnapshot, applyDynamicAttestation, type RepoSnapshot } from '../src/core';
 import { safeHref } from '../src/ui/dom';
 import { renderActionPlan } from '../src/ui/components/action-plan';
+import { renderDynamicPanel } from '../src/ui/components/dynamic-panel';
 import { renderExportBar } from '../src/ui/components/export-bar';
 import { renderLimitationsPanel } from '../src/ui/components/limitations';
 import { renderScorecard } from '../src/ui/components/scorecard';
@@ -102,5 +103,71 @@ describe('UI components & XSS safety (happy-dom)', () => {
     expect(panel.textContent).toContain('Static Hygiene ≠ Compiling Proof');
     expect(panel.textContent).toContain('Clean Kernel ≠ Semantic Fidelity');
     expect(panel.textContent).toContain('Operational System-Verification Caveat');
+  });
+
+  it('renders DynamicPanel honestly for Self-Reported vs Verified Gold and escapes XSS in dynamic output', () => {
+    const snap: RepoSnapshot = {
+      sourceKind: 'github-public',
+      owner: 'example-lab',
+      repo: 'clean-paper',
+      commitSha: SHA_A,
+      defaultBranch: 'main',
+      defaultBranchHeadSha: SHA_A,
+      allPaths: [
+        'lean-toolchain',
+        'lakefile.toml',
+        'Main.lean',
+        '.github/workflows/ci.yml',
+        'README.md',
+        'LICENSE',
+      ],
+      files: {
+        'lean-toolchain': 'leanprover/lean4:v4.14.0\n',
+        'lakefile.toml': 'name = "clean"\n[[lean_lib]]\nname = "Main"\n',
+        'Main.lean': 'theorem ok : True := trivial\n#print axioms ok\n',
+        '.github/workflows/ci.yml': 'steps:\n  - run: lake build\n',
+        'README.md': '# Clean\n| Paper | Lean |\n| :--- | :--- |\n| Thm 1 | `ok` |\n',
+        LICENSE: 'BSD-3-Clause\n',
+      },
+    };
+
+    const staticReport = analyzeSnapshot(snap);
+    const selfReported = applyDynamicAttestation(staticReport, {
+      source: 'uploaded-file',
+      schemaVersion: 'cleansheet-dynamic.v2',
+      commitSha: SHA_A,
+      buildStatus: 'pass',
+      buildPassed: true,
+      axiomClean: true,
+      checkedTheorems: 7,
+      unexpectedAxioms: [],
+      errorSummary: '<img src=x onerror=alert(1)>',
+    });
+
+    const el = renderDynamicPanel(
+      selfReported,
+      {
+        open: true,
+        busy: false,
+        workerConfigured: true,
+        passcode: '',
+        oauthToken: '',
+        forkRepo: '',
+        forkPat: '',
+      },
+      {
+        onToggleOpen: vi.fn(),
+        onChangeState: vi.fn(),
+        onDispatchPublicPool: vi.fn(),
+        onDispatchReviewerFork: vi.fn(),
+        onCheckGithubAttestations: vi.fn(),
+        onUploadDynamicJson: vi.fn(),
+        onClearDynamicAttestation: vi.fn(),
+      },
+    );
+
+    expect(el.querySelector('img')).toBeNull();
+    expect(el.textContent).toContain('Self-Reported Dynamic Result');
+    expect(el.textContent).toContain('<img src=x onerror=alert(1)>');
   });
 });

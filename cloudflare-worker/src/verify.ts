@@ -1,0 +1,774 @@
+import {
+  analyzeSnapshot,
+  buildDynamicCacheKey,
+  classifyExcludedPath,
+  evaluateStaticPreGate,
+  isTrustedWorkflowRef,
+  parseDynamicReportV2,
+  TOOL_META,
+  type DynamicAttestationV2,
+  type RepoSnapshot,
+  type StaticPreGateResult,
+} from '../../src/core';
+
+export interface WorkerKvStore {
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+  delete?(key: string): Promise<void>;
+}
+
+export interface VerifyEnv {
+  /** Read-only GitHub token for public repo tree inspection during static pre-gate. */
+  GITHUB_READONLY_TOKEN?: string;
+  /** Scoped `actions:write` token solely for dispatching `ANRGUSC/cLEANsheet/.github/workflows/verify.yml`. */
+  GITHUB_DISPATCH_TOKEN?: string;
+  /** Target verifier repository (defaults to `ANRGUSC/cLEANsheet`). */
+  VERIFY_DISPATCH_REPO?: string;
+  /** Target workflow ref for dispatch (defaults to `main`). */
+  VERIFY_WORKFLOW_REF?: string;
+  /** Comma-separated conference/journal reviewer passcodes. */
+  REVIEWER_PASSCODES?: string;
+  /** Shared secret authenticating `POST /verify/record` callbacks from `verify.yml`. */
+  VERIFY_CALLBACK_SECRET?: string;
+  /** Per-user daily dispatch limit (default: 3). */
+  MAX_USER_DAILY_BUILDS?: string;
+  /** Global daily dispatch cap (default: 40; recommended 30-50). */
+  MAX_GLOBAL_DAILY_BUILDS?: string;
+  /** Minimum GitHub account age in days for OAuth dispatch (default: 30). */
+  MIN_GITHUB_ACCOUNT_AGE_DAYS?: string;
+  /** Cloudflare KV namespace storing permanent SHA results & daily quota counters. */
+  VERIFY_CACHE?: WorkerKvStore;
+}
+
+export interface VerifyDeps {
+  fetchImpl: typeof fetch;
+  kv?: WorkerKvStore;
+  now?: () => Date;
+  makeJsonResponse: (
+    body: unknown,
+    status: number,
+    corsOrigin: string | null,
+    cacheControl?: string,
+  ) => Response;
+}
+
+const SAFE_SEGMENT_RE = /^[A-Za-z0-9_.-]{1,120}$/;
+const SHA40_RE = /^[0-9a-f]{40}$/i;
+const WORKER_USER_AGENT = `cLEANsheet/${TOOL_META.version} (+${TOOL_META.repoUrl})`;
+const MAX_PREGATE_FILES = 350;
+const MAX_PREGATE_BYTES = 12 * 1024 * 1024;
+const PENDING_TTL_SECONDS = 20 * 60;
+const QUOTA_TTL_SECONDS = 48 * 3600;
+
+interface CachedResultRecord {
+  status: 'cached';
+  cachedAt: string;
+  attestation: DynamicAttestationV2;
+}
+
+interface PendingJobRecord {
+  status: 'queued';
+  queuedAt: string;
+  actionsUrl: string;
+}
+
+function timingSafeEqual(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  if (ab.length !== bb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < ab.length; i++) {
+    diff |= ab[i]! ^ bb[i]!;
+  }
+  return diff === 0;
+}
+
+function sanitizeSubdir(raw: string | undefined): string {
+  if (!raw) return '';
+  const trimmed = raw.trim().replace(/^\/+|\/+$/g, '');
+  if (!trimmed) return '';
+  if (trimmed.includes('..') || trimmed.includes('\\') || !/^[A-Za-z0-9_./ -]{1,200}$/.test(trimmed)) {
+    throw new Error('Invalid subdir path.');
+  }
+  return trimmed;
+}
+
+function utcDayKey(now: Date): string {
+  return now.toISOString().slice(0, 10);
+}
+
+function parsePositiveInt(raw: string | undefined, fallback: number): number {
+  if (!raw) return fallback;
+  const n = Number.parseInt(raw, 10);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+function matchReviewerPasscode(candidate: string | undefined, env: VerifyEnv): string | null {
+  if (!candidate || !env.REVIEWER_PASSCODES) return null;
+  const trimmed = candidate.trim();
+  if (!trimmed) return null;
+  const allowed = env.REVIEWER_PASSCODES.split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  for (let i = 0; i < allowed.length; i++) {
+    if (timingSafeEqual(trimmed, allowed[i]!)) {
+      return `passcode:${i}`;
+    }
+  }
+  return null;
+}
+
+interface AuthResult {
+  ok: boolean;
+  actorKey?: string;
+  authKind?: 'reviewer-passcode' | 'github-oauth';
+  status?: number;
+  code?: string;
+  error?: string;
+  fallback?: 'reviewer-fork';
+}
+
+async function authenticateVerifierRequest(
+  request: Request,
+  passcodeFromBody: string | undefined,
+  env: VerifyEnv,
+  fetchFn: typeof fetch,
+  now: Date,
+): Promise<AuthResult> {
+  // 1. Conference/journal reviewer passcode (header or body)
+  const headerPasscode = request.headers.get('X-Reviewer-Passcode') ?? undefined;
+  const passcodeActor = matchReviewerPasscode(headerPasscode ?? passcodeFromBody, env);
+  if (passcodeActor) {
+    return { ok: true, actorKey: passcodeActor, authKind: 'reviewer-passcode' };
+  }
+
+  // 2. GitHub OAuth Bearer token (rejects accounts younger than MIN_GITHUB_ACCOUNT_AGE_DAYS)
+  const authHeader = request.headers.get('Authorization') ?? '';
+  const bearerMatch = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
+  if (!bearerMatch?.[1]) {
+    return {
+      ok: false,
+      status: 401,
+      code: 'AUTH_REQUIRED',
+      error:
+        'Provide a GitHub OAuth token (Authorization: Bearer ...) or a conference/journal reviewer passcode to dispatch on the shared pool.',
+      fallback: 'reviewer-fork',
+    };
+  }
+
+  const token = bearerMatch[1].trim();
+  const userRes = await fetchFn('https://api.github.com/user', {
+    headers: {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${token}`,
+      'User-Agent': WORKER_USER_AGENT,
+    },
+  });
+
+  if (!userRes.ok) {
+    return {
+      ok: false,
+      status: 401,
+      code: 'INVALID_GITHUB_TOKEN',
+      error: `GitHub OAuth token validation failed (HTTP ${userRes.status}).`,
+      fallback: 'reviewer-fork',
+    };
+  }
+
+  const user = (await userRes.json()) as { id?: number; login?: string; created_at?: string };
+  if (!user.id || !user.login || !user.created_at) {
+    return {
+      ok: false,
+      status: 401,
+      code: 'INVALID_GITHUB_TOKEN',
+      error: 'GitHub OAuth response missing user identity or account creation timestamp.',
+      fallback: 'reviewer-fork',
+    };
+  }
+
+  const minAgeDays = parsePositiveInt(env.MIN_GITHUB_ACCOUNT_AGE_DAYS, 30);
+  const createdMs = Date.parse(user.created_at);
+  const ageDays = Number.isFinite(createdMs) ? (now.getTime() - createdMs) / (1000 * 86400) : 0;
+  if (ageDays < minAgeDays) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'ACCOUNT_TOO_NEW',
+      error: `GitHub accounts must be at least ${minAgeDays} days old to use the shared public runner pool (account age: ${Math.floor(Math.max(0, ageDays))} days). Use the Reviewer Fork Runner fallback instead.`,
+      fallback: 'reviewer-fork',
+    };
+  }
+
+  return {
+    ok: true,
+    actorKey: `gh:${user.id}`,
+    authKind: 'github-oauth',
+  };
+}
+
+function isPreGateRelevantPath(path: string, subdirPrefix: string): boolean {
+  const lower = path.toLowerCase();
+  const base = lower.split('/').pop() ?? lower;
+
+  // Always include root/ancestor build metadata
+  if (
+    base === 'lean-toolchain' ||
+    base === 'lakefile.toml' ||
+    base === 'lakefile.lean' ||
+    base === 'lake-manifest.json' ||
+    base.startsWith('readme') ||
+    base.startsWith('license')
+  ) {
+    return true;
+  }
+  if (lower.startsWith('.github/workflows/') && (lower.endsWith('.yml') || lower.endsWith('.yaml'))) {
+    return true;
+  }
+  if (lower.endsWith('.lean')) {
+    if (subdirPrefix && !path.startsWith(subdirPrefix)) return false;
+    return classifyExcludedPath(path) === null;
+  }
+  return false;
+}
+
+async function runWorkerStaticPreGate(
+  owner: string,
+  repo: string,
+  commitSha: string,
+  subdir: string,
+  env: VerifyEnv,
+  fetchFn: typeof fetch,
+): Promise<
+  | { ok: true; preGate: StaticPreGateResult }
+  | { ok: false; status: number; code: string; error: string; preGate?: StaticPreGateResult }
+> {
+  const ghHeaders: Record<string, string> = {
+    Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+    'User-Agent': WORKER_USER_AGENT,
+  };
+  if (env.GITHUB_READONLY_TOKEN) {
+    ghHeaders['Authorization'] = `Bearer ${env.GITHUB_READONLY_TOKEN}`;
+  }
+
+  const metaRes = await fetchFn(
+    `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
+    { headers: ghHeaders },
+  );
+  if (!metaRes.ok) {
+    return {
+      ok: false,
+      status: metaRes.status === 404 ? 404 : 502,
+      code: 'REPO_LOOKUP_FAILED',
+      error: `Could not inspect target repository ${owner}/${repo} (HTTP ${metaRes.status}).`,
+    };
+  }
+
+  const meta = (await metaRes.json()) as {
+    private?: boolean;
+    default_branch?: string;
+    license?: { spdx_id?: string | null } | null;
+  };
+  if (meta.private) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'PRIVATE_REPO_NOT_ALLOWED',
+      error: 'The shared public runner pool only verifies public GitHub repositories.',
+    };
+  }
+
+  const treeRes = await fetchFn(
+    `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(commitSha)}?recursive=1`,
+    { headers: ghHeaders },
+  );
+  if (!treeRes.ok) {
+    return {
+      ok: false,
+      status: treeRes.status === 404 ? 404 : 502,
+      code: 'TREE_LOOKUP_FAILED',
+      error: `Could not fetch Git tree for ${owner}/${repo}@${commitSha.slice(0, 7)} (HTTP ${treeRes.status}).`,
+    };
+  }
+
+  const treeBody = (await treeRes.json()) as {
+    tree?: Array<{ path: string; type: string; size?: number }>;
+  };
+  const blobs = (treeBody.tree ?? []).filter((e) => e.type === 'blob');
+  const allPaths = blobs.map((e) => e.path);
+  const subdirPrefix = subdir ? `${subdir}/` : '';
+
+  const toFetch = blobs.filter((e) => isPreGateRelevantPath(e.path, subdirPrefix));
+  const totalBytes = toFetch.reduce((acc, e) => acc + (e.size ?? 0), 0);
+  if (toFetch.length > MAX_PREGATE_FILES || totalBytes > MAX_PREGATE_BYTES) {
+    return {
+      ok: false,
+      status: 422,
+      code: 'EXCEEDS_COMPACT_CEILING',
+      error: `Target scope (${toFetch.length} files, ${(totalBytes / (1024 * 1024)).toFixed(1)} MB) exceeds shared pool static pre-gate limits. Use Reviewer Fork Runner instead.`,
+    };
+  }
+
+  const files: Record<string, string> = {};
+  const failedFetches: Array<{ path: string; reason: string }> = [];
+
+  // Bounded concurrency fetch from raw.githubusercontent.com (0 GitHub REST quota)
+  const CONCURRENCY = 6;
+  let cursor = 0;
+  async function workerLoop(): Promise<void> {
+    while (cursor < toFetch.length) {
+      const item = toFetch[cursor++]!;
+      const encodedPath = item.path
+        .split('/')
+        .map((seg) => encodeURIComponent(seg))
+        .join('/');
+      const rawUrl = `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(commitSha)}/${encodedPath}`;
+      try {
+        const res = await fetchFn(rawUrl, { headers: { 'User-Agent': WORKER_USER_AGENT } });
+        if (!res.ok) {
+          failedFetches.push({ path: item.path, reason: `HTTP ${res.status}` });
+        } else {
+          files[item.path] = await res.text();
+        }
+      } catch (err) {
+        failedFetches.push({
+          path: item.path,
+          reason: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, toFetch.length) }, workerLoop));
+
+  const snapshot: RepoSnapshot = {
+    sourceKind: 'github-public',
+    owner,
+    repo,
+    commitSha,
+    defaultBranch: meta.default_branch,
+    subdir: subdir || undefined,
+    allPaths,
+    files,
+    githubLicenseSpdx: meta.license?.spdx_id ?? null,
+    failedFetches,
+  };
+
+  const report = analyzeSnapshot(snapshot);
+  const preGate = evaluateStaticPreGate(report);
+  if (!preGate.eligible) {
+    return {
+      ok: false,
+      status: 422,
+      code: preGate.exceedsCompactCeiling ? 'EXCEEDS_COMPACT_CEILING' : 'STATIC_PREGATE_FAILED',
+      error: preGate.reasons[0] ?? 'Commit did not pass v1 static pre-gate.',
+      preGate,
+    };
+  }
+
+  return { ok: true, preGate };
+}
+
+export async function handleVerifyStatusEndpoint(
+  owner: string,
+  repo: string,
+  commitSha: string,
+  rawSubdir: string | undefined,
+  env: VerifyEnv,
+  deps: VerifyDeps,
+  corsOrigin: string | null,
+): Promise<Response> {
+  if (!SAFE_SEGMENT_RE.test(owner) || !SAFE_SEGMENT_RE.test(repo) || !SHA40_RE.test(commitSha)) {
+    return deps.makeJsonResponse({ error: 'Invalid verification target parameters.' }, 400, corsOrigin);
+  }
+
+  let subdir = '';
+  try {
+    subdir = sanitizeSubdir(rawSubdir);
+  } catch (err) {
+    return deps.makeJsonResponse(
+      { error: err instanceof Error ? err.message : 'Invalid subdir.' },
+      400,
+      corsOrigin,
+    );
+  }
+
+  const kv = deps.kv ?? env.VERIFY_CACHE;
+  const cacheKey = buildDynamicCacheKey(owner, repo, commitSha, subdir);
+  if (!kv) {
+    return deps.makeJsonResponse(
+      {
+        status: 'not_found',
+        cached: false,
+        cacheKey,
+        poolConfigured: Boolean(env.GITHUB_DISPATCH_TOKEN),
+      },
+      200,
+      corsOrigin,
+      'no-store',
+    );
+  }
+
+  const cachedRaw = await kv.get(`result:${cacheKey}`);
+  if (cachedRaw) {
+    const parsed = JSON.parse(cachedRaw) as CachedResultRecord;
+    return deps.makeJsonResponse(
+      {
+        status: 'cached',
+        cached: true,
+        cacheKey,
+        cachedAt: parsed.cachedAt,
+        attestation: parsed.attestation,
+      },
+      200,
+      corsOrigin,
+      'public, max-age=300',
+    );
+  }
+
+  const pendingRaw = await kv.get(`pending:${cacheKey}`);
+  if (pendingRaw) {
+    const pending = JSON.parse(pendingRaw) as PendingJobRecord;
+    return deps.makeJsonResponse(
+      {
+        status: 'queued',
+        cached: false,
+        cacheKey,
+        queuedAt: pending.queuedAt,
+        actionsUrl: pending.actionsUrl,
+      },
+      200,
+      corsOrigin,
+      'no-store',
+    );
+  }
+
+  return deps.makeJsonResponse(
+    {
+      status: 'not_found',
+      cached: false,
+      cacheKey,
+      poolConfigured: Boolean(env.GITHUB_DISPATCH_TOKEN),
+    },
+    200,
+    corsOrigin,
+    'no-store',
+  );
+}
+
+export async function handleVerifyDispatchEndpoint(
+  request: Request,
+  env: VerifyEnv,
+  deps: VerifyDeps,
+  corsOrigin: string | null,
+): Promise<Response> {
+  let body: {
+    owner?: string;
+    repo?: string;
+    commitSha?: string;
+    subdir?: string;
+    passcode?: string;
+    runComparator?: boolean;
+  };
+  try {
+    body = (await request.json()) as typeof body;
+  } catch {
+    return deps.makeJsonResponse({ error: 'Invalid JSON request body.' }, 400, corsOrigin);
+  }
+
+  const owner = body.owner?.trim() ?? '';
+  const repo = body.repo?.trim() ?? '';
+  const commitSha = body.commitSha?.trim().toLowerCase() ?? '';
+  if (!SAFE_SEGMENT_RE.test(owner) || !SAFE_SEGMENT_RE.test(repo) || !SHA40_RE.test(commitSha)) {
+    return deps.makeJsonResponse(
+      { error: 'owner, repo, and 40-char hexadecimal commitSha are required.' },
+      400,
+      corsOrigin,
+    );
+  }
+
+  let subdir = '';
+  try {
+    subdir = sanitizeSubdir(body.subdir);
+  } catch (err) {
+    return deps.makeJsonResponse(
+      { error: err instanceof Error ? err.message : 'Invalid subdir.' },
+      400,
+      corsOrigin,
+    );
+  }
+
+  const kv = deps.kv ?? env.VERIFY_CACHE;
+  const now = (deps.now ?? (() => new Date()))();
+  const cacheKey = buildDynamicCacheKey(owner, repo, commitSha, subdir);
+
+  // 1. Permanent SHA dedup cache — return immediately without consuming quota or auth
+  if (kv) {
+    const cachedRaw = await kv.get(`result:${cacheKey}`);
+    if (cachedRaw) {
+      const parsed = JSON.parse(cachedRaw) as CachedResultRecord;
+      return deps.makeJsonResponse(
+        {
+          status: 'cached',
+          cached: true,
+          cacheKey,
+          cachedAt: parsed.cachedAt,
+          attestation: parsed.attestation,
+        },
+        200,
+        corsOrigin,
+      );
+    }
+
+    const pendingRaw = await kv.get(`pending:${cacheKey}`);
+    if (pendingRaw) {
+      const pending = JSON.parse(pendingRaw) as PendingJobRecord;
+      return deps.makeJsonResponse(
+        {
+          status: 'queued',
+          cached: false,
+          cacheKey,
+          queuedAt: pending.queuedAt,
+          actionsUrl: pending.actionsUrl,
+        },
+        202,
+        corsOrigin,
+      );
+    }
+  }
+
+  // 2. Auth gate (GitHub OAuth >= 30 days old OR conference/journal reviewer passcode)
+  const auth = await authenticateVerifierRequest(
+    request,
+    body.passcode,
+    env,
+    deps.fetchImpl,
+    now,
+  );
+  if (!auth.ok || !auth.actorKey) {
+    return deps.makeJsonResponse(
+      {
+        error: auth.error,
+        code: auth.code,
+        fallback: auth.fallback ?? 'reviewer-fork',
+      },
+      auth.status ?? 401,
+      corsOrigin,
+    );
+  }
+
+  // 3. Per-user (3/day) and global (40/day) daily quota enforcement
+  const maxUserDaily = parsePositiveInt(env.MAX_USER_DAILY_BUILDS, 3);
+  const maxGlobalDaily = parsePositiveInt(env.MAX_GLOBAL_DAILY_BUILDS, 40);
+  const day = utcDayKey(now);
+  const userQuotaKey = `quota:user:${day}:${auth.actorKey}`;
+  const globalQuotaKey = `quota:global:${day}`;
+
+  const userUsed = kv ? Number.parseInt((await kv.get(userQuotaKey)) ?? '0', 10) || 0 : 0;
+  const globalUsed = kv ? Number.parseInt((await kv.get(globalQuotaKey)) ?? '0', 10) || 0 : 0;
+
+  if (globalUsed >= maxGlobalDaily) {
+    return deps.makeJsonResponse(
+      {
+        error: `Shared public runner pool reached its global daily cap (${maxGlobalDaily} builds/day). Use the Reviewer Fork Runner fallback to run on your own free public Actions minutes.`,
+        code: 'GLOBAL_QUOTA_EXCEEDED',
+        fallback: 'reviewer-fork',
+        quota: { userUsed, userLimit: maxUserDaily, globalUsed, globalLimit: maxGlobalDaily },
+      },
+      429,
+      corsOrigin,
+    );
+  }
+
+  if (userUsed >= maxUserDaily) {
+    return deps.makeJsonResponse(
+      {
+        error: `You have reached your daily shared-pool limit (${maxUserDaily} builds/day). Use the Reviewer Fork Runner fallback or local CLI.`,
+        code: 'USER_QUOTA_EXCEEDED',
+        fallback: 'reviewer-fork',
+        quota: { userUsed, userLimit: maxUserDaily, globalUsed, globalLimit: maxGlobalDaily },
+      },
+      429,
+      corsOrigin,
+    );
+  }
+
+  // 4. v1 Static Pre-Gate (official lean-toolchain, valid lakefile, zero live sorry/admit/native_decide, <= 15k LoC)
+  const gate = await runWorkerStaticPreGate(owner, repo, commitSha, subdir, env, deps.fetchImpl);
+  if (!gate.ok) {
+    return deps.makeJsonResponse(
+      {
+        error: gate.error,
+        code: gate.code,
+        preGate: gate.preGate,
+        fallback:
+          gate.code === 'EXCEEDS_COMPACT_CEILING'
+            ? 'reviewer-fork'
+            : gate.preGate?.recommendedFallback ?? 'local-cli',
+      },
+      gate.status,
+      corsOrigin,
+    );
+  }
+
+  // 5. Dispatch ANRGUSC/cLEANsheet/.github/workflows/verify.yml
+  if (!env.GITHUB_DISPATCH_TOKEN) {
+    return deps.makeJsonResponse(
+      {
+        error:
+          'Shared public runner dispatch token is not configured on this Worker. Use the Reviewer Fork Runner fallback or local CLI.',
+        code: 'DISPATCH_NOT_CONFIGURED',
+        fallback: 'reviewer-fork',
+      },
+      503,
+      corsOrigin,
+    );
+  }
+
+  const dispatchRepo = (env.VERIFY_DISPATCH_REPO || `${TOOL_META.repoOwner}/${TOOL_META.repoName}`).trim();
+  const workflowBranch = (env.VERIFY_WORKFLOW_REF || 'main').trim();
+  const dispatchUrl = `https://api.github.com/repos/${dispatchRepo}/actions/workflows/verify.yml/dispatches`;
+
+  const dispatchRes = await deps.fetchImpl(dispatchUrl, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${env.GITHUB_DISPATCH_TOKEN}`,
+      'Content-Type': 'application/json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      'User-Agent': WORKER_USER_AGENT,
+    },
+    body: JSON.stringify({
+      ref: workflowBranch,
+      inputs: {
+        target_repo: `${owner}/${repo}`,
+        commit_sha: commitSha,
+        subdir,
+        run_comparator: Boolean(body.runComparator),
+      },
+    }),
+  });
+
+  if (!dispatchRes.ok) {
+    const errText = await dispatchRes.text().catch(() => '');
+    return deps.makeJsonResponse(
+      {
+        error: `GitHub Actions workflow dispatch failed (HTTP ${dispatchRes.status}): ${errText.slice(0, 300)}`,
+        code: 'DISPATCH_FAILED',
+        fallback: 'reviewer-fork',
+      },
+      502,
+      corsOrigin,
+    );
+  }
+
+  const actionsUrl = `https://github.com/${dispatchRepo}/actions/workflows/verify.yml`;
+  const queuedAt = now.toISOString();
+
+  if (kv) {
+    await Promise.all([
+      kv.put(userQuotaKey, String(userUsed + 1), { expirationTtl: QUOTA_TTL_SECONDS }),
+      kv.put(globalQuotaKey, String(globalUsed + 1), { expirationTtl: QUOTA_TTL_SECONDS }),
+      kv.put(
+        `pending:${cacheKey}`,
+        JSON.stringify({ status: 'queued', queuedAt, actionsUrl } satisfies PendingJobRecord),
+        { expirationTtl: PENDING_TTL_SECONDS },
+      ),
+    ]);
+  }
+
+  return deps.makeJsonResponse(
+    {
+      status: 'queued',
+      cached: false,
+      cacheKey,
+      queuedAt,
+      actionsUrl,
+      authKind: auth.authKind,
+      quota: {
+        userUsed: userUsed + 1,
+        userLimit: maxUserDaily,
+        globalUsed: globalUsed + 1,
+        globalLimit: maxGlobalDaily,
+      },
+    },
+    202,
+    corsOrigin,
+  );
+}
+
+export async function handleVerifyRecordEndpoint(
+  request: Request,
+  env: VerifyEnv,
+  deps: VerifyDeps,
+  corsOrigin: string | null,
+): Promise<Response> {
+  if (!env.VERIFY_CALLBACK_SECRET) {
+    return deps.makeJsonResponse({ error: 'Callback recording not configured.' }, 503, corsOrigin);
+  }
+  const authHeader = request.headers.get('Authorization') ?? '';
+  const bearerMatch = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
+  if (!bearerMatch?.[1] || !timingSafeEqual(bearerMatch[1].trim(), env.VERIFY_CALLBACK_SECRET)) {
+    return deps.makeJsonResponse({ error: 'Unauthorized callback.' }, 401, corsOrigin);
+  }
+
+  let body: { report?: unknown; checkRunUrl?: string };
+  try {
+    body = (await request.json()) as typeof body;
+  } catch {
+    return deps.makeJsonResponse({ error: 'Invalid JSON body.' }, 400, corsOrigin);
+  }
+
+  let att: DynamicAttestationV2;
+  try {
+    att = parseDynamicReportV2(body.report, 'worker-verified-cache');
+  } catch (err) {
+    return deps.makeJsonResponse(
+      { error: err instanceof Error ? err.message : 'Invalid dynamic report.' },
+      400,
+      corsOrigin,
+    );
+  }
+
+  if (att.runnerEnvironment !== 'github-hosted' || !isTrustedWorkflowRef(att.verifiedWorkflowRef)) {
+    return deps.makeJsonResponse(
+      { error: 'Refusing to cache unattested or non-github-hosted verification result.' },
+      422,
+      corsOrigin,
+    );
+  }
+
+  const rawReport = body.report as { target?: { owner?: string; repo?: string } };
+  const owner = rawReport.target?.owner?.trim() ?? '';
+  const repo = rawReport.target?.repo?.trim() ?? '';
+  if (!SAFE_SEGMENT_RE.test(owner) || !SAFE_SEGMENT_RE.test(repo) || !SHA40_RE.test(att.commitSha)) {
+    return deps.makeJsonResponse(
+      { error: 'Dynamic report missing valid target.owner, target.repo, or target.commitSha.' },
+      400,
+      corsOrigin,
+    );
+  }
+
+  if (body.checkRunUrl && body.checkRunUrl.startsWith('https://github.com/')) {
+    att.checkRunUrl = body.checkRunUrl;
+  }
+
+  const kv = deps.kv ?? env.VERIFY_CACHE;
+  const now = (deps.now ?? (() => new Date()))();
+  const cacheKey = buildDynamicCacheKey(owner, repo, att.commitSha, att.subdir ?? '');
+
+  if (kv) {
+    const rec: CachedResultRecord = {
+      status: 'cached',
+      cachedAt: now.toISOString(),
+      attestation: att,
+    };
+    await kv.put(`result:${cacheKey}`, JSON.stringify(rec));
+    if (kv.delete) {
+      await kv.delete(`pending:${cacheKey}`);
+    }
+  }
+
+  return deps.makeJsonResponse({ status: 'recorded', cacheKey, attestation: att }, 200, corsOrigin);
+}

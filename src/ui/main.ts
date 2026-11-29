@@ -1,9 +1,17 @@
 import './styles/main.css';
+import { applyDynamicAttestation, parseDynamicReportV2 } from '../core/dynamic';
 import { buildIssueReportUrl } from '../core/export';
 import { CITATION_META, GRADING_CATEGORIES, TOOL_META } from '../core/metadata';
 import type { ScorecardReportV1 } from '../core/types';
+import {
+  computeFileSha256Hex,
+  dispatchReviewerForkVerification,
+  dispatchWorkerVerification,
+  fetchGithubDynamicAttestation,
+} from '../github/dynamic-bridge';
 import type { WorkerRequest, WorkerResponse } from '../worker/protocol';
 import { renderActionPlan } from './components/action-plan';
+import { renderDynamicPanel, type DynamicPanelState } from './components/dynamic-panel';
 import { renderInputForm, type FormValues } from './components/input-form';
 import { renderLimitationsPanel } from './components/limitations';
 import { renderCategoryMatrix, renderVerdictCard } from './components/scorecard';
@@ -35,6 +43,31 @@ let lastSourceKind: 'github-public' | 'github-private' | 'local-zip' = 'github-p
 let advancedOpen = false;
 let viewState: ViewState = { kind: 'idle' };
 let activeRequestId = 0;
+
+const dynamicState: DynamicPanelState = {
+  open: false,
+  busy: false,
+  workerConfigured: Boolean(WORKER_URL),
+  passcode: '',
+  oauthToken: '',
+  forkRepo: '',
+  forkPat: '',
+  statusMessage: undefined,
+  statusKind: undefined,
+  queuedActionsUrl: undefined,
+  highlightFallback: undefined,
+  uploadedFileSha256: undefined,
+};
+
+function resetDynamicTransientStatus(): void {
+  dynamicState.open = false;
+  dynamicState.busy = false;
+  dynamicState.statusMessage = undefined;
+  dynamicState.statusKind = undefined;
+  dynamicState.queuedActionsUrl = undefined;
+  dynamicState.highlightFallback = undefined;
+  dynamicState.uploadedFileSha256 = undefined;
+}
 
 const scanWorker = new Worker(new URL('../worker/scan.worker.ts', import.meta.url), {
   type: 'module',
@@ -227,6 +260,7 @@ scanWorker.addEventListener('message', (event: MessageEvent<WorkerResponse>) => 
   }
 
   if (msg.type === 'result') {
+    resetDynamicTransientStatus();
     lastSourceKind = msg.report.target.sourceKind;
     if (msg.report.target.sourceKind !== 'local-zip') {
       formValues.ref = msg.report.target.commitSha;
@@ -248,6 +282,177 @@ scanWorker.addEventListener('message', (event: MessageEvent<WorkerResponse>) => 
     renderApp();
   }
 });
+
+async function handleDispatchPublicPool(): Promise<void> {
+  if (viewState.kind !== 'result' || !WORKER_URL) return;
+  const { report } = viewState;
+  dynamicState.open = true;
+  dynamicState.busy = true;
+  dynamicState.statusMessage = 'Checking cache, static pre-gate & dispatching to clean-room pool…';
+  dynamicState.statusKind = 'info';
+  dynamicState.highlightFallback = undefined;
+  renderApp();
+
+  const outcome = await dispatchWorkerVerification({
+    workerUrl: WORKER_URL,
+    owner: report.target.owner,
+    repo: report.target.repo,
+    commitSha: report.target.commitSha,
+    subdir: report.target.subdir,
+    passcode: dynamicState.passcode || undefined,
+    oauthToken: dynamicState.oauthToken || formValues.pat || undefined,
+  });
+
+  dynamicState.busy = false;
+  if (viewState.kind !== 'result') return;
+
+  if (outcome.kind === 'cached' && outcome.attestation) {
+    viewState = {
+      ...viewState,
+      report: applyDynamicAttestation(viewState.report, outcome.attestation),
+    };
+    dynamicState.statusMessage = outcome.message;
+    dynamicState.statusKind = 'success';
+  } else if (outcome.kind === 'queued') {
+    dynamicState.queuedActionsUrl = outcome.actionsUrl;
+    const quotaText = outcome.quota
+      ? ` (Quota: ${outcome.quota.userUsed}/${outcome.quota.userLimit} user, ${outcome.quota.globalUsed}/${outcome.quota.globalLimit} global today)`
+      : '';
+    dynamicState.statusMessage = `${outcome.message}${quotaText}`;
+    dynamicState.statusKind = 'info';
+  } else if (outcome.kind === 'fallback') {
+    dynamicState.highlightFallback = outcome.fallback;
+    dynamicState.statusMessage = outcome.message;
+    dynamicState.statusKind = 'warn';
+  } else {
+    dynamicState.statusMessage = outcome.message;
+    dynamicState.statusKind = 'error';
+  }
+  renderApp();
+}
+
+async function handleDispatchReviewerFork(): Promise<void> {
+  if (viewState.kind !== 'result') return;
+  const { report } = viewState;
+  dynamicState.open = true;
+  dynamicState.busy = true;
+  dynamicState.statusMessage = 'Dispatching clean-room verification on your Reviewer Fork…';
+  dynamicState.statusKind = 'info';
+  renderApp();
+
+  const res = await dispatchReviewerForkVerification({
+    forkRepo: dynamicState.forkRepo,
+    targetOwner: report.target.owner,
+    targetRepo: report.target.repo,
+    commitSha: report.target.commitSha,
+    subdir: report.target.subdir,
+    pat: dynamicState.forkPat || formValues.pat,
+  });
+
+  dynamicState.busy = false;
+  dynamicState.statusMessage = res.message;
+  dynamicState.statusKind = res.ok ? 'info' : 'error';
+  if (res.actionsUrl) {
+    dynamicState.queuedActionsUrl = res.actionsUrl;
+  }
+  renderApp();
+}
+
+async function handleCheckGithubAttestations(attestationRepo?: string): Promise<void> {
+  if (viewState.kind !== 'result') return;
+  const { report } = viewState;
+  dynamicState.open = true;
+  dynamicState.busy = true;
+  dynamicState.statusMessage = 'Querying GitHub Sigstore Attestations & Check Runs…';
+  dynamicState.statusKind = 'info';
+  renderApp();
+
+  const res = await fetchGithubDynamicAttestation({
+    owner: report.target.owner,
+    repo: report.target.repo,
+    commitSha: report.target.commitSha,
+    attestationRepo,
+    subjectSha256: dynamicState.uploadedFileSha256,
+    pat: formValues.pat || dynamicState.forkPat || undefined,
+  });
+
+  dynamicState.busy = false;
+  if (viewState.kind !== 'result') return;
+
+  if (res.attestation) {
+    // If we verified a Sigstore attestation matching an uploaded local JSON, preserve theorem metrics!
+    const existing = viewState.report.dynamicAttestation;
+    const merged =
+      res.attestation.source === 'github-sigstore-attestation' && existing
+        ? {
+            ...existing,
+            source: 'github-sigstore-attestation' as const,
+            verifiedWorkflowRef: res.attestation.verifiedWorkflowRef,
+            runnerEnvironment: res.attestation.runnerEnvironment,
+            attestationUrl: res.attestation.attestationUrl,
+          }
+        : res.attestation;
+    viewState = {
+      ...viewState,
+      report: applyDynamicAttestation(viewState.report, merged),
+    };
+    dynamicState.statusMessage = res.provenanceNote;
+    dynamicState.statusKind =
+      merged.source === 'github-sigstore-attestation' ? 'success' : 'info';
+  } else {
+    dynamicState.statusMessage = res.provenanceNote;
+    dynamicState.statusKind = 'warn';
+  }
+  renderApp();
+}
+
+async function handleUploadDynamicJson(file: File): Promise<void> {
+  if (viewState.kind !== 'result') return;
+  try {
+    const bytes = await file.arrayBuffer();
+    const sha256 = await computeFileSha256Hex(bytes);
+    const text = new TextDecoder('utf-8').decode(bytes);
+    const parsed: unknown = JSON.parse(text);
+    const att = parseDynamicReportV2(parsed, 'uploaded-file');
+    dynamicState.open = true;
+    dynamicState.uploadedFileSha256 = sha256;
+    viewState = {
+      ...viewState,
+      report: applyDynamicAttestation(viewState.report, att),
+    };
+    dynamicState.statusMessage = sha256
+      ? `Loaded ${file.name} (Self-Reported Dynamic Result · sha256:${sha256.slice(0, 12)}…). Click "Check GitHub Attestations" if this artifact was signed via Sigstore.`
+      : `Loaded ${file.name} (Self-Reported Dynamic Result).`;
+    dynamicState.statusKind = 'info';
+  } catch (err) {
+    dynamicState.open = true;
+    dynamicState.statusMessage = `Could not parse ${file.name}: ${err instanceof Error ? err.message : String(err)}`;
+    dynamicState.statusKind = 'error';
+  }
+  renderApp();
+}
+
+function handleClearDynamicAttestation(): void {
+  if (viewState.kind !== 'result') return;
+  const r = viewState.report;
+  dynamicState.uploadedFileSha256 = undefined;
+  dynamicState.statusMessage = undefined;
+  viewState = {
+    ...viewState,
+    report: {
+      ...r,
+      summary: {
+        ...r.summary,
+        verificationScope: 'static',
+        badgeLabel: r.summary.incompleteScan
+          ? `cLEANsheet Static ${r.summary.tier} (Incomplete Scan)`
+          : `cLEANsheet Static ${r.summary.tier}`,
+      },
+      dynamicAttestation: undefined,
+    },
+  };
+  renderApp();
+}
 
 /**
  * Merged single top bar combining cLEANsheet branding, version pill, and ANRG USC attribution
@@ -598,7 +803,7 @@ function renderApp(): void {
       );
     }
 
-    // Focused Triage hierarchy: Verdict (+ inline Export) -> What to Fix First -> Category Breakdown
+    // Focused Triage hierarchy: Verdict (+ inline Export) -> Dynamic Clean-Room (v2) -> What to Fix First -> Category Breakdown
     const scorecardStack = h(
       'div',
       { className: 'scorecard-stack' },
@@ -606,6 +811,30 @@ function renderApp(): void {
         onAuditLatestHead: (defaultBranch) => {
           formValues.ref = defaultBranch;
           void startGithubScan(false);
+        },
+      }),
+      renderDynamicPanel(report, dynamicState, {
+        onToggleOpen: (open) => {
+          dynamicState.open = open;
+          renderApp();
+        },
+        onChangeState: (patch) => {
+          Object.assign(dynamicState, patch);
+        },
+        onDispatchPublicPool: () => {
+          void handleDispatchPublicPool();
+        },
+        onDispatchReviewerFork: () => {
+          void handleDispatchReviewerFork();
+        },
+        onCheckGithubAttestations: (attRepo) => {
+          void handleCheckGithubAttestations(attRepo);
+        },
+        onUploadDynamicJson: (file) => {
+          void handleUploadDynamicJson(file);
+        },
+        onClearDynamicAttestation: () => {
+          handleClearDynamicAttestation();
         },
       }),
       report.remediation.length > 0 ? renderActionPlan(report.remediation) : null,

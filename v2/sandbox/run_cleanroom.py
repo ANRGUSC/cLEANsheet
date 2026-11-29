@@ -1,0 +1,663 @@
+#!/usr/bin/env python3
+"""Two-phase clean-room Lean 4 verification orchestrator for cLEANsheet v2.
+
+Ported and generalized from `ANRGUSC/lean-engineering-study/sandbox/run_sandbox_audit.py`.
+
+Security Boundary:
+  Phase A (Trusted Host Cache Prep — ZERO untrusted repo code mounted or executed):
+    - Parses ONLY `lean-toolchain` (strict regex validated) and `lake-manifest.json`
+      (pure JSON; `lakefile.lean` is never executed in Phase A).
+    - Installs exact pinned Lean 4 toolchain via `elan` into `<cache>/elan`.
+    - Pre-fetches Mathlib `.olean` caches (`lake exe cache get` on a synthetic project)
+      and clones ALL additional pinned `rev` Git dependencies with `core.hooksPath=/dev/null`.
+
+  Phase B (Isolated Ephemeral Container — `--network=none`, Unprivileged):
+    - Runs `docker run --rm` with:
+        --network=none
+        --user=65534:65534
+        --cap-drop=ALL
+        --security-opt=no-new-privileges:true
+        --read-only
+        --tmpfs /work:rw,size=4g,mode=1777
+        --tmpfs /tmp:rw,size=2g,mode=1777
+        --cpus=2 --memory=8g --pids-limit=256
+        -v <elan_cache>:/opt/elan:ro
+        -v <repo_dir>:/src/repo:ro
+        -v <pkg_cache>:/src/packages:ro
+    - Executes `lake build` + programmatic `Lean.collectAxioms` across all built project theorems.
+
+Emits `cleansheet-dynamic.v2.json` conforming to `DynamicVerificationReportV2`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+VERIFIER_VERSION = "2.0.0"
+DEFAULT_IMAGE = "ghcr.io/anrgusc/cleansheet-sandbox:v2"
+TOOLCHAIN_RE = re.compile(r"^leanprover/lean4:v4\.\d+\.\d+(?:-rc\d+)?$")
+SHA_RE = re.compile(r"^[0-9a-f]{7,40}$", re.IGNORECASE)
+SAFE_PKG_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+TRUSTED_MATHLIB_HOSTS = (
+    "https://github.com/leanprover-community/",
+    "https://github.com/leanprover/",
+)
+MATHLIB_STD_NAMES = {
+    "mathlib",
+    "batteries",
+    "Qq",
+    "aesop",
+    "proofwidgets",
+    "Cli",
+    "importGraph",
+    "LeanSearchClient",
+    "plausible",
+}
+STANDARD_AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
+
+
+def _log(msg: str) -> None:
+    print(msg, file=sys.stderr, flush=True)
+
+
+def _get_git_sha(repo_dir: Path) -> str:
+    if (repo_dir / ".git").exists():
+        proc = subprocess.run(
+            ["git", "-C", str(repo_dir), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            return proc.stdout.strip().lower()
+    # Deterministic fallback hash if auditing a non-git checkout
+    h = hashlib.sha256()
+    for p in sorted(repo_dir.rglob("*.lean")):
+        if ".git" in p.parts or ".lake" in p.parts:
+            continue
+        h.update(p.relative_to(repo_dir).as_posix().encode("utf-8") + b"\0")
+        h.update(p.read_bytes() + b"\0")
+    return h.hexdigest()[:40]
+
+
+def _resolve_project_dir(repo_dir: Path, subdir: str) -> Path:
+    if not subdir:
+        return repo_dir
+    clean = subdir.strip().strip("/")
+    candidate = (repo_dir / clean).resolve()
+    repo_resolved = repo_dir.resolve()
+    try:
+        candidate.relative_to(repo_resolved)
+    except ValueError as exc:
+        raise ValueError(f"Subdir escapes repository root: {subdir!r}") from exc
+    return candidate
+
+
+def _read_validated_toolchain(proj_dir: Path, repo_dir: Path) -> str | None:
+    """Walk upward from proj_dir to repo_dir to locate and strictly validate `lean-toolchain`."""
+    cur = proj_dir.resolve()
+    root = repo_dir.resolve()
+    while True:
+        tc_path = cur / "lean-toolchain"
+        if tc_path.is_file():
+            tc = tc_path.read_text(encoding="utf-8").strip()
+            if not TOOLCHAIN_RE.match(tc):
+                raise ValueError(
+                    f"Unsupported or unpinned lean-toolchain {tc!r} (expected leanprover/lean4:v4.x.y)"
+                )
+            return tc
+        if cur == root:
+            return None
+        cur = cur.parent
+
+
+def _ensure_toolchain(toolchain: str, elan_cache: Path, image: str) -> None:
+    """Phase A: Install Lean 4 toolchain into elan_cache inside a clean container (no repo mounted)."""
+    elan_cache.mkdir(parents=True, exist_ok=True)
+    tc_dir_name = toolchain.replace("/", "--").replace(":", "---")
+    if (elan_cache / "toolchains" / tc_dir_name / "bin" / "lean").is_file():
+        _log(f"[Phase A] Toolchain cached: {toolchain}")
+        return
+    _log(f"[Phase A] Installing toolchain {toolchain} ...")
+    cmd = [
+        "docker",
+        "run",
+        "--rm",
+        "--entrypoint",
+        "bash",
+        "-v",
+        f"{elan_cache.resolve()}:/opt/elan:rw",
+        image,
+        "-c",
+        f"set -euo pipefail; elan toolchain install '{toolchain}'; chmod -R a+rX /opt/elan",
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise RuntimeError(f"Phase A toolchain install failed for {toolchain}:\n{proc.stderr[-1500:]}\n{proc.stdout[-1500:]}")
+    _log(f"[Phase A] Installed toolchain: {toolchain}")
+
+
+def _validate_manifest_path_deps(proj_dir: Path, repo_dir: Path, manifest_pkgs: list[dict[str, Any]]) -> list[str]:
+    """Return list of escaping/missing `type == 'path'` dependency dirs."""
+    bad: list[str] = []
+    root_resolved = repo_dir.resolve()
+    for p in manifest_pkgs:
+        if p.get("type") != "path":
+            continue
+        dep_dir = str(p.get("dir") or "")
+        if not dep_dir:
+            bad.append("<empty>")
+            continue
+        resolved = (proj_dir / dep_dir).resolve()
+        try:
+            resolved.relative_to(root_resolved)
+        except ValueError:
+            bad.append(dep_dir)
+            continue
+        if not resolved.exists():
+            bad.append(dep_dir)
+    return bad
+
+
+def _prepare_dependencies(
+    toolchain: str,
+    manifest_pkgs: list[dict[str, Any]],
+    elan_cache: Path,
+    pkgs_cache: Path,
+    image: str,
+) -> Path | None:
+    """Phase A: Pre-fetch Mathlib `.olean` cache + plain git clones of ALL extra pinned rev deps."""
+    git_pkgs = [p for p in manifest_pkgs if p.get("type") == "git"]
+    if not git_pkgs:
+        return None
+
+    key_material = json.dumps(
+        {
+            "tc": toolchain,
+            "pkgs": sorted((str(p.get("name", "")), str(p.get("url", "")), str(p.get("rev", ""))) for p in git_pkgs),
+        },
+        sort_keys=True,
+    )
+    cache_key = hashlib.sha256(key_material.encode("utf-8")).hexdigest()[:16]
+    pkg_dir = pkgs_cache / cache_key / "packages"
+    meta_dir = pkgs_cache / cache_key / "meta"
+    done_marker = pkgs_cache / cache_key / ".ready"
+
+    if done_marker.is_file() and pkg_dir.is_dir():
+        _log(f"[Phase A] Dependency cache hit: {cache_key} ({len(git_pkgs)} git pkgs)")
+        return pkg_dir
+
+    pkg_dir.mkdir(parents=True, exist_ok=True)
+    meta_dir.mkdir(parents=True, exist_ok=True)
+
+    mathlib_pkg = next(
+        (
+            p
+            for p in git_pkgs
+            if p.get("name") == "mathlib"
+            and any(str(p.get("url") or "").startswith(h) for h in TRUSTED_MATHLIB_HOSTS)
+        ),
+        None,
+    )
+
+    if mathlib_pkg is not None:
+        m_url = str(mathlib_pkg["url"])
+        m_rev = str(mathlib_pkg["rev"])
+        if not SHA_RE.match(m_rev) and not re.match(r"^v4\.\d+\.\d+(?:-rc\d+)?$", m_rev):
+            raise ValueError(f"Unpinned or invalid Mathlib rev: {m_rev!r}")
+        synth_lakefile = (
+            'name = "cleansheet_synth"\n'
+            'version = "0.1.0"\n\n'
+            '[[require]]\n'
+            'name = "mathlib"\n'
+            f'git = "{m_url}"\n'
+            f'rev = "{m_rev}"\n'
+        )
+        (meta_dir / "lakefile.toml").write_text(synth_lakefile, encoding="utf-8")
+        trusted_pkgs = [
+            p
+            for p in git_pkgs
+            if p.get("name") in MATHLIB_STD_NAMES
+            and "inherited" in p
+            and any(str(p.get("url") or "").startswith(h) for h in TRUSTED_MATHLIB_HOSTS)
+        ]
+        if trusted_pkgs:
+            synth_manifest = {
+                "version": "1.1.0",
+                "packagesDir": ".lake/packages",
+                "packages": trusted_pkgs,
+                "name": "cleansheet_synth",
+                "lakeDir": ".lake",
+            }
+            (meta_dir / "lake-manifest.json").write_text(json.dumps(synth_manifest, indent=2) + "\n", encoding="utf-8")
+        else:
+            (meta_dir / "lake-manifest.json").unlink(missing_ok=True)
+
+    # Extra git deps NOT already materialized by mathlib's standard set (or ALL git deps when mathlib absent)
+    covered_names = MATHLIB_STD_NAMES if mathlib_pkg is not None else set()
+    extra_git_pkgs = [p for p in git_pkgs if p.get("name") not in covered_names]
+
+    tc_dir_name = toolchain.replace("/", "--").replace(":", "---")
+    lines = [
+        "set -euo pipefail",
+        "export ELAN_HOME=/opt/elan",
+        f"export PATH=/opt/elan/toolchains/{tc_dir_name}/bin:$PATH",
+        "export HOME=/tmp",
+    ]
+
+    if mathlib_pkg is not None:
+        lines.extend([
+            "mkdir -p /tmp/synth/.lake",
+            f"echo '{toolchain}' > /tmp/synth/lean-toolchain",
+            "cp /meta/lakefile.toml /tmp/synth/lakefile.toml",
+            "if [ -f /meta/lake-manifest.json ]; then cp /meta/lake-manifest.json /tmp/synth/lake-manifest.json; fi",
+            "cd /tmp/synth",
+            "lake update --keep-toolchain",
+            "lake exe cache get",
+            "rm -rf /out_pkgs/*",
+            "cp -a /tmp/synth/.lake/packages/. /out_pkgs/",
+        ])
+
+    for ep in extra_git_pkgs:
+        name = str(ep.get("name") or "")
+        url = str(ep.get("url") or "")
+        rev = str(ep.get("rev") or "")
+        if not SAFE_PKG_NAME_RE.match(name) or not SHA_RE.match(rev):
+            raise ValueError(f"Unsafe or unpinned extra git package spec: {ep}")
+        if not (url.startswith("https://github.com/") or url.startswith("https://gitlab.com/")):
+            raise ValueError(f"Untrusted extra git package URL (must be https://github.com/ or gitlab.com/): {url}")
+        lines.extend([
+            f"echo '[Phase A] Cloning pinned dep {name} @ {rev[:12]} (hooks disabled)...'",
+            f"rm -rf '/out_pkgs/{name}'",
+            f"git -c core.hooksPath=/dev/null clone --filter=blob:none --no-checkout '{url}' '/out_pkgs/{name}'",
+            f"git -c core.hooksPath=/dev/null -C '/out_pkgs/{name}' checkout --detach '{rev}'",
+        ])
+
+    lines.append("chmod -R a+rX /out_pkgs /meta")
+    script = "\n".join(lines)
+
+    _log(
+        f"[Phase A] Preparing dependencies ({cache_key}, mathlib={mathlib_pkg is not None}, "
+        f"extra={[p.get('name') for p in extra_git_pkgs]}) ..."
+    )
+    t0 = time.monotonic()
+    cmd = [
+        "docker",
+        "run",
+        "--rm",
+        "--entrypoint",
+        "bash",
+        "-v",
+        f"{elan_cache.resolve()}:/opt/elan:rw",
+        "-v",
+        f"{pkg_dir.resolve()}:/out_pkgs:rw",
+        "-v",
+        f"{meta_dir.resolve()}:/meta:rw",
+        image,
+        "-c",
+        script,
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    dt = time.monotonic() - t0
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"Phase A dependency prep failed ({dt:.1f}s):\n{proc.stderr[-1500:]}\n{proc.stdout[-1500:]}"
+        )
+    done_marker.write_text(datetime.now(timezone.utc).isoformat() + "\n", encoding="utf-8")
+    _log(f"[Phase A] Dependency cache ready in {dt:.1f}s: {cache_key}")
+    return pkg_dir
+
+
+def _run_phase_b(
+    repo_dir: Path,
+    elan_cache: Path,
+    pkg_dir: Path | None,
+    image: str,
+    entry_args: list[str],
+    cpus: str,
+    memory: str,
+    pids_limit: int,
+    timeout_sec: int,
+) -> tuple[dict[str, Any], list[str]]:
+    """Phase B: Strictly isolated `--network=none --read-only` container build & axiom audit."""
+    security_flags = [
+        "--network=none",
+        "--user=65534:65534",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges:true",
+        "--read-only",
+        f"--cpus={cpus}",
+        f"--memory={memory}",
+        f"--pids-limit={pids_limit}",
+    ]
+    cmd = [
+        "docker",
+        "run",
+        "--rm",
+        *security_flags,
+        "--tmpfs",
+        "/work:rw,size=4g,mode=1777",
+        "--tmpfs",
+        "/tmp:rw,size=2g,mode=1777",
+        "-v",
+        f"{elan_cache.resolve()}:/opt/elan:ro",
+        "-v",
+        f"{repo_dir.resolve()}:/src/repo:ro",
+    ]
+    if pkg_dir is not None and pkg_dir.is_dir():
+        cmd.extend(["-v", f"{pkg_dir.resolve()}:/src/packages:ro"])
+
+    cmd.append(image)
+    cmd.extend(entry_args)
+
+    t0 = time.monotonic()
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_sec + 60)
+    except subprocess.TimeoutExpired:
+        return (
+            {
+                "exit_code": 124,
+                "build_status": "timeout",
+                "wall_time_sec": round(time.monotonic() - t0, 2),
+                "error_summary": f"Outer container timeout after {timeout_sec + 60}s",
+                "axioms_audit": None,
+            },
+            security_flags,
+        )
+
+    for line in reversed(proc.stdout.splitlines()):
+        if line.startswith("SANDBOX_RESULT_JSON:"):
+            return json.loads(line[len("SANDBOX_RESULT_JSON:") :]), security_flags
+
+    return (
+        {
+            "exit_code": proc.returncode if proc.returncode != 0 else 1,
+            "build_status": "fail_runner",
+            "wall_time_sec": round(time.monotonic() - t0, 2),
+            "error_summary": (proc.stderr + "\n" + proc.stdout)[-1500:],
+            "axioms_audit": None,
+        },
+        security_flags,
+    )
+
+
+def _format_v2_report(
+    *,
+    owner: str | None,
+    repo: str | None,
+    commit_sha: str,
+    subdir: str,
+    toolchain: str | None,
+    image: str,
+    runner_env: str,
+    workflow_ref: str | None,
+    security_flags: list[str],
+    phase_b_res: dict[str, Any],
+) -> dict[str, Any]:
+    ax = phase_b_res.get("axioms_audit") or {}
+    axioms_by_thm: dict[str, list[str]] = ax.get("axioms_by_theorem") or {}
+    unexpected_axioms: list[dict[str, Any]] = []
+    for thm, axs in axioms_by_thm.items():
+        non_std = [a for a in axs if a not in STANDARD_AXIOMS]
+        if non_std:
+            unexpected_axioms.append({"theorem": thm, "axioms": axs})
+
+    build_status = str(phase_b_res.get("build_status") or "fail_runner")
+    build_passed = build_status == "pass" and int(phase_b_res.get("exit_code", 1)) == 0
+    nonstd_detected = list(ax.get("nonstandard_axioms_detected") or [])
+    sorry_det = bool(ax.get("sorry_ax_detected", False))
+    of_reduce_det = bool(ax.get("of_reduce_bool_detected", False))
+    trust_comp_det = bool(ax.get("trust_compiler_detected", False))
+    ax_error = phase_b_res.get("axiom_check_error")
+    axiom_clean = (
+        build_passed
+        and ax is not None
+        and bool(ax)
+        and not ax_error
+        and len(nonstd_detected) == 0
+        and len(unexpected_axioms) == 0
+        and not sorry_det
+        and not of_reduce_det
+        and not trust_comp_det
+    )
+
+    report: dict[str, Any] = {
+        "schemaVersion": "cleansheet-dynamic.v2",
+        "verifierVersion": VERIFIER_VERSION,
+        "executedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "target": {
+            **({"owner": owner} if owner else {}),
+            **({"repo": repo} if repo else {}),
+            "commitSha": commit_sha,
+            **({"subdir": subdir} if subdir else {}),
+        },
+        "environment": {
+            "networkMode": "none",
+            "securityFlags": security_flags,
+            **({"leanToolchain": toolchain} if toolchain else {}),
+            "sandboxImage": image,
+            "runnerEnvironment": runner_env,
+            **({"workflowRef": workflow_ref} if workflow_ref else {}),
+        },
+        "build": {
+            "status": build_status,
+            "exitCode": int(phase_b_res.get("exit_code", 1)),
+            "passed": build_passed,
+            "wallTimeSec": float(phase_b_res.get("wall_time_sec", 0.0)),
+            **({"errorSummary": phase_b_res["error_summary"]} if phase_b_res.get("error_summary") else {}),
+        },
+        "axioms": {
+            "clean": axiom_clean,
+            "targetModulesCount": int(ax.get("target_modules_count", 0)),
+            "checkedTheorems": int(ax.get("total_theorems_checked", 0)),
+            "standardAxiomsUsed": list(ax.get("standard_axioms_used") or []),
+            "nonstandardAxiomsDetected": nonstd_detected,
+            "sorryAxDetected": sorry_det,
+            "ofReduceBoolDetected": of_reduce_det,
+            "trustCompilerDetected": trust_comp_det,
+            "unexpectedAxioms": unexpected_axioms,
+            **(
+                {"wallTimeSec": float(phase_b_res["axiom_check_wall_time_sec"])}
+                if phase_b_res.get("axiom_check_wall_time_sec") is not None
+                else {}
+            ),
+            **({"error": ax_error} if ax_error else {}),
+        },
+    }
+    if phase_b_res.get("comparator"):
+        report["comparator"] = phase_b_res["comparator"]
+    return report
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="cLEANsheet v2 two-phase clean-room Lean 4 verifier")
+    ap.add_argument("--repo-dir", required=True, help="Path to local repository checkout")
+    ap.add_argument("--subdir", default="", help="Optional project subdirectory inside repo")
+    ap.add_argument("--owner", default="", help="Repository owner (metadata)")
+    ap.add_argument("--repo", default="", help="Repository name (metadata)")
+    ap.add_argument("--commit-sha", default="", help="Pinned 40-char commit SHA (auto-detected if omitted)")
+    ap.add_argument("--image", default=os.environ.get("CLEANSHEET_SANDBOX_IMAGE", DEFAULT_IMAGE))
+    ap.add_argument("--cache-dir", default=os.environ.get("CLEANSHEET_CACHE_DIR", str(Path.home() / ".cache" / "cleansheet-v2")))
+    ap.add_argument("--timeout", type=int, default=780, help="Build timeout in seconds (default 780s / 13m inside 15m job)")
+    ap.add_argument("--cpus", default="2")
+    ap.add_argument("--memory", default="8g")
+    ap.add_argument("--pids-limit", type=int, default=256)
+    ap.add_argument("--lake-targets", nargs="*", default=[])
+    ap.add_argument("--module-prefixes", nargs="*", default=[])
+    ap.add_argument("--run-comparator", action="store_true")
+    ap.add_argument("--runner-env", choices=["github-hosted", "self-hosted", "local"], default="local")
+    ap.add_argument("--workflow-ref", default=os.environ.get("GITHUB_WORKFLOW_REF", ""))
+    ap.add_argument("--out", default="", help="Path to write cleansheet-dynamic.v2.json (defaults to stdout)")
+    args = ap.parse_args()
+
+    repo_dir = Path(args.repo_dir).resolve()
+    if not repo_dir.is_dir():
+        raise SystemExit(f"Repository directory does not exist: {repo_dir}")
+
+    proj_dir = _resolve_project_dir(repo_dir, args.subdir)
+    commit_sha = args.commit_sha.strip() or _get_git_sha(repo_dir)
+    cache_root = Path(args.cache_dir).resolve()
+    elan_cache = cache_root / "elan"
+    pkgs_cache = cache_root / "pkgs"
+
+    default_security_flags = [
+        "--network=none",
+        "--user=65534:65534",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges:true",
+        "--read-only",
+        f"--cpus={args.cpus}",
+        f"--memory={args.memory}",
+        f"--pids-limit={args.pids_limit}",
+    ]
+
+    try:
+        toolchain = _read_validated_toolchain(proj_dir, repo_dir)
+    except ValueError as exc:
+        report = _format_v2_report(
+            owner=args.owner or None,
+            repo=args.repo or None,
+            commit_sha=commit_sha,
+            subdir=args.subdir,
+            toolchain=None,
+            image=args.image,
+            runner_env=args.runner_env,
+            workflow_ref=args.workflow_ref or None,
+            security_flags=default_security_flags,
+            phase_b_res={
+                "exit_code": 2,
+                "build_status": "fail_packaging",
+                "wall_time_sec": 0.0,
+                "error_summary": str(exc),
+                "axioms_audit": None,
+            },
+        )
+        _emit_report(report, args.out)
+        sys.exit(1)
+
+    if not toolchain:
+        report = _format_v2_report(
+            owner=args.owner or None,
+            repo=args.repo or None,
+            commit_sha=commit_sha,
+            subdir=args.subdir,
+            toolchain=None,
+            image=args.image,
+            runner_env=args.runner_env,
+            workflow_ref=args.workflow_ref or None,
+            security_flags=default_security_flags,
+            phase_b_res={
+                "exit_code": 2,
+                "build_status": "fail_packaging",
+                "wall_time_sec": 0.0,
+                "error_summary": "Missing lean-toolchain file; clean-room build cannot proceed.",
+                "axioms_audit": None,
+            },
+        )
+        _emit_report(report, args.out)
+        sys.exit(1)
+
+    has_lakefile = (proj_dir / "lakefile.toml").is_file() or (proj_dir / "lakefile.lean").is_file()
+    mode = "lake" if has_lakefile else "lean_files"
+
+    # Phase A: Install toolchain + pre-fetch dependencies (ZERO untrusted repo code mounted)
+    _ensure_toolchain(toolchain, elan_cache, args.image)
+
+    pkg_dir: Path | None = None
+    manifest_path = proj_dir / "lake-manifest.json"
+    if mode == "lake" and manifest_path.is_file():
+        manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest_pkgs = manifest_data.get("packages", [])
+        bad_paths = _validate_manifest_path_deps(proj_dir, repo_dir, manifest_pkgs)
+        if bad_paths:
+            report = _format_v2_report(
+                owner=args.owner or None,
+                repo=args.repo or None,
+                commit_sha=commit_sha,
+                subdir=args.subdir,
+                toolchain=toolchain,
+                image=args.image,
+                runner_env=args.runner_env,
+                workflow_ref=args.workflow_ref or None,
+                security_flags=default_security_flags,
+                phase_b_res={
+                    "exit_code": 2,
+                    "build_status": "fail_missing_local_dep",
+                    "wall_time_sec": 0.0,
+                    "error_summary": f"Manifest contains escaping or missing local path dependencies: {bad_paths}",
+                    "axioms_audit": None,
+                },
+            )
+            _emit_report(report, args.out)
+            sys.exit(1)
+        pkg_dir = _prepare_dependencies(toolchain, manifest_pkgs, elan_cache, pkgs_cache, args.image)
+
+    # Phase B: Strictly isolated offline build + axiom check
+    entry_args = [
+        "--mode",
+        mode,
+        "--project-subdir",
+        args.subdir,
+        "--timeout",
+        str(args.timeout),
+    ]
+    if args.lake_targets:
+        entry_args.extend(["--lake-targets", *args.lake_targets])
+    if args.module_prefixes:
+        entry_args.extend(["--module-prefixes", *args.module_prefixes])
+    if args.run_comparator:
+        entry_args.append("--run-comparator")
+
+    _log(f"[Phase B] Running --network=none isolated container ({mode}) ...")
+    phase_b_res, security_flags = _run_phase_b(
+        repo_dir=repo_dir,
+        elan_cache=elan_cache,
+        pkg_dir=pkg_dir,
+        image=args.image,
+        entry_args=entry_args,
+        cpus=args.cpus,
+        memory=args.memory,
+        pids_limit=args.pids_limit,
+        timeout_sec=args.timeout,
+    )
+
+    report = _format_v2_report(
+        owner=args.owner or None,
+        repo=args.repo or None,
+        commit_sha=commit_sha,
+        subdir=args.subdir,
+        toolchain=toolchain,
+        image=args.image,
+        runner_env=args.runner_env,
+        workflow_ref=args.workflow_ref or None,
+        security_flags=security_flags,
+        phase_b_res=phase_b_res,
+    )
+    _emit_report(report, args.out)
+
+    ok = report["build"]["passed"] and report["axioms"]["clean"]
+    sys.exit(0 if ok else 1)
+
+
+def _emit_report(report: dict[str, Any], out_path: str) -> None:
+    payload = json.dumps(report, indent=2) + "\n"
+    if out_path:
+        p = Path(out_path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(payload, encoding="utf-8")
+        _log(f"[Done] Wrote {p}")
+    else:
+        print(payload)
+
+
+if __name__ == "__main__":
+    main()

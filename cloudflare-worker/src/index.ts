@@ -1,11 +1,18 @@
 import { ARXIV_ID_RE } from '../../src/github/arxiv';
 import { extractTexFromArxivPayload } from '../../src/github/tar-tex';
+import {
+  handleVerifyDispatchEndpoint,
+  handleVerifyRecordEndpoint,
+  handleVerifyStatusEndpoint,
+  type VerifyEnv,
+  type WorkerKvStore,
+} from './verify';
 
-export interface WorkerEnv {
+export type { WorkerKvStore } from './verify';
+
+export interface WorkerEnv extends VerifyEnv {
   /** Comma-separated allowed CORS origins (defaults to https://anrgusc.github.io + localhost). */
   ALLOWED_ORIGINS?: string;
-  /** Optional read-only GitHub token (zero write scope) for 5,000 req/hr NAT fallback cache. */
-  GITHUB_READONLY_TOKEN?: string;
 }
 
 export interface WorkerHandlerDeps {
@@ -14,6 +21,8 @@ export interface WorkerHandlerDeps {
     match(req: Request): Promise<Response | undefined>;
     put(req: Request, res: Response): Promise<void>;
   };
+  kv?: WorkerKvStore;
+  now?: () => Date;
 }
 
 const DEFAULT_ORIGINS = [
@@ -50,8 +59,8 @@ function makeJsonResponse(
   };
   if (corsOrigin) {
     headers['Access-Control-Allow-Origin'] = corsOrigin;
-    headers['Access-Control-Allow-Methods'] = 'GET, OPTIONS';
-    headers['Access-Control-Allow-Headers'] = 'Content-Type';
+    headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS';
+    headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization, X-Reviewer-Passcode';
   }
   return new Response(JSON.stringify(body), { status, headers });
 }
@@ -253,16 +262,12 @@ export async function handleWorkerRequest(
       headers: corsOrigin
         ? {
             'Access-Control-Allow-Origin': corsOrigin,
-            'Access-Control-Allow-Methods': 'GET, OPTIONS',
-            'Access-Control-Allow-Headers': 'Content-Type',
+            'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+            'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Reviewer-Passcode',
             'Access-Control-Max-Age': '86400',
           }
         : {},
     });
-  }
-
-  if (request.method !== 'GET') {
-    return makeJsonResponse({ error: 'Method not allowed' }, 405, corsOrigin);
   }
 
   if (request.headers.get('Origin') && !corsOrigin) {
@@ -271,13 +276,41 @@ export async function handleWorkerRequest(
 
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, '') || '/';
+  const fetchFn = deps.fetchImpl ?? fetch;
+
+  // --- v2 POST endpoints (never edge-cached) ---
+  if (request.method === 'POST') {
+    const verifyDeps = {
+      fetchImpl: fetchFn,
+      kv: deps.kv,
+      now: deps.now,
+      makeJsonResponse,
+    };
+    if (path === '/verify') {
+      return handleVerifyDispatchEndpoint(request, env, verifyDeps, corsOrigin);
+    }
+    if (path === '/verify/record') {
+      return handleVerifyRecordEndpoint(request, env, verifyDeps, corsOrigin);
+    }
+    return makeJsonResponse({ error: 'Not found' }, 404, corsOrigin);
+  }
+
+  if (request.method !== 'GET') {
+    return makeJsonResponse({ error: 'Method not allowed' }, 405, corsOrigin);
+  }
 
   if (path === '/' || path === '/health') {
     return makeJsonResponse(
       {
         ok: true,
         service: 'cleansheet-worker',
-        endpoints: ['/arxiv/:id', '/gh-tree/:owner/:repo/:ref'],
+        endpoints: [
+          '/arxiv/:id',
+          '/gh-tree/:owner/:repo/:ref',
+          '/verify/status/:owner/:repo/:sha',
+          'POST /verify',
+          'POST /verify/record',
+        ],
       },
       200,
       corsOrigin,
@@ -285,7 +318,24 @@ export async function handleWorkerRequest(
     );
   }
 
-  const fetchFn = deps.fetchImpl ?? fetch;
+  const verifyStatusMatch = path.match(/^\/verify\/status\/([^/]+)\/([^/]+)\/([^/]+)$/);
+  if (verifyStatusMatch?.[1] && verifyStatusMatch[2] && verifyStatusMatch[3]) {
+    return handleVerifyStatusEndpoint(
+      decodeURIComponent(verifyStatusMatch[1]),
+      decodeURIComponent(verifyStatusMatch[2]),
+      decodeURIComponent(verifyStatusMatch[3]),
+      url.searchParams.get('subdir') ?? undefined,
+      env,
+      {
+        fetchImpl: fetchFn,
+        kv: deps.kv,
+        now: deps.now,
+        makeJsonResponse,
+      },
+      corsOrigin,
+    );
+  }
+
   const edgeCache =
     deps.cache ??
     (typeof caches !== 'undefined' && 'default' in caches

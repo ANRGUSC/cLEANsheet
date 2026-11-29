@@ -1,6 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import { gzipSync, strToU8 } from 'fflate';
-import { handleWorkerRequest } from '../cloudflare-worker/src/index';
+import { handleWorkerRequest, type WorkerEnv, type WorkerKvStore } from '../cloudflare-worker/src/index';
+
+function makeMemoryKv(): WorkerKvStore {
+  const store = new Map<string, string>();
+  return {
+    async get(key) {
+      return store.get(key) ?? null;
+    },
+    async put(key, value) {
+      store.set(key, value);
+    },
+    async delete(key) {
+      store.delete(key);
+    },
+  };
+}
 
 describe('Stateless Cloudflare Worker (/arxiv/:id and /gh-tree)', () => {
   it('enforces strict CORS origin allowlist', async () => {
@@ -109,5 +124,239 @@ describe('Stateless Cloudflare Worker (/arxiv/:id and /gh-tree)', () => {
     const data = (await pubRes.json()) as { commitSha: string; entries: unknown[] };
     expect(data.commitSha).toBe(sha);
     expect(data.entries).toHaveLength(1);
+  });
+});
+
+describe('v2 Gated Clean-Room Verification Worker (/verify, /verify/status, /verify/record)', () => {
+  const SHA = 'a'.repeat(40);
+  const SHA_SORRY = 'b'.repeat(40);
+  const NOW = new Date('2026-11-29T12:00:00Z');
+
+  function makeMockGithubFetch(opts: {
+    userCreatedAt?: string;
+    dispatched?: Array<{ url: string; body: string }>;
+    includeSorry?: boolean;
+  }): typeof fetch {
+    return async (url, init) => {
+      const s = String(url);
+      if (s === 'https://api.github.com/user') {
+        return new Response(
+          JSON.stringify({
+            id: 42,
+            login: 'reviewer-alice',
+            created_at: opts.userCreatedAt ?? '2024-01-01T00:00:00Z',
+          }),
+          { status: 200 },
+        );
+      }
+      if (s.endsWith('/repos/example-lab/clean-paper')) {
+        return new Response(
+          JSON.stringify({ default_branch: 'main', private: false, license: { spdx_id: 'MIT' } }),
+          { status: 200 },
+        );
+      }
+      if (s.includes('/git/trees/')) {
+        return new Response(
+          JSON.stringify({
+            truncated: false,
+            tree: [
+              { path: 'lean-toolchain', type: 'blob', size: 30 },
+              { path: 'lakefile.toml', type: 'blob', size: 80 },
+              { path: 'Main.lean', type: 'blob', size: 120 },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (s.startsWith('https://raw.githubusercontent.com/')) {
+        if (s.endsWith('/lean-toolchain')) {
+          return new Response('leanprover/lean4:v4.14.0\n', { status: 200 });
+        }
+        if (s.endsWith('/lakefile.toml')) {
+          return new Response('name = "clean"\n[[lean_lib]]\nname = "Main"\n', { status: 200 });
+        }
+        if (s.endsWith('/Main.lean')) {
+          return new Response(
+            opts.includeSorry
+              ? 'theorem bad : True := by sorry\n'
+              : 'theorem ok : True := trivial\n#print axioms ok\n',
+            { status: 200 },
+          );
+        }
+      }
+      if (s.endsWith('/actions/workflows/verify.yml/dispatches') && init?.method === 'POST') {
+        opts.dispatched?.push({ url: s, body: String(init.body ?? '') });
+        return new Response(null, { status: 204 });
+      }
+      return new Response('Not found', { status: 404 });
+    };
+  }
+
+  it('rejects unauthenticated requests and GitHub OAuth accounts < 30 days old', async () => {
+    const kv = makeMemoryKv();
+    const env: WorkerEnv = {
+      GITHUB_DISPATCH_TOKEN: 'ghp_dispatch',
+      REVIEWER_PASSCODES: 'NEURIPS-2026',
+    };
+
+    const unauthRes = await handleWorkerRequest(
+      new Request('https://worker.dev/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ owner: 'example-lab', repo: 'clean-paper', commitSha: SHA }),
+      }),
+      env,
+      { kv, now: () => NOW, fetchImpl: makeMockGithubFetch({}) },
+    );
+    expect(unauthRes.status).toBe(401);
+
+    // Account created 10 days ago (< 30 days) -> 403 ACCOUNT_TOO_NEW with reviewer-fork fallback
+    const newAcctRes = await handleWorkerRequest(
+      new Request('https://worker.dev/verify', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer gho_new_account',
+        },
+        body: JSON.stringify({ owner: 'example-lab', repo: 'clean-paper', commitSha: SHA }),
+      }),
+      env,
+      {
+        kv,
+        now: () => NOW,
+        fetchImpl: makeMockGithubFetch({ userCreatedAt: '2026-11-19T00:00:00Z' }),
+      },
+    );
+    expect(newAcctRes.status).toBe(403);
+    const body = (await newAcctRes.json()) as { code: string; fallback: string };
+    expect(body.code).toBe('ACCOUNT_TOO_NEW');
+    expect(body.fallback).toBe('reviewer-fork');
+  });
+
+  it('enforces static pre-gate, dispatches verify.yml, enforces daily quotas, and caches permanently by SHA', async () => {
+    const kv = makeMemoryKv();
+    const dispatched: Array<{ url: string; body: string }> = [];
+    const env: WorkerEnv = {
+      GITHUB_DISPATCH_TOKEN: 'ghp_dispatch',
+      REVIEWER_PASSCODES: 'ICML-2026',
+      VERIFY_CALLBACK_SECRET: 'cb-secret-123',
+      MAX_USER_DAILY_BUILDS: '1',
+      MAX_GLOBAL_DAILY_BUILDS: '40',
+    };
+
+    // 1. Live sorry blocked by static pre-gate (422) without dispatching or consuming quota
+    const preGateFail = await handleWorkerRequest(
+      new Request('https://worker.dev/verify', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Reviewer-Passcode': 'ICML-2026',
+        },
+        body: JSON.stringify({ owner: 'example-lab', repo: 'clean-paper', commitSha: SHA_SORRY }),
+      }),
+      env,
+      { kv, now: () => NOW, fetchImpl: makeMockGithubFetch({ includeSorry: true, dispatched }) },
+    );
+    expect(preGateFail.status).toBe(422);
+    expect(dispatched).toHaveLength(0);
+
+    // 2. Clean compact commit dispatches verify.yml (202 queued)
+    const dispatchOk = await handleWorkerRequest(
+      new Request('https://worker.dev/verify', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Reviewer-Passcode': 'ICML-2026',
+        },
+        body: JSON.stringify({ owner: 'example-lab', repo: 'clean-paper', commitSha: SHA }),
+      }),
+      env,
+      { kv, now: () => NOW, fetchImpl: makeMockGithubFetch({ dispatched }) },
+    );
+    expect(dispatchOk.status).toBe(202);
+    expect(dispatched).toHaveLength(1);
+
+    // Status endpoint reports queued
+    const statusQueued = await handleWorkerRequest(
+      new Request(`https://worker.dev/verify/status/example-lab/clean-paper/${SHA}`),
+      env,
+      { kv, now: () => NOW },
+    );
+    expect(((await statusQueued.json()) as { status: string }).status).toBe('queued');
+
+    // 3. Second distinct commit by same passcode hits MAX_USER_DAILY_BUILDS=1 -> 429 with reviewer-fork fallback
+    const quotaHit = await handleWorkerRequest(
+      new Request('https://worker.dev/verify', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Reviewer-Passcode': 'ICML-2026',
+        },
+        body: JSON.stringify({ owner: 'example-lab', repo: 'clean-paper', commitSha: 'd'.repeat(40) }),
+      }),
+      env,
+      { kv, now: () => NOW, fetchImpl: makeMockGithubFetch({ dispatched }) },
+    );
+    expect(quotaHit.status).toBe(429);
+    const qBody = (await quotaHit.json()) as { code: string; fallback: string };
+    expect(qBody.code).toBe('USER_QUOTA_EXCEEDED');
+    expect(qBody.fallback).toBe('reviewer-fork');
+
+    // 4. Record verified result via signed callback
+    const recordRes = await handleWorkerRequest(
+      new Request('https://worker.dev/verify/record', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer cb-secret-123',
+        },
+        body: JSON.stringify({
+          checkRunUrl: 'https://github.com/ANRGUSC/cLEANsheet/actions/runs/999',
+          report: {
+            schemaVersion: 'cleansheet-dynamic.v2',
+            verifierVersion: '2.0.0',
+            executedAt: '2026-11-29T12:05:00Z',
+            target: { owner: 'example-lab', repo: 'clean-paper', commitSha: SHA },
+            environment: {
+              networkMode: 'none',
+              securityFlags: ['--network=none'],
+              runnerEnvironment: 'github-hosted',
+              workflowRef: 'ANRGUSC/cLEANsheet/.github/workflows/verify.yml@v2',
+            },
+            build: { status: 'pass', exitCode: 0, passed: true, wallTimeSec: 14.2 },
+            axioms: {
+              clean: true,
+              targetModulesCount: 1,
+              checkedTheorems: 5,
+              standardAxiomsUsed: ['propext'],
+              nonstandardAxiomsDetected: [],
+              sorryAxDetected: false,
+              ofReduceBoolDetected: false,
+              trustCompilerDetected: false,
+              unexpectedAxioms: [],
+            },
+          },
+        }),
+      }),
+      env,
+      { kv, now: () => NOW },
+    );
+    expect(recordRes.status).toBe(200);
+
+    // 5. Subsequent POST /verify on same SHA returns 200 cached IMMEDIATELY (no auth or quota consumed!)
+    const cachedHit = await handleWorkerRequest(
+      new Request('https://worker.dev/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ owner: 'example-lab', repo: 'clean-paper', commitSha: SHA }),
+      }),
+      env,
+      { kv, now: () => NOW },
+    );
+    expect(cachedHit.status).toBe(200);
+    const cachedBody = (await cachedHit.json()) as { status: string; attestation: { axiomClean: boolean } };
+    expect(cachedBody.status).toBe('cached');
+    expect(cachedBody.attestation.axiomClean).toBe(true);
+    expect(dispatched).toHaveLength(1);
   });
 });

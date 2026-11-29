@@ -49,6 +49,12 @@ function buildVerdictHeadline(report: ScorecardReportV1): string {
     0,
   );
 
+  if (summary.tier === 'Gold' && summary.verificationScope === 'dynamic-verified') {
+    const att = report.dynamicAttestation;
+    const thmCount = att?.checkedTheorems ?? summary.theoremCount;
+    return `Clean-room Lean 4 kernel build & axiom audit verified (${thmCount} theorems, zero non-standard axioms).`;
+  }
+
   if (summary.tier === 'Gold') {
     const ev =
       summary.goldEvidence.length > 0
@@ -236,6 +242,21 @@ export function renderVerdictCard(
             : null,
           summary.operationalCoreModel
             ? h('span', { className: 'pill' }, 'Zero-Mathlib Core Model')
+            : null,
+          report.dynamicAttestation && summary.verificationScope !== 'dynamic-verified'
+            ? h(
+                'span',
+                {
+                  className: `status-pill ${
+                    report.dynamicAttestation.buildPassed && report.dynamicAttestation.axiomClean
+                      ? 'status-warn'
+                      : 'status-fail'
+                  }`,
+                },
+                report.dynamicAttestation.buildPassed && report.dynamicAttestation.axiomClean
+                  ? 'Self-Reported Dynamic Result'
+                  : 'Dynamic Check Failed',
+              )
             : null,
         ),
         h('p', { className: 'verdict-headline' }, buildVerdictHeadline(report)),

@@ -1,9 +1,9 @@
 # cLEANsheet — Implementation Plan
 
-> **Status:** `v1.1.1` Live — M0–M4 Complete (with Playwright E2E & Focused Triage UX); M5 (v2 Dynamic Clean-Room Verification) Planned  
+> **Status:** `v2.0.0` Ready — M0–M5 Complete (v1 Static Grader + Focused Triage UX + v2 Dynamic Clean-Room Verification)  
 > **Companion Docs:** [Product Description](./product-description.md) · [Implementation Architecture](./architecture.md) · [Engineering Premortem](./premortem.md)  
 > **Reference Study Repo:** [`ANRGUSC/lean-engineering-study`](https://github.com/ANRGUSC/lean-engineering-study)  
-> **Live Deployment (`v1.1.1`):** `https://anrgusc.github.io/cLEANsheet/`
+> **Live Deployment:** `https://anrgusc.github.io/cLEANsheet/`
 
 ### Milestone Progress
 
@@ -15,7 +15,7 @@
 | **M3** | **Done** | Off-thread Module Web Worker, interactive Vanilla TS scorecard UI, action plan, export controls, subdir picker, collapsible Scope & Limitations panel, XSS DOM tests (`515ba21`..`405ea81`) + Playwright Chromium E2E suite in CI (`828246c`; 8/8 passing) |
 | **M4** | **Done** | Live benchmark validation against `ANRGUSC/lean-engineering-study` repos, scanner hardening & regression fixtures (`395292e`, `6f685a5`; 9 test files, 55/55 passing), `v1.0.0` launch (`c7648a2`) |
 | **v1.1 UX Polish** | **Done** | Focused Triage UX redesign (`d92b674`, `v1.1.0` — merged top bar, collapsed options on permalinks, verdict-first hero with inline `Export ▾` menu & 1-line summary, triage-sorted categories) + prominent verdict/category issue-reporting links (`5ac5533`..`cdfbc08`, `v1.1.1`) |
-| **M5 (v2)** | Pending | Clean-room CLI, gated public runner pool & Reviewer Fork fallback |
+| **M5 (v2)** | **Done** | Clean-room two-phase Docker sandbox (`v2/sandbox/`), combined CLI (`v2/cli/`), reusable Sigstore-attested `.github/workflows/verify.yml` + GHCR image workflow, gated Cloudflare Worker `/verify` API, `v2/reviewer-fork/` template, frontend v2 dynamic bridge & UI panel (10/10 Vitest files, 64/64 tests + 10/10 Playwright E2E passing) |
 
 ---
 
@@ -217,6 +217,6 @@ These lightweight setup items don't block starting M0/M1, and can be knocked out
 
 - [x] **M0:** Enable GitHub Pages in `ANRGUSC/cLEANsheet` repo settings (**Settings → Pages → Source: GitHub Actions**) — enabled via `gh api`, live at `https://anrgusc.github.io/cLEANsheet/`.
 - [x] **M1:** Confirm `https://github.com/ANRGUSC/lean-engineering-study` is accessible and pull `src/patterns.py`, `tests/test_patterns.py`, `src/profile_artifacts.py`, and `scripts/analyze_phase_c1_15cat.py` directly for 100% parity.
-- [ ] **M2 *(Postponed — optional for v1)*:** Provision a free Cloudflare account (`*.workers.dev`), create a read-only GitHub App token (zero write scope) for the 5-min `403` NAT fallback, and deploy `cloudflare-worker/` (set `VITE_WORKER_URL` as a GitHub Actions repository variable).
+- [x] **M2:** Provision Cloudflare Worker (`cleansheet-worker.northernlightssoftware.workers.dev`) with `VERIFY_CACHE` KV namespace and set `VITE_WORKER_URL` in GitHub Actions variables *(optional: add zero-write `GITHUB_READONLY_TOKEN` secret for 5,000 req/hr NAT fallback)*.
 - [ ] **M4:** Replace placeholder `arXiv:XXXX.XXXXX` in `src/core/metadata.ts` and `docs/product-description.md` once the companion paper's arXiv ID is assigned.
-- [ ] **M5 (v2):** Add `actions:write` permission (scoped solely to `ANRGUSC/cLEANsheet`) + GitHub OAuth client for the Cloudflare Worker's gated `/verify` endpoint.
+- [ ] **M5 (v2):** Add scoped fine-grained `GITHUB_DISPATCH_TOKEN` (`actions:write` solely on `ANRGUSC/cLEANsheet`) + optional `REVIEWER_PASSCODES` via `wrangler secret put` to enable the shared public pool `/verify` endpoint (`VERIFY_CALLBACK_SECRET` is already synced across Cloudflare Worker & GitHub Actions).
