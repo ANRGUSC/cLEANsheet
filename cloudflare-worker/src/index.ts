@@ -285,7 +285,8 @@ export async function handleWorkerRequest(
 
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, '') || '/';
-  const fetchFn = deps.fetchImpl ?? fetch;
+  const fetchFn: typeof fetch =
+    deps.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
 
   // --- v2 POST endpoints (never edge-cached) ---
   if (request.method === 'POST') {

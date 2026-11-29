@@ -648,8 +648,9 @@ export async function handleVerifyDispatchEndpoint(
   const dispatchRepo = (env.VERIFY_DISPATCH_REPO || `${TOOL_META.repoOwner}/${TOOL_META.repoName}`).trim();
   const workflowBranch = (env.VERIFY_WORKFLOW_REF || 'main').trim();
   const dispatchUrl = `https://api.github.com/repos/${dispatchRepo}/actions/workflows/verify.yml/dispatches`;
+  const fetchFn = deps.fetchImpl;
 
-  const dispatchRes = await deps.fetchImpl(dispatchUrl, {
+  const dispatchRes = await fetchFn(dispatchUrl, {
     method: 'POST',
     headers: {
       Accept: 'application/vnd.github+json',
