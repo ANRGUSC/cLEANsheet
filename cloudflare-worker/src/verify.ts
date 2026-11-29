@@ -779,12 +779,14 @@ export async function handleVerifyRecordEndpoint(
   const cacheKey = buildDynamicCacheKey(owner, repo, att.commitSha, att.subdir ?? '');
 
   if (kv) {
-    const rec: CachedResultRecord = {
-      status: 'cached',
-      cachedAt: now.toISOString(),
-      attestation: att,
-    };
-    await kv.put(`result:${cacheKey}`, JSON.stringify(rec));
+    if (att.buildStatus !== 'fail_runner') {
+      const rec: CachedResultRecord = {
+        status: 'cached',
+        cachedAt: now.toISOString(),
+        attestation: att,
+      };
+      await kv.put(`result:${cacheKey}`, JSON.stringify(rec));
+    }
     if (kv.delete) {
       await kv.delete(`pending:${cacheKey}`);
     }

@@ -337,7 +337,7 @@ export function runCli(argv: string[]): number {
     return opts.command === 'help' ? 0 : 2;
   }
 
-  const { report: staticReport, preGate } = runLocalStaticAudit({
+  const { report: staticReport, preGate, packageDir } = runLocalStaticAudit({
     repoDir: opts.repoDir,
     owner: opts.owner || undefined,
     repo: opts.repo || undefined,
@@ -399,7 +399,11 @@ export function runCli(argv: string[]): number {
     '--runner-env',
     opts.runnerEnv,
   ];
-  if (opts.subdir) pyArgs.push('--subdir', opts.subdir);
+  const effectiveSubdir = opts.subdir || packageDir;
+  if (effectiveSubdir && !opts.subdir) {
+    console.error(`[cLEANsheet v2] Auto-detected nested Lean package directory: ${effectiveSubdir}`);
+  }
+  if (effectiveSubdir) pyArgs.push('--subdir', effectiveSubdir);
   if (opts.owner) pyArgs.push('--owner', opts.owner);
   if (opts.repo) pyArgs.push('--repo', opts.repo);
   if (opts.cacheDir) pyArgs.push('--cache-dir', opts.cacheDir);
@@ -435,7 +439,23 @@ export function runCli(argv: string[]): number {
   }
 
   const parsedDynamic = JSON.parse(rawJson) as DynamicVerificationReportV2;
-  const combinedDynamic = attachStaticSummaryToDynamic(parsedDynamic, staticReport, preGate);
+  // Preserve the requested target.subdir (even when building an auto-detected nested package like `lean/`)
+  // so SHA cache keys align with root-level repository URLs.
+  const normalizedTargetDynamic: DynamicVerificationReportV2 = {
+    ...parsedDynamic,
+    target: {
+      ...parsedDynamic.target,
+      ...(opts.subdir ? { subdir: opts.subdir } : {}),
+    },
+  };
+  if (!opts.subdir) {
+    delete normalizedTargetDynamic.target.subdir;
+  }
+  const combinedDynamic = attachStaticSummaryToDynamic(
+    normalizedTargetDynamic,
+    staticReport,
+    preGate,
+  );
 
   if (opts.outPath) {
     writeJsonFile(opts.outPath, combinedDynamic);

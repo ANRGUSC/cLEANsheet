@@ -315,6 +315,24 @@ describe('v2 CLI local snapshot loader & combined report builder', () => {
     expect(parsedArgs.force).toBe(true);
     expect(parsedArgs.outPath).toBe('out.json');
   });
+
+  it('auto-detects nested lean/ package directory when auditing repo root', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'cleansheet-nested-test-'));
+    tempDirs.push(dir);
+    mkdirSync(path.join(dir, 'lean'), { recursive: true });
+    writeFileSync(path.join(dir, 'lean', 'lean-toolchain'), 'leanprover/lean4:v4.33.1\n');
+    writeFileSync(path.join(dir, 'lean', 'lakefile.toml'), 'name = "nested"\n[[lean_lib]]\nname = "Nested"\n');
+    writeFileSync(path.join(dir, 'lean', 'Nested.lean'), 'theorem ok : True := trivial\n');
+
+    const { packageDir, preGate } = runLocalStaticAudit({
+      repoDir: dir,
+      owner: 'example-lab',
+      repo: 'nested-repo',
+      commitSha: SHA_1,
+    });
+    expect(packageDir).toBe('lean');
+    expect(preGate.eligible).toBe(true);
+  });
 });
 
 describe('Frontend v2 Dynamic Bridge (src/github/dynamic-bridge.ts)', () => {

@@ -6,6 +6,8 @@ import {
   analyzeSnapshot,
   classifyExcludedPath,
   evaluateStaticPreGate,
+  extractAllSignals,
+  resolveScopedWorkspace,
   type RepoSnapshot,
   type ScorecardReportV1,
   type StaticPreGateResult,
@@ -147,11 +149,16 @@ export interface StaticAuditOutput {
   snapshot: RepoSnapshot;
   report: ScorecardReportV1;
   preGate: StaticPreGateResult;
+  /** Resolved Lake package directory (e.g. "lean" when auto-detected inside a root scan). */
+  packageDir: string;
 }
 
 export function runLocalStaticAudit(options: LocalSnapshotOptions): StaticAuditOutput {
   const snapshot = buildSnapshotFromLocalDir(options);
+  const workspace = resolveScopedWorkspace(snapshot);
+  const signals = extractAllSignals(snapshot, workspace);
   const report = analyzeSnapshot(snapshot);
   const preGate = evaluateStaticPreGate(report);
-  return { snapshot, report, preGate };
+  const packageDir = signals.packaging.packageDir ?? options.subdir?.trim() ?? '';
+  return { snapshot, report, preGate, packageDir };
 }
