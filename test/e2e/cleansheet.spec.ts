@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { strToU8, zipSync } from 'fflate';
+import { TOOL_META } from '../../src/core/metadata';
 import { installMockNetwork, type MockRepoSpec } from './mock-network';
 
 const GOLD_SHA_NEW = 'a'.repeat(40);
@@ -89,7 +90,9 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
     await page.goto('./');
 
     await expect(page.getByRole('heading', { name: 'cLEANsheet', level: 1 })).toBeVisible();
-    await expect(page.locator('.hero .pill')).toHaveText('v1.0.0 · Rubric 1.0.0');
+    await expect(page.locator('.hero .pill')).toHaveText(
+      `v${TOOL_META.version} · Rubric ${TOOL_META.rubricVersion}`,
+    );
     await expect(page.getByText('What cLEANsheet Grades (6 Deterministic Categories)')).toBeVisible();
     await expect(page.locator('.category-item')).toHaveCount(6);
 
