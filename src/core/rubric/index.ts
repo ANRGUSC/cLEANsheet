@@ -1,0 +1,635 @@
+import { GRADING_CATEGORIES } from '../metadata';
+import type {
+  CategoryVerdict,
+  CodeMatch,
+  ExtractedSignals,
+  Finding,
+  GradeStatus,
+  HygieneTier,
+  RepoSnapshot,
+} from '../types';
+
+export function buildGithubBlobUrl(
+  snapshot: RepoSnapshot,
+  path: string,
+  line?: number,
+): string | undefined {
+  if (snapshot.sourceKind === 'local-zip' || !snapshot.owner || !snapshot.repo) {
+    return undefined;
+  }
+  const encodedPath = path
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+  const base = `https://github.com/${encodeURIComponent(snapshot.owner)}/${encodeURIComponent(snapshot.repo)}/blob/${encodeURIComponent(snapshot.commitSha)}/${encodedPath}`;
+  return line ? `${base}#L${line}` : base;
+}
+
+function matchToFinding(
+  snapshot: RepoSnapshot,
+  ruleId: string,
+  severity: Finding['severity'],
+  message: string,
+  hit: CodeMatch,
+): Finding {
+  return {
+    ruleId,
+    severity,
+    message,
+    path: hit.path,
+    line: hit.line,
+    snippet: hit.snippet,
+    githubUrl: buildGithubBlobUrl(snapshot, hit.path, hit.line),
+  };
+}
+
+function deriveStatus(findings: Finding[]): GradeStatus {
+  if (findings.some((f) => f.severity === 'fail')) return 'Fail';
+  if (findings.some((f) => f.severity === 'warn')) return 'Warn';
+  return 'Pass';
+}
+
+export interface RubricEvaluationResult {
+  categories: CategoryVerdict[];
+  tier: HygieneTier;
+  verificationScope: 'static' | 'dynamic-verified';
+  badgeLabel: string;
+  goldEvidence: string[];
+  incompleteScan: boolean;
+}
+
+const TRUSTED_V2_WORKFLOW_PREFIX = 'ANRGUSC/cLEANsheet/.github/workflows/verify.yml@';
+
+/**
+ * Evaluates all 6 deterministic grading categories and computes overall static/verified tier.
+ */
+export function evaluateRubric(
+  snapshot: RepoSnapshot,
+  signals: ExtractedSignals,
+): RubricEvaluationResult {
+  const { soundness, metaprog, packaging, semantics, scale, provenance } = signals;
+
+  // --- Category 1: Soundness & TCB Hygiene ---
+  const cat1Findings: Finding[] = [];
+  if (scale.ownedLeanFiles === 0) {
+    cat1Findings.push({
+      ruleId: 'empty_lean_artifact',
+      severity: 'fail',
+      message: 'No paper-owned .lean files found in the selected scope.',
+    });
+  }
+
+  const libSorry = soundness.sorryHits.filter((h) => !h.inNonLibraryPath);
+  const nonLibSorry = soundness.sorryHits.filter((h) => h.inNonLibraryPath);
+  const libSorryAx = soundness.sorryAxHits.filter((h) => !h.inNonLibraryPath);
+  const nonLibSorryAx = soundness.sorryAxHits.filter((h) => h.inNonLibraryPath);
+  const libAdmit = soundness.admitHits.filter((h) => !h.inNonLibraryPath);
+  const nonLibAdmit = soundness.admitHits.filter((h) => h.inNonLibraryPath);
+  const libNative = soundness.nativeDecideHits.filter((h) => !h.inNonLibraryPath);
+  const nonLibNative = soundness.nativeDecideHits.filter((h) => h.inNonLibraryPath);
+
+  for (const h of libSorry) {
+    cat1Findings.push(
+      matchToFinding(snapshot, 'sorry_in_library', 'fail', 'Unresolved `sorry` in proof module.', h),
+    );
+  }
+  for (const h of libSorryAx) {
+    cat1Findings.push(
+      matchToFinding(
+        snapshot,
+        'sorry_ax_in_library',
+        'fail',
+        'Direct `sorryAx` reference in proof module.',
+        h,
+      ),
+    );
+  }
+  for (const h of libAdmit) {
+    cat1Findings.push(
+      matchToFinding(
+        snapshot,
+        'admit_in_library',
+        'fail',
+        'Unresolved tactic `admit` in proof module.',
+        h,
+      ),
+    );
+  }
+  for (const h of libNative) {
+    cat1Findings.push(
+      matchToFinding(
+        snapshot,
+        'native_decide_in_library',
+        'fail',
+        'Compiler-trust bypass (`native_decide` / `ofReduceBool` / `trustCompiler`) in proof module.',
+        h,
+      ),
+    );
+  }
+
+  // Non-library (test/examples/scripts) soundness hits -> Warn (capped at Silver, never silent Gold)
+  for (const h of [...nonLibSorry, ...nonLibSorryAx, ...nonLibAdmit, ...nonLibNative]) {
+    cat1Findings.push(
+      matchToFinding(
+        snapshot,
+        'non_library_soundness_bypass',
+        'warn',
+        'Soundness bypass (`sorry`/`admit`/`native_decide`) inside non-library test/example/script path (caps tier at Silver).',
+        h,
+      ),
+    );
+  }
+
+  // Custom axioms: isolated in Axioms.lean AND disclosed in README -> Warn (Silver cap); else Fail
+  const intentionalDisclosedAxioms =
+    soundness.customAxiomHits.length > 0 &&
+    soundness.allCustomAxiomsInDedicatedFile &&
+    provenance.readmeDisclosesAxioms;
+
+  if (intentionalDisclosedAxioms) {
+    for (const h of soundness.customAxiomHits) {
+      cat1Findings.push(
+        matchToFinding(
+          snapshot,
+          'disclosed_axioms_file',
+          'warn',
+          'Custom `axiom` isolated in dedicated `Axioms.lean` and disclosed in README (caps tier at Silver).',
+          h,
+        ),
+      );
+    }
+  } else {
+    for (const h of soundness.customAxiomHits) {
+      cat1Findings.push(
+        matchToFinding(
+          snapshot,
+          'custom_axiom_undisclosed',
+          'fail',
+          'Custom `axiom` declaration outside a README-disclosed `Axioms.lean` file.',
+          h,
+        ),
+      );
+    }
+  }
+
+  if (scale.ownedLeanFiles > 0 && !soundness.hasAuditScript && !packaging.hasCiAuditCheck) {
+    cat1Findings.push({
+      ruleId: 'missing_axiom_audit',
+      severity: 'warn',
+      message:
+        'No author-supplied `#print axioms` / `Lean.collectAxioms` audit script or CI axiom/kernel check detected.',
+    });
+  }
+
+  const cat1: CategoryVerdict = {
+    id: 1,
+    key: GRADING_CATEGORIES[0].key,
+    title: GRADING_CATEGORIES[0].title,
+    status: deriveStatus(cat1Findings),
+    surveyModes: [GRADING_CATEGORIES[0].surveyModes],
+    metrics: {
+      sorryCount: soundness.sorryHits.length,
+      sorryAxCount: soundness.sorryAxHits.length,
+      admitCount: soundness.admitHits.length,
+      customAxiomCount: soundness.customAxiomHits.length,
+      nativeDecideCount: soundness.nativeDecideHits.length,
+      printAxiomsCount: soundness.printAxiomsHits.length,
+      hasAuditEvidence: soundness.hasAuditScript || packaging.hasCiAuditCheck,
+    },
+    findings: cat1Findings,
+  };
+
+  // --- Category 2: Metaprogramming & Spec Integrity ---
+  const cat2Findings: Finding[] = [];
+  const libUnsafe = metaprog.unsafeHits.filter((h) => !h.inNonLibraryPath);
+  const nonLibUnsafe = metaprog.unsafeHits.filter((h) => h.inNonLibraryPath);
+  const libEval = metaprog.evalHits.filter((h) => !h.inNonLibraryPath);
+  const libHighRiskMeta = metaprog.highRiskMetaprogHits.filter((h) => !h.inNonLibraryPath);
+
+  for (const h of libUnsafe) {
+    cat2Findings.push(
+      matchToFinding(
+        snapshot,
+        'unsafe_in_proof_module',
+        'fail',
+        '`unsafe` or `@[implemented_by]` bypass in proof module.',
+        h,
+      ),
+    );
+  }
+  for (const h of nonLibUnsafe) {
+    cat2Findings.push(
+      matchToFinding(
+        snapshot,
+        'unsafe_in_non_library',
+        'warn',
+        '`unsafe` or `@[implemented_by]` inside non-library path.',
+        h,
+      ),
+    );
+  }
+  for (const h of libEval) {
+    cat2Findings.push(
+      matchToFinding(
+        snapshot,
+        'eval_in_proof_module',
+        'warn',
+        'Compile-time `#eval` command in proof module.',
+        h,
+      ),
+    );
+  }
+  if (!metaprog.hasPinnedSpecPair && !metaprog.hasComparatorConfig) {
+    for (const h of libHighRiskMeta) {
+      cat2Findings.push(
+        matchToFinding(
+          snapshot,
+          'high_risk_metaprog_override',
+          'warn',
+          'Custom `macro`/`macro_rules`/`elab`/`syntax`/global `notation` override without pinned spec separation.',
+          h,
+        ),
+      );
+    }
+  }
+  if (metaprog.benignNotationHits.length > 0) {
+    cat2Findings.push({
+      ruleId: 'benign_local_notation',
+      severity: 'info',
+      message: `Detected ${metaprog.benignNotationHits.length} benign \`local\`/\`scoped notation\` declaration(s) (informational; does not block Gold).`,
+      path: metaprog.benignNotationHits[0]?.path,
+      line: metaprog.benignNotationHits[0]?.line,
+      githubUrl: metaprog.benignNotationHits[0]
+        ? buildGithubBlobUrl(
+            snapshot,
+            metaprog.benignNotationHits[0].path,
+            metaprog.benignNotationHits[0].line,
+          )
+        : undefined,
+    });
+  }
+
+  const cat2: CategoryVerdict = {
+    id: 2,
+    key: GRADING_CATEGORIES[1].key,
+    title: GRADING_CATEGORIES[1].title,
+    status: deriveStatus(cat2Findings),
+    surveyModes: [GRADING_CATEGORIES[1].surveyModes],
+    metrics: {
+      unsafeCount: metaprog.unsafeHits.length,
+      evalCount: metaprog.evalHits.length,
+      highRiskMetaprogCount: metaprog.highRiskMetaprogHits.length,
+      benignNotationCount: metaprog.benignNotationHits.length,
+      hasPinnedSpecPair: metaprog.hasPinnedSpecPair,
+      hasComparatorConfig: metaprog.hasComparatorConfig,
+    },
+    findings: cat2Findings,
+  };
+
+  // --- Category 3: Build Reproducibility & Packaging ---
+  const cat3Findings: Finding[] = [];
+  if (!packaging.hasLeanToolchain) {
+    cat3Findings.push({
+      ruleId: 'missing_lean_toolchain',
+      severity: 'fail',
+      message: 'Missing `lean-toolchain` file (Mode #12 packaging omission).',
+    });
+  } else if (packaging.leanToolchainIsNightly) {
+    cat3Findings.push({
+      ruleId: 'nightly_lean_toolchain',
+      severity: 'warn',
+      message: `Pinned to nightly toolchain (${packaging.leanToolchainRaw ?? 'unknown'}); prefer a stable release tag.`,
+    });
+  } else if (!packaging.leanToolchainValid) {
+    cat3Findings.push({
+      ruleId: 'unpinned_lean_toolchain',
+      severity: 'warn',
+      message: `Unrecognized or unpinned \`lean-toolchain\` value: "${packaging.leanToolchainRaw ?? ''}".`,
+    });
+  }
+
+  if (!packaging.hasLakefile) {
+    cat3Findings.push({
+      ruleId: 'missing_lakefile',
+      severity: 'fail',
+      message: 'Missing `lakefile.toml` or `lakefile.lean` (Mode #12 packaging omission).',
+    });
+  }
+
+  for (const dep of packaging.escapingOrMissingRelativeDeps) {
+    cat3Findings.push({
+      ruleId: 'escaping_relative_dep',
+      severity: 'fail',
+      message: dep.escapesRepoRoot
+        ? `Unbundled relative dependency "${dep.depPath}" escapes repository root (Mode #12).`
+        : `Local relative dependency "${dep.depPath}" does not exist in the repository tree (Mode #12).`,
+      path: dep.sourcePath,
+      line: dep.line,
+      githubUrl: buildGithubBlobUrl(snapshot, dep.sourcePath, dep.line),
+    });
+  }
+
+  if (packaging.lakeManifestWaivedZeroDep) {
+    cat3Findings.push({
+      ruleId: 'zero_dep_manifest_waived',
+      severity: 'info',
+      message:
+        'No `lake-manifest.json` required: `lakefile` declares zero external dependencies (zero-dependency Lean 4 Core waiver).',
+    });
+  } else if (!packaging.hasLakeManifest) {
+    cat3Findings.push({
+      ruleId: 'missing_lake_manifest',
+      severity: 'warn',
+      message: 'Missing `lake-manifest.json` to freeze dependency commits (e.g., Mathlib rev).',
+    });
+  } else if (!packaging.lakeManifestValidJson || packaging.lakeManifestHasUnpinnedRev) {
+    cat3Findings.push({
+      ruleId: 'unpinned_lake_manifest',
+      severity: 'warn',
+      message:
+        '`lake-manifest.json` is malformed or contains Git dependencies without pinned 40-char commit SHAs.',
+    });
+  }
+
+  if (!packaging.hasCiBuild) {
+    cat3Findings.push({
+      ruleId: 'missing_ci_build',
+      severity: 'warn',
+      message: 'No GitHub Actions / GitLab CI workflow running `lake build` detected.',
+    });
+  }
+
+  const cat3: CategoryVerdict = {
+    id: 3,
+    key: GRADING_CATEGORIES[2].key,
+    title: GRADING_CATEGORIES[2].title,
+    status: deriveStatus(cat3Findings),
+    surveyModes: [GRADING_CATEGORIES[2].surveyModes],
+    metrics: {
+      hasLeanToolchain: packaging.hasLeanToolchain,
+      leanToolchain: packaging.leanToolchainRaw ?? null,
+      hasLakefile: packaging.hasLakefile,
+      hasLakeManifest: packaging.hasLakeManifest,
+      lakeManifestWaivedZeroDep: packaging.lakeManifestWaivedZeroDep,
+      escapingRelativeDepCount: packaging.escapingOrMissingRelativeDeps.length,
+      hasCiBuild: packaging.hasCiBuild,
+      ciSignalCount: packaging.ciSignals.length,
+    },
+    findings: cat3Findings,
+  };
+
+  // --- Category 4: Semantic Grounding & Authoring Paradigm ---
+  const cat4Findings: Finding[] = [];
+  if (semantics.operationalCoreModel) {
+    cat4Findings.push({
+      ruleId: 'operational_core_model',
+      severity: 'info',
+      message:
+        'Zero-Mathlib operational Lean 4 Core model detected (Survey §2.1): custom definitions are not penalized as definition smuggling.',
+    });
+  }
+  if (scale.ownedLeanFiles > 0 && semantics.nonVacuityWitnessCount === 0) {
+    cat4Findings.push({
+      ruleId: 'missing_non_vacuity_witness',
+      severity: 'warn',
+      message:
+        'No explicit non-vacuity witness (`example ... ∃`) detected; add witnesses to guard against vacuous hypotheses (Mode #4).',
+    });
+  }
+  if (semantics.authoringParadigm === 'P1') {
+    cat4Findings.push({
+      ruleId: 'post_hoc_paradigm_p1',
+      severity: 'warn',
+      message:
+        'Post-hoc formalization signals (Paradigm P1) detected; consider synchronized blueprints (P3) or pinned specs + comparator (P4).',
+    });
+  }
+  if (
+    !semantics.operationalCoreModel &&
+    semantics.theoremCount > 0 &&
+    semantics.defCount / semantics.theoremCount > 3
+  ) {
+    cat4Findings.push({
+      ruleId: 'high_custom_def_ratio',
+      severity: 'warn',
+      message: `High custom definition-to-theorem ratio (${semantics.defCount} defs vs. ${semantics.theoremCount} theorems); verify core objects are anchored to Mathlib.`,
+    });
+  }
+
+  const cat4: CategoryVerdict = {
+    id: 4,
+    key: GRADING_CATEGORIES[3].key,
+    title: GRADING_CATEGORIES[3].title,
+    status: deriveStatus(cat4Findings),
+    surveyModes: [GRADING_CATEGORIES[3].surveyModes],
+    metrics: {
+      mathlibImportFiles: semantics.mathlibImportFiles,
+      operationalCoreModel: semantics.operationalCoreModel,
+      theoremCount: semantics.theoremCount,
+      defCount: semantics.defCount,
+      nonVacuityWitnessCount: semantics.nonVacuityWitnessCount,
+      authoringParadigm: semantics.authoringParadigm,
+    },
+    findings: cat4Findings,
+  };
+
+  // --- Category 5: Scale, Modularity & Proof Bloat ---
+  const cat5Findings: Finding[] = [];
+  if (scale.exceedsBloatThreshold) {
+    cat5Findings.push({
+      ruleId: 'proof_bloat_over_20k',
+      severity: 'warn',
+      message: `Paper-owned codebase (${scale.ownedLoc.toLocaleString()} LoC) exceeds the 20,000 LoC Survey Mode #10 proof-bloat threshold.`,
+    });
+  } else if (scale.exceedsCompactCeiling && !scale.hasCompactSpecModule) {
+    cat5Findings.push({
+      ruleId: 'compact_ceiling_without_spec',
+      severity: 'warn',
+      message: `Paper-owned codebase (${scale.ownedLoc.toLocaleString()} LoC) exceeds 15,000 LoC without a compact (<250-line) spec/statement summary module.`,
+    });
+  }
+  if (scale.largestFileLoc > 3_000 && scale.largestFilePath) {
+    cat5Findings.push({
+      ruleId: 'monolithic_file',
+      severity: 'warn',
+      message: `Monolithic Lean module detected: \`${scale.largestFilePath}\` (${scale.largestFileLoc.toLocaleString()} LoC > 3,000 LoC).`,
+      path: scale.largestFilePath,
+      githubUrl: buildGithubBlobUrl(snapshot, scale.largestFilePath),
+    });
+  }
+  if (scale.excludedLeanFiles > 0) {
+    cat5Findings.push({
+      ruleId: 'excluded_non_owned_loc',
+      severity: 'info',
+      message: `Excluded ${scale.excludedLeanFiles} non-owned .lean file(s) (${scale.excludedLoc.toLocaleString()} LoC) under vendored/build/scratch paths.`,
+    });
+  }
+
+  const cat5: CategoryVerdict = {
+    id: 5,
+    key: GRADING_CATEGORIES[4].key,
+    title: GRADING_CATEGORIES[4].title,
+    status: deriveStatus(cat5Findings),
+    surveyModes: [GRADING_CATEGORIES[4].surveyModes],
+    metrics: {
+      ownedLeanFiles: scale.ownedLeanFiles,
+      ownedLoc: scale.ownedLoc,
+      ownedCodeLoc: scale.ownedCodeLoc,
+      excludedLoc: scale.excludedLoc,
+      largestFileLoc: scale.largestFileLoc,
+      avgLocPerTheorem: scale.avgLocPerTheorem,
+      hasCompactSpecModule: scale.hasCompactSpecModule,
+    },
+    findings: cat5Findings,
+  };
+
+  // --- Category 6: Provenance, Scope Transparency & Manuscript Alignment ---
+  const cat6Findings: Finding[] = [];
+  if (!provenance.hasReadme) {
+    cat6Findings.push({
+      ruleId: 'missing_readme',
+      severity: 'warn',
+      message: 'No `README` file found in scope or repository root.',
+    });
+  } else {
+    if (!provenance.hasCorrespondenceTable) {
+      cat6Findings.push({
+        ruleId: 'missing_correspondence_table',
+        severity: 'warn',
+        message:
+          'No theorem-to-Lean correspondence table detected in `README` (helps prevent Mode #2 scope downgrading).',
+      });
+    }
+    if (!provenance.hasScopeNote) {
+      cat6Findings.push({
+        ruleId: 'missing_scope_note',
+        severity: 'info',
+        message: 'No explicit scope/limitations note detected in `README`.',
+      });
+    }
+  }
+
+  if (!provenance.hasLicense) {
+    cat6Findings.push({
+      ruleId: 'missing_license',
+      severity: 'warn',
+      message: 'No `LICENSE` file or recognized repository license detected.',
+    });
+  }
+
+  const hasAiDisclosure =
+    provenance.hasAiDisclosureInReadme ||
+    Boolean(provenance.latex && provenance.latex.agent_tools.length > 0);
+  if (!hasAiDisclosure) {
+    cat6Findings.push({
+      ruleId: 'missing_ai_disclosure',
+      severity: 'warn',
+      message: 'No AI-assistance / authoring provenance disclosure detected in README or manuscript.',
+    });
+  }
+
+  if (provenance.latex && provenance.latex.theorem_envs > 0) {
+    if (semantics.theoremCount < Math.ceil(provenance.latex.theorem_envs * 0.5)) {
+      cat6Findings.push({
+        ruleId: 'latex_theorem_count_gap',
+        severity: 'warn',
+        message: `Companion LaTeX contains ${provenance.latex.theorem_envs} theorem-like environment(s), while owned Lean source declares ${semantics.theoremCount} theorem/lemma(s).`,
+      });
+    }
+  }
+
+  const cat6: CategoryVerdict = {
+    id: 6,
+    key: GRADING_CATEGORIES[5].key,
+    title: GRADING_CATEGORIES[5].title,
+    status: deriveStatus(cat6Findings),
+    surveyModes: [GRADING_CATEGORIES[5].surveyModes],
+    metrics: {
+      hasReadme: provenance.hasReadme,
+      hasCorrespondenceTable: provenance.hasCorrespondenceTable,
+      hasScopeNote: provenance.hasScopeNote,
+      hasLicense: provenance.hasLicense,
+      hasAiDisclosure,
+      latexTheoremEnvs: provenance.latex?.theorem_envs ?? null,
+    },
+    findings: cat6Findings,
+  };
+
+  const categories: CategoryVerdict[] = [cat1, cat2, cat3, cat4, cat5, cat6];
+
+  // --- Overall Tier & Evidence Computation ---
+  const incompleteScan = (snapshot.failedFetches?.length ?? 0) > 0;
+  const goldEvidence: string[] = [];
+  if (packaging.hasCiBuild) goldEvidence.push('CI: lake build');
+  if (packaging.hasCiAuditCheck) goldEvidence.push('CI: kernel/axiom checker');
+  if (soundness.hasAuditScript) goldEvidence.push('Script: #print axioms / collectAxioms');
+  if (semantics.authoringParadigm === 'P4') {
+    goldEvidence.push('Paradigm P4: pinned spec / comparator');
+  } else if (semantics.authoringParadigm === 'P3') {
+    goldEvidence.push('Paradigm P3: synchronized blueprint');
+  }
+
+  const anyFail = categories.some((c) => c.status === 'Fail');
+  const anySoundnessBypassAnywhere =
+    soundness.sorryHits.length > 0 ||
+    soundness.sorryAxHits.length > 0 ||
+    soundness.admitHits.length > 0 ||
+    soundness.nativeDecideHits.length > 0 ||
+    soundness.customAxiomHits.length > 0;
+  const cat2Clean = cat2.status === 'Pass';
+  const buildPinningComplete =
+    packaging.hasLeanToolchain &&
+    packaging.leanToolchainValid &&
+    !packaging.leanToolchainIsNightly &&
+    packaging.hasLakefile &&
+    packaging.escapingOrMissingRelativeDeps.length === 0 &&
+    (packaging.lakeManifestWaivedZeroDep ||
+      (packaging.hasLakeManifest &&
+        packaging.lakeManifestValidJson &&
+        !packaging.lakeManifestHasUnpinnedRev));
+
+  let tier: HygieneTier;
+  if (anyFail) {
+    tier = 'Bronze';
+  } else if (
+    !incompleteScan &&
+    !anySoundnessBypassAnywhere &&
+    cat2Clean &&
+    buildPinningComplete &&
+    goldEvidence.length > 0
+  ) {
+    tier = 'Gold';
+  } else {
+    tier = 'Silver';
+  }
+
+  // Optional v2 Sigstore-verified dynamic upgrade
+  const att = snapshot.dynamicAttestation;
+  const hasVerifiedDynamic =
+    tier === 'Gold' &&
+    Boolean(
+      att &&
+        att.source === 'github-sigstore-attestation' &&
+        att.commitSha === snapshot.commitSha &&
+        att.buildPassed &&
+        att.axiomClean &&
+        att.runnerEnvironment === 'github-hosted' &&
+        att.verifiedWorkflowRef?.startsWith(TRUSTED_V2_WORKFLOW_PREFIX),
+    );
+
+  const verificationScope = hasVerifiedDynamic ? 'dynamic-verified' : 'static';
+  const badgeLabel = hasVerifiedDynamic
+    ? 'cLEANsheet Verified Gold'
+    : incompleteScan
+      ? `cLEANsheet Static ${tier} (Incomplete Scan)`
+      : `cLEANsheet Static ${tier}`;
+
+  return {
+    categories,
+    tier,
+    verificationScope,
+    badgeLabel,
+    goldEvidence,
+    incompleteScan,
+  };
+}
