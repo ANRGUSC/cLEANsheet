@@ -41,8 +41,10 @@ const CI_STRONG_AUDIT_SIGNALS = new Set([
 
 const LAKE_BUILD_RE = /\blake(?:\s+--?[A-Za-z0-9_-]+)*\s+build\b/i;
 const LEAN_ACTION_RE = /\bleanprover\/lean-action\b/i;
-const ELAN_CI_RE = /\belan(?:-init\.sh|\.lean-lang\.org|\s+toolchain|\s+default)\b/i;
-const LEAN_SCRIPT_VERIFY_RE = /\blake\s+(?:env\s+lean|check|exe)\b|\bverify[_-]ci\b/i;
+const ELAN_CI_RE =
+  /\belan(?:-init\.sh|\.lean-lang\.org|\s+toolchain|\s+default)\b|leanprover\/lean4\/releases\/download\//i;
+const LEAN_SCRIPT_VERIFY_RE =
+  /\blake\s+(?:env\s+lean|check|exe)\b|\bverify[_-]ci\b|\bLEAN_BINARY\b|\breproduce[_a-z0-9-]*\.py\b/i;
 
 /**
  * Resolves a relative dependency path against `baseDir` inside the repository.
@@ -390,6 +392,38 @@ export function scanPackaging(
     hasElanVerifiedCi;
   const hasCiAuditCheck = ciSignals.some((s) => CI_STRONG_AUDIT_SIGNALS.has(s));
 
+  // 5. Comparator JSON specs (`comparator.json` / `Comparator/*.json`)
+  const comparatorSpecs: PackagingSignals['comparatorSpecs'] = [];
+  for (const cfgPath of workspace.comparatorConfigPaths) {
+    const raw = snapshot.files[cfgPath];
+    if (!raw) continue;
+    try {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      const challengeModule =
+        typeof parsed['challenge_module'] === 'string' && parsed['challenge_module'].trim()
+          ? parsed['challenge_module'].trim()
+          : undefined;
+      const solutionModule =
+        typeof parsed['solution_module'] === 'string' && parsed['solution_module'].trim()
+          ? parsed['solution_module'].trim()
+          : undefined;
+      const rawThms = parsed['theorem_names'];
+      const theoremNames = Array.isArray(rawThms)
+        ? rawThms.filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+        : [];
+      if (challengeModule || solutionModule || theoremNames.length > 0) {
+        comparatorSpecs.push({
+          path: cfgPath,
+          challengeModule,
+          solutionModule,
+          theoremNames,
+        });
+      }
+    } catch {
+      // Ignore malformed JSON
+    }
+  }
+
   return {
     hasLeanToolchain,
     leanToolchainRaw,
@@ -410,5 +444,6 @@ export function scanPackaging(
     ciSignals,
     hasCiBuild,
     hasCiAuditCheck,
+    comparatorSpecs,
   };
 }

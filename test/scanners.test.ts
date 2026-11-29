@@ -176,4 +176,29 @@ describe('Scope resolution and deterministic scanners', () => {
     expect(sigElan.packaging.hasCiBuild).toBe(true);
     expect(sigElan.packaging.hasCiAuditCheck).toBe(true);
   });
+
+  it('classifies tools/ and nested scripts/ or Tests/ as non-library paths and recognizes dual LICENSE-* files', () => {
+    const snap = makeSnapshot({
+      'lean-toolchain': 'leanprover/lean4:v4.34.1\n',
+      'lakefile.toml': 'name = "pkg"\n[[lean_lib]]\nname = "Pkg"\n[[lean_lib]]\nname = "Examples"\n',
+      'lake-manifest.json': JSON.stringify({ packages: [] }),
+      'Pkg/Main.lean': 'theorem clean : True := trivial\n',
+      'Examples/Witness.lean': 'theorem witness : ∃ x : Nat, x = 0 := ⟨0, rfl⟩\n',
+      'tools/RunLinter.lean': 'unsafe def main : IO Unit := pure ()\n',
+      'subpkg/scripts/axcheck.lean': '#eval IO.println "ok"\n',
+      'Pkg/Tests/Smoke.lean': '#eval 1 + 1\n',
+      'LICENSE-MIT': 'MIT License\n',
+      'LICENSE-APACHE': 'Apache 2.0\n',
+    });
+
+    const ws = resolveScopedWorkspace(snap);
+    expect(ws.licensePaths.length).toBeGreaterThan(0);
+
+    const sig = extractAllSignals(snap, ws);
+    expect(sig.provenance.hasLicense).toBe(true);
+    expect(sig.metaprog.unsafeHits).toHaveLength(1);
+    expect(sig.metaprog.unsafeHits[0]!.inNonLibraryPath).toBe(true);
+    expect(sig.metaprog.evalHits).toHaveLength(2);
+    expect(sig.metaprog.evalHits.every((h) => h.inNonLibraryPath)).toBe(true);
+  });
 });

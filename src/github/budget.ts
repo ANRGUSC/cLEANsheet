@@ -1,6 +1,8 @@
 import {
   classifyExcludedPath,
   dirnamePosix,
+  isComparatorConfigPath,
+  isLicenseFilename,
   isReferenceTexPath,
   normalizePosixPath,
 } from '../core/scope';
@@ -52,6 +54,8 @@ const NESTED_PACKAGE_SUPPORT_NAMES = new Set([
   'lakefile.toml',
   'lakefile.lean',
   'lake-manifest.json',
+  'comparator.json',
+  'comparator-config.json',
   'readme.md',
   'readme.rst',
   'readme.txt',
@@ -63,16 +67,12 @@ const BUILD_AND_DOC_NAMES = new Set([
   'lakefile.toml',
   'lakefile.lean',
   'lake-manifest.json',
+  'comparator.json',
+  'comparator-config.json',
   'readme.md',
   'readme.rst',
   'readme.txt',
   'readme',
-  'license',
-  'license.md',
-  'license.txt',
-  'licence',
-  'licence.md',
-  'copying',
 ]);
 
 function isRelevantSupportFile(path: string, subdirPrefix: string): boolean {
@@ -87,7 +87,7 @@ function isRelevantSupportFile(path: string, subdirPrefix: string): boolean {
   }
 
   const base = path.includes('/') ? path.slice(path.lastIndexOf('/') + 1).toLowerCase() : path.toLowerCase();
-  if (!BUILD_AND_DOC_NAMES.has(base)) {
+  if (!BUILD_AND_DOC_NAMES.has(base) && !isLicenseFilename(base)) {
     return false;
   }
 
@@ -225,16 +225,30 @@ export function planTreeFetch(
       size <= budget.maxSingleFileBytes
     ) {
       const base = path.slice(path.lastIndexOf('/') + 1).toLowerCase();
-      if (NESTED_PACKAGE_SUPPORT_NAMES.has(base)) {
+      if (NESTED_PACKAGE_SUPPORT_NAMES.has(base) || isLicenseFilename(base)) {
+        nestedSupportCandidates.push(path);
+      } else if (isComparatorConfigPath(path)) {
         nestedSupportCandidates.push(path);
       }
     }
   }
 
-  // Include build/doc files inside nested Lean package directories (e.g. `lean/lakefile.toml`)
-  // whenever owned `.lean` files live inside that directory.
+  // Include build/doc/comparator files inside nested Lean package directories (e.g. `lean/lakefile.toml`)
+  // whenever owned `.lean` files live inside that directory (capping Comparator/*.json fan-out).
   if (nestedSupportCandidates.length > 0 && ownedLeanPaths.length > 0) {
+    let comparatorJsonFetched = 0;
     for (const cand of nestedSupportCandidates) {
+      const base = cand.slice(cand.lastIndexOf('/') + 1).toLowerCase();
+      if (
+        !NESTED_PACKAGE_SUPPORT_NAMES.has(base) &&
+        !isLicenseFilename(base) &&
+        isComparatorConfigPath(cand)
+      ) {
+        if (comparatorJsonFetched >= 20) continue;
+        comparatorJsonFetched++;
+        pathsToFetch.add(cand);
+        continue;
+      }
       const dirPrefix = `${dirnamePosix(cand)}/`;
       if (ownedLeanPaths.some((lp) => lp.startsWith(dirPrefix))) {
         pathsToFetch.add(cand);

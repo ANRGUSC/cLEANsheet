@@ -1,5 +1,10 @@
 import { unzipSync } from 'fflate';
-import { classifyExcludedPath, normalizePosixPath } from '../core/scope';
+import {
+  classifyExcludedPath,
+  isComparatorConfigPath,
+  isLicenseFilename,
+  normalizePosixPath,
+} from '../core/scope';
 import type { RepoSnapshot } from '../core/types';
 
 const MAX_ZIP_ENTRIES = 8_000;
@@ -10,16 +15,12 @@ const RELEVANT_BASENAMES = new Set([
   'lakefile.toml',
   'lakefile.lean',
   'lake-manifest.json',
+  'comparator.json',
+  'comparator-config.json',
   'readme.md',
   'readme.rst',
   'readme.txt',
   'readme',
-  'license',
-  'license.md',
-  'license.txt',
-  'licence',
-  'licence.md',
-  'copying',
 ]);
 
 function shouldDecodeFile(path: string): boolean {
@@ -32,7 +33,7 @@ function shouldDecodeFile(path: string): boolean {
     return true;
   }
   const base = path.includes('/') ? path.slice(path.lastIndexOf('/') + 1).toLowerCase() : path.toLowerCase();
-  return RELEVANT_BASENAMES.has(base);
+  return RELEVANT_BASENAMES.has(base) || isLicenseFilename(base) || isComparatorConfigPath(path);
 }
 
 /**

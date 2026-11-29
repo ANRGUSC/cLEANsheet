@@ -327,10 +327,18 @@ export function evaluateRubric(
   }
 
   if (!packaging.hasLakefile) {
+    const pinnedStdCoreWithCi =
+      semantics.operationalCoreModel &&
+      packaging.hasLeanToolchain &&
+      packaging.leanToolchainValid &&
+      !packaging.leanToolchainIsNightly &&
+      packaging.hasCiBuild;
     cat3Findings.push({
       ruleId: 'missing_lakefile',
-      severity: 'fail',
-      message: 'Missing `lakefile.toml` or `lakefile.lean` (Mode #12 packaging omission).',
+      severity: pinnedStdCoreWithCi ? 'warn' : 'fail',
+      message: pinnedStdCoreWithCi
+        ? 'Missing `lakefile.toml` or `lakefile.lean` (downgraded to Warn: pinned `lean-toolchain` + zero-Mathlib Core + Lean CI detected; caps tier at Silver).'
+        : 'Missing `lakefile.toml` or `lakefile.lean` (Mode #12 packaging omission).',
     });
   }
 

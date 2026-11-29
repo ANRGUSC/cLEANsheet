@@ -21,22 +21,57 @@ import type {
 
 const DEDICATED_AXIOMS_FILE_RE = /^axioms?\.lean$/i;
 const AUDIT_SCRIPT_FILE_RE = /^(?:audit|check_axioms|verify_axioms)\.lean$/i;
-const CHALLENGE_FILE_RE = /^challenge\.lean$/i;
-const SOLUTION_FILE_RE = /^solution\.lean$/i;
-const IMPORT_CHALLENGE_RE = /^\s*import\s+(?:[A-Za-z0-9_'.]+\.)*Challenge\b/m;
+const CHALLENGE_FILE_RE = /challenge\.lean$/i;
+const SOLUTION_FILE_RE = /solution\.lean$/i;
+const COMPARATOR_CHALLENGES_DIR_RE = /(?:^|\/)comparator\/challenges\//i;
+const IMPORT_MOD_RE = /^[ \t]*(?:(?:public|private|meta)[ \t]+)*import[ \t]+([A-Za-z0-9_'.]+)/gm;
 const COMPACT_SPEC_FILE_RE =
   /^(?:spec|specification|maintheorems|statements|challenge|theoremstatements|interface)\.lean$/i;
 const THEOREM_NAME_RE =
-  /^\s*(?:private\s+|protected\s+)?(?:theorem|lemma)\s+([A-Za-z0-9_'.]+)/gm;
+  /^[ \t]*(?:(?:public|private|protected|meta)[ \t]+)*(?:theorem|lemma)[ \t]+([A-Za-z0-9_'.]+)/gm;
+const DECL_NAME_RE =
+  /^[ \t]*(?:(?:public|private|protected|noncomputable|meta)[ \t]+)*(?:theorem|lemma|def|abbrev)[ \t]+([A-Za-z0-9_'.]+)/gm;
 
-function extractDeclaredTheoremNames(cleaned: string): Set<string> {
+function extractNames(cleaned: string, re: RegExp): Set<string> {
   const names = new Set<string>();
-  THEOREM_NAME_RE.lastIndex = 0;
+  re.lastIndex = 0;
   let m: RegExpExecArray | null;
-  while ((m = THEOREM_NAME_RE.exec(cleaned)) !== null) {
-    if (m[1]) names.add(m[1]);
+  while ((m = re.exec(cleaned)) !== null) {
+    if (m[1]) {
+      const full = m[1];
+      names.add(full);
+      const dot = full.lastIndexOf('.');
+      if (dot !== -1) names.add(full.slice(dot + 1));
+    }
   }
   return names;
+}
+
+function extractImportedModules(cleaned: string): string[] {
+  const mods: string[] = [];
+  IMPORT_MOD_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = IMPORT_MOD_RE.exec(cleaned)) !== null) {
+    if (m[1]) mods.push(m[1]);
+  }
+  return mods;
+}
+
+function shortDeclName(qualified: string): string {
+  const idx = qualified.lastIndexOf('.');
+  return idx === -1 ? qualified : qualified.slice(idx + 1);
+}
+
+function resolveModuleInOwned(
+  baseDir: string,
+  modName: string,
+  ownedPathSet: Set<string>,
+): string | undefined {
+  const rel = `${modName.replace(/\./g, '/')}.lean`;
+  const direct = baseDir ? `${baseDir}/${rel}` : rel;
+  if (ownedPathSet.has(direct)) return direct;
+  if (ownedPathSet.has(rel)) return rel;
+  return undefined;
 }
 
 function findCodeMatches(
@@ -99,22 +134,15 @@ export function scanLeanCorpus(
   const printAxiomsHits: CodeMatch[] = [];
   const collectAxiomsHits: CodeMatch[] = [];
 
-  // Track P4 Challenge.lean / Solution.lean pairing so intentional Challenge stubs
-  // are only exempted when matched by a clean Solution.lean and never imported elsewhere.
-  const challengeCandidates: Array<{
-    path: string;
-    dir: string;
-    theoremNames: Set<string>;
-    sorryHits: CodeMatch[];
-    hasOtherBypass: boolean;
-  }> = [];
-  const solutionCandidates: Array<{
-    path: string;
-    dir: string;
-    theoremNames: Set<string>;
-    isClean: boolean;
-  }> = [];
-  let challengeImportedElsewhere = false;
+  // Lightweight per-file soundness tracking so P4 challenge-stub verification uses
+  // near-zero extra memory unless a candidate challenge file actually contains `sorry`.
+  const hasAnyP4Signal =
+    workspace.hasChallengeFile ||
+    workspace.comparatorConfigPaths.length > 0 ||
+    packaging.comparatorSpecs.length > 0;
+  const filesWithSorry = new Map<string, CodeMatch[]>();
+  const filesWithOtherBypass = new Set<string>();
+  const dirtyFiles = new Set<string>();
 
   const unsafeHits: CodeMatch[] = [];
   const evalHits: CodeMatch[] = [];
@@ -212,40 +240,26 @@ export function scanLeanCorpus(
       inNonLib,
     );
 
-    const isChallengeFile = CHALLENGE_FILE_RE.test(base);
-    const isSolutionFile = SOLUTION_FILE_RE.test(base);
-    if (!isChallengeFile && IMPORT_CHALLENGE_RE.test(cleaned)) {
-      challengeImportedElsewhere = true;
-    }
+    const isChallengeNamed =
+      CHALLENGE_FILE_RE.test(base) ||
+      (workspace.comparatorConfigPaths.length > 0 && COMPARATOR_CHALLENGES_DIR_RE.test(path));
 
-    if (isChallengeFile) {
-      challengeCandidates.push({
-        path,
-        dir: dirnamePosix(path),
-        theoremNames: extractDeclaredTheoremNames(cleaned),
-        sorryHits: fileSorryHits,
-        hasOtherBypass:
-          fileSorryAxHits.length > 0 ||
-          fileAdmitHits.length > 0 ||
-          fileCustomAxiomHits.length > 0 ||
-          fileNativeDecideHits.length > 0,
-      });
+    if (hasAnyP4Signal) {
+      const hasOtherBypass =
+        fileSorryAxHits.length > 0 ||
+        fileAdmitHits.length > 0 ||
+        fileCustomAxiomHits.length > 0 ||
+        fileNativeDecideHits.length > 0;
+      if (hasOtherBypass) {
+        filesWithOtherBypass.add(path);
+        dirtyFiles.add(path);
+      }
+      if (fileSorryHits.length > 0) {
+        filesWithSorry.set(path, fileSorryHits);
+        dirtyFiles.add(path);
+      }
     } else {
       sorryHits.push(...fileSorryHits);
-    }
-
-    if (isSolutionFile) {
-      solutionCandidates.push({
-        path,
-        dir: dirnamePosix(path),
-        theoremNames: extractDeclaredTheoremNames(cleaned),
-        isClean:
-          fileSorryHits.length === 0 &&
-          fileSorryAxHits.length === 0 &&
-          fileAdmitHits.length === 0 &&
-          fileCustomAxiomHits.length === 0 &&
-          fileNativeDecideHits.length === 0,
-      });
     }
 
     sorryAxHits.push(...fileSorryAxHits);
@@ -329,7 +343,7 @@ export function scanLeanCorpus(
     const bpRaw = countMatches(code, LEAN_CODE_PATTERNS.blueprint_attr());
     blueprintAttrCount += Math.max(bpCleaned, bpRaw);
 
-    if (!isChallengeFile && sampleTheoremNames.length < 5) {
+    if (!isChallengeNamed && sampleTheoremNames.length < 5) {
       THEOREM_NAME_RE.lastIndex = 0;
       let tm: RegExpExecArray | null;
       while ((tm = THEOREM_NAME_RE.exec(cleaned)) !== null && sampleTheoremNames.length < 5) {
@@ -341,21 +355,221 @@ export function scanLeanCorpus(
     }
   }
 
-  // Classify Challenge.lean `sorry` hits: exempt ONLY when paired with a clean Solution.lean
-  // declaring every challenged theorem and never imported by any other owned module.
-  for (const ch of challengeCandidates) {
-    if (ch.sorryHits.length === 0) continue;
-    const sameDirSol = solutionCandidates.find((s) => s.dir === ch.dir && s.isClean);
-    const anyCleanSol = sameDirSol ?? solutionCandidates.find((s) => s.isClean);
-    const allMatchedInSolution =
-      Boolean(anyCleanSol) &&
-      ch.theoremNames.size > 0 &&
-      Array.from(ch.theoremNames).every((name) => anyCleanSol!.theoremNames.has(name));
+  // Classify P4 Challenge `sorry` hits under strict soundness guards:
+  // (1) File belongs to a paired Challenge/Solution, Comparator/Challenges/*, or comparator.json challenge closure;
+  // (2) No non-challenge owned module imports any file in the challenge closure;
+  // (3) Paired Solution / proof modules are soundness-clean and declare every challenged theorem.
+  // Only executes when at least one owned file actually has `sorry` (zero overhead on clean repos).
+  if (hasAnyP4Signal && filesWithSorry.size > 0) {
+    const ownedPathSet = new Set(workspace.ownedLeanPaths);
+    const cleanedCache = new Map<string, string>();
+    const getCleaned = (p: string): string => {
+      let c = cleanedCache.get(p);
+      if (c === undefined) {
+        c = stripLeanComments(snapshot.files[p] ?? '');
+        cleanedCache.set(p, c);
+      }
+      return c;
+    };
 
-    if (!challengeImportedElsewhere && !ch.hasOtherBypass && allMatchedInSolution) {
-      p4ChallengeSorryHits.push(...ch.sorryHits);
+    const candidateChallengeGroups: Array<{
+      paths: Set<string>;
+      baseDir: string;
+      solutionPaths: string[];
+      explicitTheoremNames?: string[];
+      requireSolutionFile: boolean;
+    }> = [];
+
+    // Type A: `*Challenge.lean` paired with `*Solution.lean`
+    const allSolutionPaths = workspace.ownedLeanPaths.filter((p) =>
+      SOLUTION_FILE_RE.test(basenamePosix(p)),
+    );
+    for (const chPath of filesWithSorry.keys()) {
+      const base = basenamePosix(chPath);
+      if (!CHALLENGE_FILE_RE.test(base)) continue;
+      const dir = dirnamePosix(chPath);
+      const expectedSolBase = base.replace(/challenge\.lean$/i, 'solution.lean').toLowerCase();
+      const matchedSols = allSolutionPaths.filter((sp) => {
+        const sb = basenamePosix(sp);
+        return (
+          dirnamePosix(sp) === dir &&
+          (sb.toLowerCase() === expectedSolBase || /^solution\.lean$/i.test(sb))
+        );
+      });
+      const fallbackSols = matchedSols.length > 0 ? matchedSols : allSolutionPaths;
+      candidateChallengeGroups.push({
+        paths: new Set([chPath]),
+        baseDir: dir,
+        solutionPaths: fallbackSols,
+        requireSolutionFile: true,
+      });
+    }
+
+    // Type B: `Comparator/Challenges/*.lean` paired with `Comparator/*.json`
+    if (workspace.comparatorConfigPaths.length > 0) {
+      const compChallengePaths = new Set<string>();
+      for (const p of workspace.ownedLeanPaths) {
+        if (COMPARATOR_CHALLENGES_DIR_RE.test(p)) {
+          compChallengePaths.add(p);
+        }
+      }
+      if (compChallengePaths.size > 0) {
+        candidateChallengeGroups.push({
+          paths: compChallengePaths,
+          baseDir: packageDir,
+          solutionPaths: [],
+          requireSolutionFile: false,
+        });
+      }
+    }
+
+    // Type C: Explicit `comparator.json` specifying `challenge_module` & `solution_module`
+    for (const spec of packaging.comparatorSpecs) {
+      if (!spec.challengeModule || !spec.solutionModule) continue;
+      const specDir = dirnamePosix(spec.path);
+      const chPath = resolveModuleInOwned(specDir, spec.challengeModule, ownedPathSet);
+      const solPath = resolveModuleInOwned(specDir, spec.solutionModule, ownedPathSet);
+      if (!chPath || !solPath) continue;
+
+      const closure = new Set<string>([chPath]);
+      const queue = [chPath];
+      while (queue.length > 0) {
+        const cur = queue.shift()!;
+        for (const mod of extractImportedModules(getCleaned(cur))) {
+          const depPath = resolveModuleInOwned(specDir, mod, ownedPathSet);
+          if (depPath && depPath !== solPath && !closure.has(depPath)) {
+            closure.add(depPath);
+            queue.push(depPath);
+          }
+        }
+      }
+
+      if (Array.from(closure).some((p) => filesWithSorry.has(p))) {
+        candidateChallengeGroups.push({
+          paths: closure,
+          baseDir: specDir,
+          solutionPaths: [solPath],
+          explicitTheoremNames: spec.theoremNames.length > 0 ? spec.theoremNames : undefined,
+          requireSolutionFile: true,
+        });
+      }
+    }
+
+    const allCandidateChallengePaths = new Set<string>();
+    for (const g of candidateChallengeGroups) {
+      for (const p of g.paths) allCandidateChallengePaths.add(p);
+    }
+
+    if (allCandidateChallengePaths.size > 0) {
+      // Collect only the specific unqualified declaration names required by candidate challenge groups
+      const groupRequired = new Map<number, Set<string>>();
+      const neededDeclNames = new Set<string>();
+      for (let gi = 0; gi < candidateChallengeGroups.length; gi++) {
+        const g = candidateChallengeGroups[gi]!;
+        const req = new Set<string>();
+        if (g.explicitTheoremNames) {
+          for (const t of g.explicitTheoremNames) req.add(shortDeclName(t));
+        } else {
+          for (const p of g.paths) {
+            if (!filesWithSorry.has(p)) continue;
+            THEOREM_NAME_RE.lastIndex = 0;
+            let tm: RegExpExecArray | null;
+            const chClean = getCleaned(p);
+            while ((tm = THEOREM_NAME_RE.exec(chClean)) !== null) {
+              if (tm[1]) req.add(shortDeclName(tm[1]));
+            }
+          }
+        }
+        groupRequired.set(gi, req);
+        for (const r of req) neededDeclNames.add(r);
+      }
+
+      // Build candidate package roots for exact module-import resolution (avoiding false collisions
+      // between e.g. `Comparator/Challenges/Foo.lean` and `MyLib/Foo.lean`).
+      const resolutionRoots = new Set<string>([packageDir, '']);
+      for (const g of candidateChallengeGroups) {
+        resolutionRoots.add(g.baseDir);
+        if (g.baseDir) resolutionRoots.add(`${g.baseDir}/Comparator`);
+        resolutionRoots.add('Comparator');
+      }
+      const rootList = Array.from(resolutionRoots);
+
+      // Single lightweight pass over non-challenge files: check import isolation and match needed names
+      const importedByNonChallenge = new Set<string>();
+      const matchedCleanDecls = new Set<string>();
+      for (const p of workspace.ownedLeanPaths) {
+        if (allCandidateChallengePaths.has(p)) continue;
+        const cleaned = stripLeanComments(snapshot.files[p] ?? '');
+        for (const mod of extractImportedModules(cleaned)) {
+          for (const root of rootList) {
+            const resolved = resolveModuleInOwned(root, mod, ownedPathSet);
+            if (resolved && allCandidateChallengePaths.has(resolved)) {
+              importedByNonChallenge.add(resolved);
+            }
+          }
+        }
+        if (!dirtyFiles.has(p) && matchedCleanDecls.size < neededDeclNames.size) {
+          DECL_NAME_RE.lastIndex = 0;
+          let dm: RegExpExecArray | null;
+          while ((dm = DECL_NAME_RE.exec(cleaned)) !== null) {
+            const full = dm[1];
+            if (!full) continue;
+            const short = shortDeclName(full);
+            if (neededDeclNames.has(short)) matchedCleanDecls.add(short);
+          }
+        }
+      }
+
+      const verifiedChallengePaths = new Set<string>();
+      for (let gi = 0; gi < candidateChallengeGroups.length; gi++) {
+        const g = candidateChallengeGroups[gi]!;
+        const groupPaths = Array.from(g.paths);
+        if (groupPaths.some((p) => importedByNonChallenge.has(p))) continue;
+        if (groupPaths.some((p) => filesWithOtherBypass.has(p))) continue;
+
+        const required = groupRequired.get(gi)!;
+        if (required.size === 0) continue;
+
+        if (g.requireSolutionFile) {
+          const cleanSols = g.solutionPaths.filter((sp) => !dirtyFiles.has(sp));
+          if (cleanSols.length === 0) continue;
+
+          const solDeclNames = new Set<string>();
+          let solImportsLocalModule = false;
+          for (const sp of cleanSols) {
+            const sClean = getCleaned(sp);
+            for (const d of extractNames(sClean, DECL_NAME_RE)) solDeclNames.add(d);
+            const sDir = dirnamePosix(sp);
+            for (const mod of extractImportedModules(sClean)) {
+              if (
+                resolveModuleInOwned(sDir, mod, ownedPathSet) ||
+                resolveModuleInOwned(g.baseDir, mod, ownedPathSet)
+              ) {
+                solImportsLocalModule = true;
+              }
+            }
+          }
+
+          const lookupSet = solImportsLocalModule ? matchedCleanDecls : solDeclNames;
+          if (!Array.from(required).every((t) => lookupSet.has(t))) continue;
+        } else {
+          if (!Array.from(required).every((t) => matchedCleanDecls.has(t))) continue;
+        }
+
+        for (const p of groupPaths) verifiedChallengePaths.add(p);
+      }
+
+      for (const [p, hits] of filesWithSorry.entries()) {
+        if (verifiedChallengePaths.has(p)) {
+          p4ChallengeSorryHits.push(...hits);
+        } else {
+          sorryHits.push(...hits);
+        }
+      }
     } else {
-      sorryHits.push(...ch.sorryHits);
+      for (const hits of filesWithSorry.values()) {
+        sorryHits.push(...hits);
+      }
     }
   }
 
@@ -368,7 +582,8 @@ export function scanLeanCorpus(
     customAxiomHits.every((h) => DEDICATED_AXIOMS_FILE_RE.test(basenamePosix(h.path)));
 
   const hasPinnedSpecPair = workspace.hasChallengeFile && workspace.hasSolutionFile;
-  const hasComparatorConfig = packaging.ciSignals.includes('comparator');
+  const hasComparatorConfig =
+    packaging.ciSignals.includes('comparator') || workspace.comparatorConfigPaths.length > 0;
 
   const operationalCoreModel =
     workspace.ownedLeanPaths.length > 0 &&

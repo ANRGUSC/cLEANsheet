@@ -138,6 +138,43 @@ describe('Lean 4 comment stripping and scanner parity (lean-engineering-study)',
     const counts = scanLeanSource(code);
     expect(counts.non_vacuity_example).toBe(3);
   });
+
+  it('ignores backtick-quoted Name literals in Audit.lean and supports Lean 4.25+ module modifiers', () => {
+    const code = [
+      'module',
+      'public import Mathlib.Data.Real.Basic',
+      'public def helper : Nat := 1',
+      'public theorem main_res : True := trivial',
+      'let allowed := [`propext, `Classical.choice, `Quot.sound, `sorryAx]',
+      'let hasSorry := axioms.contains ``sorryAx',
+      'let hasNative := axioms.contains ``Lean.ofReduceBool || axioms.contains `Lean.trustCompiler',
+    ].join('\n');
+
+    const counts = scanLeanSource(code);
+    expect(counts.mathlib_import).toBe(1);
+    expect(counts.def_decl).toBe(1);
+    expect(counts.theorem_decl).toBe(1);
+    expect(counts.sorry_ax).toBe(0);
+    expect(counts.native_decide).toBe(0);
+  });
+
+  it('reports exact line numbers for declarations following blank lines or doc comments', () => {
+    const code = [
+      'def ok : Nat := 1',
+      '',
+      '/-- Multi-line doc comment',
+      '    explaining custom tactic -/',
+      'elab "my_tac" : tactic => pure ()',
+    ].join('\n');
+
+    const cleaned = stripLeanComments(code);
+    const starts = buildLineIndex(cleaned);
+    const re = /^[ \t]*(?:(?:public|private|protected|local|scoped)[ \t]+)*(?:macro|macro_rules|elab|syntax)\b/gm;
+    const m = re.exec(cleaned);
+    expect(m).not.toBeNull();
+    expect(offsetToLine(starts, m!.index)).toBe(5);
+    expect(extractLineSnippet(code.split('\n'), 5)).toBe('elab "my_tac" : tactic => pure ()');
+  });
 });
 
 describe('LaTeX scanner parity (lean-engineering-study)', () => {

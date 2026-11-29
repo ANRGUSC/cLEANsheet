@@ -87,6 +87,8 @@ export interface ScopedWorkspace {
   licensePaths: string[];
   /** Companion .tex paths (in-repo + external). */
   inRepoTexPaths: string[];
+  /** Comparator JSON configuration paths (e.g. `comparator.json`, `Comparator/*.json`). */
+  comparatorConfigPaths: string[];
   hasBlueprintDir: boolean;
   hasChallengeFile: boolean;
   hasSolutionFile: boolean;
@@ -175,6 +177,13 @@ export interface PackagingSignals {
   ciSignals: string[];
   hasCiBuild: boolean;
   hasCiAuditCheck: boolean;
+  /** Parsed Comparator JSON specs (from `comparator.json` / `Comparator/*.json`). */
+  comparatorSpecs: Array<{
+    path: string;
+    challengeModule?: string;
+    solutionModule?: string;
+    theoremNames: string[];
+  }>;
 }
 
 export interface SemanticsSignals {

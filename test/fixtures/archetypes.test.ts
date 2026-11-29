@@ -377,4 +377,99 @@ describe('Archetypal Lean 4 repository golden fixtures', () => {
     expect(importedChallenge.summary.tier).toBe('Bronze');
     expect(importedChallenge.categories[0]!.status).toBe('Fail');
   });
+
+  it('12. Survey P4 variants: barrel Solution, comparator.json challenge closure, Comparator/Challenges/*, and Audit.lean `sorryAx -> Static Gold', () => {
+    // 12A: Barrel `Solution.lean` (`public import SparseMM`) + `Audit.lean` checking ``sorryAx
+    const barrel = analyzeSnapshot(
+      snap({
+        'lean-toolchain': 'leanprover/lean4:v4.35.0\n',
+        'lakefile.toml': 'name = "smm"\n[[lean_lib]]\nname = "SparseMM"\n[[lean_lib]]\nname = "Challenge"\n[[lean_lib]]\nname = "Solution"\n',
+        'lake-manifest.json': JSON.stringify({ packages: [{ type: 'git', name: 'mathlib', rev: SHA_B }] }),
+        'SparseMM.lean': 'module\npublic import Mathlib.Data.Real.Basic\npublic theorem main_bound : True := trivial\n',
+        'Challenge.lean': 'module\npublic import Mathlib.Data.Real.Basic\npublic theorem main_bound : True := by sorry\n',
+        'Solution.lean': 'module\npublic import SparseMM\n',
+        'Audit.lean': 'import SparseMM\nlet hasSorry := axioms.contains ``sorryAx\n#print axioms main_bound\n',
+        'subpkg/scripts/axcheck.lean': '#eval IO.println "ok"\n',
+      }),
+      FIXED_TIME,
+    );
+    expect(barrel.summary.tier).toBe('Gold');
+    expect(barrel.categories[0]!.status).toBe('Pass');
+    expect(barrel.categories[1]!.status).toBe('Pass');
+
+    // 12B: `comparator.json` with `Proofs.ReferenceClaims` importing `Refreshing.lean` stubs
+    const matrixRefresh = analyzeSnapshot(
+      snap({
+        'version-1.0/lean/lean-toolchain': 'leanprover/lean4:v4.35.0\n',
+        'version-1.0/lean/lakefile.toml':
+          'name = "refresh"\n[[lean_lib]]\nname = "Refreshing"\n[[lean_lib]]\nname = "Proofs"\n',
+        'version-1.0/lean/lake-manifest.json': JSON.stringify({
+          packages: [{ type: 'git', name: 'mathlib', rev: SHA_B }],
+        }),
+        'version-1.0/lean/comparator.json': JSON.stringify({
+          challenge_module: 'Proofs.ReferenceClaims',
+          solution_module: 'Proofs.ProvedClaims',
+          theorem_names: ['Refreshing.main_theorem'],
+        }),
+        'version-1.0/lean/Refreshing.lean': 'theorem main_theorem : True := by sorry\n',
+        'version-1.0/lean/Proofs/ReferenceClaims.lean': 'import Refreshing\n',
+        'version-1.0/lean/Proofs/MainTheorem.lean': 'theorem main_theorem : True := trivial\n',
+        'version-1.0/lean/Proofs/ProvedClaims.lean': 'import Proofs.MainTheorem\n',
+      }),
+      FIXED_TIME,
+    );
+    expect(matrixRefresh.summary.tier).toBe('Gold');
+    expect(matrixRefresh.summary.authoringParadigm).toBe('P4');
+    expect(matrixRefresh.categories[0]!.metrics['sorryCount']).toBe(0);
+    expect(matrixRefresh.categories[0]!.metrics['p4ChallengeStubCount']).toBe(1);
+
+    // 12C: `Comparator/Challenges/*.lean` with same-basename module in proof library (no false import collision)
+    const compDir = analyzeSnapshot(
+      snap({
+        'lean/lean-toolchain': 'leanprover/lean4:v4.35.0\n',
+        'lean/lakefile.toml': 'name = "kv"\n[[lean_lib]]\nname = "KV"\n',
+        'lean/lake-manifest.json': JSON.stringify({
+          packages: [{ type: 'git', name: 'mathlib', rev: SHA_B }],
+        }),
+        'lean/Comparator/approx.json': JSON.stringify({
+          challenge_module: 'Challenges.Approx',
+          solution_module: 'KV.Approx',
+          theorem_names: ['KV.approx_bound'],
+        }),
+        'lean/Comparator/Challenges/Approx.lean': 'theorem approx_bound : True := by sorry\n',
+        'lean/KV/Approx.lean': 'theorem approx_bound : True := trivial\n',
+        'lean/KV/Main.lean': 'import KV.Approx\n#print axioms approx_bound\n',
+      }),
+      FIXED_TIME,
+    );
+    expect(compDir.summary.tier).toBe('Gold');
+    expect(compDir.summary.authoringParadigm).toBe('P4');
+    expect(compDir.categories[0]!.status).toBe('Pass');
+  });
+
+  it('13. Survey Std-only Core repo with pinned lean-toolchain + Lean release CI (no lakefile) -> Silver (Warn), while missing both -> Bronze (Fail)', () => {
+    const stdCore = analyzeSnapshot(
+      snap({
+        'formal/lean-toolchain': 'leanprover/lean4:v4.19.0\n',
+        'formal/Admission.lean': 'theorem fenced : True := trivial\n#print axioms fenced\n',
+        '.github/workflows/reviewer.yml': [
+          'steps:',
+          '  - run: curl -L https://github.com/leanprover/lean4/releases/download/v4.19.0/lean-4.19.0-linux.tar.zst -o lean.tar.zst',
+          '  - run: python scripts/reproduce_core_claim.py',
+        ].join('\n'),
+      }),
+      FIXED_TIME,
+    );
+    expect(stdCore.summary.tier).toBe('Silver');
+    expect(stdCore.categories[2]!.status).toBe('Warn');
+
+    const unpinned = analyzeSnapshot(
+      snap({
+        'Main.lean': 'theorem ok : True := trivial\n#print axioms ok\n',
+      }),
+      FIXED_TIME,
+    );
+    expect(unpinned.summary.tier).toBe('Bronze');
+    expect(unpinned.categories[2]!.status).toBe('Fail');
+  });
 });

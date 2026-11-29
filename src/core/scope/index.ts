@@ -25,7 +25,27 @@ const NON_LIBRARY_DIR_SEGMENTS = new Set([
   'scripts',
   'benchmark',
   'benchmarks',
+  'tool',
+  'tools',
+  'cli',
+  'experiments',
 ]);
+
+const LICENSE_BASENAME_RE = /^(?:licen[cs]e|copying|unlicense)(?:[-.][a-z0-9._-]+)?$/i;
+
+export function isLicenseFilename(basename: string): boolean {
+  return LICENSE_BASENAME_RE.test(basename);
+}
+
+export function isComparatorConfigPath(relPath: string): boolean {
+  const norm = normalizePosixPath(relPath);
+  const low = norm.toLowerCase();
+  if (!low.endsWith('.json')) return false;
+  const base = basenamePosix(low);
+  if (base === 'comparator.json' || base === 'comparator-config.json') return true;
+  const dirParts = norm.split('/').slice(0, -1).map((s) => s.toLowerCase());
+  return dirParts.includes('comparator');
+}
 
 const NON_MANUSCRIPT_TEX_SEGMENTS = new Set(['references', 'bibliography', 'citations']);
 
@@ -209,14 +229,22 @@ export function isNonLibraryLeanPath(
   const segments = rel.split('/');
   if (segments.length < 2) return false;
 
-  const topDir = segments[0]!;
+  const dirSegments = segments.slice(0, -1);
+  const topDir = dirSegments[0]!;
   const lowerLibs = new Set(declaredLibRoots.map((r) => r.toLowerCase()));
-  // If the top directory itself is explicitly declared as a `lean_lib`, it IS a library root.
-  if (lowerLibs.has(topDir.toLowerCase())) {
-    return false;
+
+  // Check every directory segment (so nested `subpkg/scripts/...`, `subpkg/tools/...`,
+  // `Pkg/Tests/...` are detected), while respecting an explicitly declared `lean_lib` top root.
+  for (let i = 0; i < dirSegments.length; i++) {
+    const segLow = dirSegments[i]!.toLowerCase();
+    if (!NON_LIBRARY_DIR_SEGMENTS.has(segLow)) continue;
+    if (i === 0 && lowerLibs.has(topDir.toLowerCase())) {
+      continue;
+    }
+    return true;
   }
 
-  return NON_LIBRARY_DIR_SEGMENTS.has(topDir.toLowerCase());
+  return false;
 }
 
 /**
@@ -232,6 +260,7 @@ export function resolveScopedWorkspace(snapshot: RepoSnapshot): ScopedWorkspace 
   const ownedLeanPaths: string[] = [];
   const excludedLeanFiles: ExcludedFileRecord[] = [];
   const inRepoTexPaths: string[] = [];
+  const comparatorConfigPaths: string[] = [];
 
   const companionTex = snapshot.companionTexPath
     ? normalizePosixPath(snapshot.companionTexPath)
@@ -272,6 +301,10 @@ export function resolveScopedWorkspace(snapshot: RepoSnapshot): ScopedWorkspace 
       ) {
         hasBlueprintDir = true;
       }
+    }
+
+    if (inSubdir && !excludedReason && isComparatorConfigPath(path)) {
+      comparatorConfigPaths.push(path);
     }
 
     if (path.endsWith('.tex') && !excludedReason) {
@@ -361,19 +394,26 @@ export function resolveScopedWorkspace(snapshot: RepoSnapshot): ScopedWorkspace 
     readmePaths.push(rootReadme);
   }
 
-  // LICENSE files: check subdir then root
-  const licenseNames = [
-    'LICENSE',
-    'LICENSE.md',
-    'LICENSE.txt',
-    'LICENCE',
-    'LICENCE.md',
-    'COPYING',
-  ];
+  // LICENSE files: check package/subdir then root (including LICENSE-MIT, LICENSE-APACHE, etc.)
+  const findLicenseUpward = (startDir: string): string | undefined => {
+    let cur = normalizePosixPath(startDir);
+    while (true) {
+      const prefix = cur ? `${cur}/` : '';
+      const match = allPaths.find((p) => {
+        if (!p.startsWith(prefix)) return false;
+        const rest = p.slice(prefix.length);
+        return !rest.includes('/') && isLicenseFilename(rest);
+      });
+      if (match) return match;
+      if (!cur) break;
+      cur = dirnamePosix(cur);
+    }
+    return undefined;
+  };
   const licensePaths: string[] = [];
-  const nearLic = findNearestUpward(allPathsSet, allPaths, subdir, licenseNames);
+  const nearLic = findLicenseUpward(nestedPkgDir ?? subdir);
   if (nearLic) licensePaths.push(nearLic);
-  const rootLic = findNearestUpward(allPathsSet, allPaths, '', licenseNames);
+  const rootLic = findLicenseUpward('');
   if (rootLic && !licensePaths.includes(rootLic)) {
     licensePaths.push(rootLic);
   }
@@ -381,6 +421,7 @@ export function resolveScopedWorkspace(snapshot: RepoSnapshot): ScopedWorkspace 
   ownedLeanPaths.sort();
   excludedLeanFiles.sort((a, b) => a.path.localeCompare(b.path));
   inRepoTexPaths.sort();
+  comparatorConfigPaths.sort();
 
   return {
     subdirPrefix,
@@ -394,6 +435,7 @@ export function resolveScopedWorkspace(snapshot: RepoSnapshot): ScopedWorkspace 
     readmePaths,
     licensePaths,
     inRepoTexPaths,
+    comparatorConfigPaths,
     hasBlueprintDir,
     hasChallengeFile,
     hasSolutionFile,

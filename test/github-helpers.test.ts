@@ -113,6 +113,28 @@ describe('Pre-download fetch budget & monorepo subdir suggester', () => {
     expect(plan.pathsToFetch).toContain('paper/main.tex');
     expect(plan.pathsToFetch).not.toContain('references/1008.0200v1/cited.tex');
   });
+
+  it('fetches LICENSE-MIT, comparator.json, and caps Comparator/*.json fan-out', () => {
+    const entries: GitTreeEntry[] = [
+      { path: 'LICENSE-MIT', type: 'blob', sha: '1', size: 100 },
+      { path: 'lean/lean-toolchain', type: 'blob', sha: '2', size: 25 },
+      { path: 'lean/lakefile.toml', type: 'blob', sha: '3', size: 120 },
+      { path: 'lean/comparator.json', type: 'blob', sha: '4', size: 200 },
+      { path: 'lean/Main.lean', type: 'blob', sha: '5', size: 300 },
+      ...Array.from({ length: 30 }, (_, i) => ({
+        path: `lean/Comparator/spec_${i}.json`,
+        type: 'blob' as const,
+        sha: `c${i}`,
+        size: 150,
+      })),
+    ];
+
+    const plan = planTreeFetch(entries);
+    expect(plan.pathsToFetch).toContain('LICENSE-MIT');
+    expect(plan.pathsToFetch).toContain('lean/comparator.json');
+    const fetchedCompJsons = plan.pathsToFetch.filter((p) => p.startsWith('lean/Comparator/'));
+    expect(fetchedCompJsons.length).toBeLessThanOrEqual(20);
+  });
 });
 
 describe('MemoryBlobCache LRU eviction', () => {

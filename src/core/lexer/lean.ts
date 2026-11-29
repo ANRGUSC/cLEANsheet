@@ -224,30 +224,32 @@ export function extractLineSnippet(
  */
 export const LEAN_CODE_PATTERNS = {
   sorry: () => /(?<![A-Za-z0-9_])sorry(?![A-Za-z0-9_])/g,
-  sorry_ax: () => /(?<![A-Za-z0-9_])sorryAx(?![A-Za-z0-9_])/g,
-  admit: () => /(?:(?:^|[;·])\s*|\bby\s+)admit(?=\s*(?:$|[;)]|--))/gm,
+  sorry_ax: () => /(?<![A-Za-z0-9_`])sorryAx(?![A-Za-z0-9_])/g,
+  admit: () => /(?:(?:^|[;·])[ \t]*|\bby[ \t]+)admit(?=[ \t]*(?:$|[;)]|--))/gm,
   custom_axiom: () =>
-    /^\s*(?:@\[[^\]]*\]\s*)*(?:private\s+|protected\s+|noncomputable\s+)?axiom\s+/gm,
+    /^[ \t]*(?:@\[[^\]]*\][ \t]*)*(?:(?:public|private|protected|noncomputable|meta)[ \t]+)*axiom[ \t]+/gm,
   native_decide: () =>
-    /\bnative_decide\b|\bLean\.ofReduceBool\b|\bofReduceNat\b|\bLean\.trustCompiler\b/g,
-  unsafe_or_impl_by: () => /^\s*unsafe\s+|@\[[^\]]*implemented_by\b/gm,
-  eval_cmd: () => /^\s*#eval\b/gm,
-  print_axioms: () => /#print\s+axioms\b/g,
+    /\bnative_decide\b|(?<![A-Za-z0-9_`])(?:Lean\.ofReduceBool|ofReduceNat|Lean\.trustCompiler)(?![A-Za-z0-9_])/g,
+  unsafe_or_impl_by: () =>
+    /^[ \t]*(?:(?:public|private|protected|meta)[ \t]+)*unsafe[ \t]+|@\[[^\]]*implemented_by\b/gm,
+  eval_cmd: () => /^[ \t]*#eval\b/gm,
+  print_axioms: () => /#print[ \t]+axioms\b/g,
   collect_axioms: () => /\bLean\.collectAxioms\b|\bcollectAxioms\b/g,
   metaprog_override: () =>
-    /^\s*(?:local\s+|scoped\s+)?(?:notation|macro|macro_rules|elab|syntax)\b/gm,
-  benign_notation: () => /^\s*(?:local\s+|scoped\s+)notation\b/gm,
+    /^[ \t]*(?:(?:public|private|protected|local|scoped)[ \t]+)*(?:notation|macro|macro_rules|elab|syntax)\b/gm,
+  benign_notation: () => /^[ \t]*(?:(?:local|scoped)[ \t]+)notation\b/gm,
   high_risk_metaprog: () =>
-    /^\s*(?:local\s+|scoped\s+)?(?:macro|macro_rules|elab|syntax)\b|^\s*notation\b/gm,
+    /^[ \t]*(?:(?:public|private|protected|local|scoped)[ \t]+)*(?:macro|macro_rules|elab|syntax)\b|^[ \t]*(?:(?:public|private|protected)[ \t]+)*notation\b/gm,
   blueprint_attr: () => /@\[[^\]]*blueprint\b/g,
-  theorem_decl: () => /^\s*(?:private\s+|protected\s+)?(?:theorem|lemma)\s+/gm,
+  theorem_decl: () =>
+    /^[ \t]*(?:(?:public|private|protected|meta)[ \t]+)*(?:theorem|lemma)[ \t]+/gm,
   def_decl: () =>
-    /^\s*(?:private\s+|protected\s+|noncomputable\s+)?(?:def|structure|inductive|class|abbrev)\s+/gm,
-  mathlib_import: () => /^\s*import\s+Mathlib\b/gm,
+    /^[ \t]*(?:(?:public|private|protected|noncomputable|meta)[ \t]+)*(?:def|structure|inductive|class|abbrev)[ \t]+/gm,
+  mathlib_import: () => /^[ \t]*(?:(?:public|private|meta)[ \t]+)*import[ \t]+Mathlib\b/gm,
   non_vacuity_example: () =>
-    /^\s*example\b(?:(?!:=|\n\s*(?:theorem|lemma|def|structure|inductive|class|abbrev|example|axiom|end|namespace)\b)[\s\S]){0,600}?(?:∃|\bExists\b)/gm,
+    /^[ \t]*example\b(?:(?!:=|\n[ \t]*(?:theorem|lemma|def|structure|inductive|class|abbrev|example|axiom|end|namespace)\b)[\s\S]){0,600}?(?:∃|\bExists\b)/gm,
   non_vacuity_witness_thm: () =>
-    /^\s*(?:private\s+|protected\s+)?(?:theorem|lemma)\s+[A-Za-z0-9_'.]*(?:witness|non_?vacu|satisfiab)[A-Za-z0-9_'.]*(?:(?!:=|\n\s*(?:theorem|lemma|def|structure|inductive|class|abbrev|example|axiom|end|namespace)\b)[\s\S]){0,600}?(?:∃|\bExists\b|\bNonempty\b)/gim,
+    /^[ \t]*(?:(?:public|private|protected)[ \t]+)*(?:theorem|lemma)[ \t]+[A-Za-z0-9_'.]*(?:witness|non_?vacu|satisfiab)[A-Za-z0-9_'.]*(?:(?!:=|\n[ \t]*(?:theorem|lemma|def|structure|inductive|class|abbrev|example|axiom|end|namespace)\b)[\s\S]){0,600}?(?:∃|\bExists\b|\bNonempty\b)/gim,
 } as const;
 
 export function countMatches(text: string, pattern: RegExp): number {
