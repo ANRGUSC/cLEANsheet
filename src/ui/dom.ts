@@ -11,11 +11,26 @@ export interface ElementProps {
   target?: string;
   rel?: string;
   type?: string;
+  name?: string;
+  value?: string;
+  placeholder?: string;
+  accept?: string;
+  htmlFor?: string;
   title?: string;
   ariaLabel?: string;
   role?: string;
+  disabled?: boolean;
+  open?: boolean;
+  autocomplete?: string;
+  spellcheck?: boolean;
   dataset?: Record<string, string>;
   onClick?: (event: MouseEvent) => void;
+  onInput?: (event: Event) => void;
+  onChange?: (event: Event) => void;
+  onSubmit?: (event: SubmitEvent) => void;
+  onDragOver?: (event: DragEvent) => void;
+  onDragLeave?: (event: DragEvent) => void;
+  onDrop?: (event: DragEvent) => void;
 }
 
 /**
@@ -52,17 +67,33 @@ export function h<K extends keyof HTMLElementTagNameMap>(
     if (props.target) el.setAttribute('target', props.target);
     if (props.rel) el.setAttribute('rel', props.rel);
     if (props.type) el.setAttribute('type', props.type);
+    if (props.name) el.setAttribute('name', props.name);
+    if (props.placeholder) el.setAttribute('placeholder', props.placeholder);
+    if (props.accept) el.setAttribute('accept', props.accept);
+    if (props.htmlFor) el.setAttribute('for', props.htmlFor);
     if (props.title) el.title = props.title;
     if (props.ariaLabel) el.setAttribute('aria-label', props.ariaLabel);
     if (props.role) el.setAttribute('role', props.role);
+    if (props.autocomplete) el.setAttribute('autocomplete', props.autocomplete);
+    if (props.spellcheck !== undefined) el.spellcheck = props.spellcheck;
+    if (props.disabled) el.setAttribute('disabled', '');
+    if (props.open) el.setAttribute('open', '');
+    if (props.value !== undefined && 'value' in el) {
+      (el as HTMLInputElement).value = props.value;
+    }
     if (props.dataset) {
       for (const [k, v] of Object.entries(props.dataset)) {
         el.dataset[k] = v;
       }
     }
-    if (props.onClick) {
-      (el as HTMLElement).addEventListener('click', props.onClick);
-    }
+    const base = el as HTMLElement;
+    if (props.onClick) base.addEventListener('click', props.onClick);
+    if (props.onInput) base.addEventListener('input', props.onInput);
+    if (props.onChange) base.addEventListener('change', props.onChange);
+    if (props.onSubmit) base.addEventListener('submit', props.onSubmit as EventListener);
+    if (props.onDragOver) base.addEventListener('dragover', props.onDragOver);
+    if (props.onDragLeave) base.addEventListener('dragleave', props.onDragLeave);
+    if (props.onDrop) base.addEventListener('drop', props.onDrop);
   }
 
   for (const child of children) {
@@ -81,4 +112,50 @@ export function clearNode(node: Element): void {
   while (node.firstChild) {
     node.removeChild(node.firstChild);
   }
+}
+
+export async function copyToClipboard(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fallback below
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+export function downloadTextFile(filename: string, content: string, mimeType: string): void {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function flashButtonLabel(btn: HTMLButtonElement, tempLabel: string, ms = 1800): void {
+  const original = btn.textContent ?? '';
+  btn.textContent = tempLabel;
+  btn.disabled = true;
+  setTimeout(() => {
+    btn.textContent = original;
+    btn.disabled = false;
+  }, ms);
 }
