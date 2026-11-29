@@ -1,0 +1,76 @@
+import type { ScorecardReportV1 } from '../core/types';
+import type { CandidateSubdir } from '../github/budget';
+
+export interface UploadedFilePayload {
+  filename: string;
+  bytes: ArrayBuffer;
+}
+
+export interface ScanGithubRequest {
+  type: 'scan_github';
+  requestId: number;
+  repoInput: string;
+  ref?: string;
+  subdir?: string;
+  companionTexPath?: string;
+  arxivId?: string;
+  pat?: string;
+  workerUrl?: string;
+  allowOverSoftBudget?: boolean;
+  companionTexUpload?: UploadedFilePayload;
+}
+
+export interface ScanLocalZipRequest {
+  type: 'scan_local_zip';
+  requestId: number;
+  archive: UploadedFilePayload;
+  subdir?: string;
+  companionTexPath?: string;
+  companionTexUpload?: UploadedFilePayload;
+}
+
+export interface CancelScanRequest {
+  type: 'cancel';
+  requestId: number;
+}
+
+export type WorkerRequest = ScanGithubRequest | ScanLocalZipRequest | CancelScanRequest;
+
+export interface WorkerProgressEvent {
+  type: 'progress';
+  requestId: number;
+  phase: string;
+  completed: number;
+  total: number;
+  message: string;
+}
+
+export interface WorkerResultEvent {
+  type: 'result';
+  requestId: number;
+  report: ScorecardReportV1;
+  notices: string[];
+}
+
+export interface WorkerBudgetExceededEvent {
+  type: 'budget_exceeded';
+  requestId: number;
+  message: string;
+  ownedLeanCount: number;
+  ownedLeanBytes: number;
+  candidateSubdirs: CandidateSubdir[];
+}
+
+export interface WorkerErrorEvent {
+  type: 'error';
+  requestId: number;
+  code: string;
+  message: string;
+  rateLimitResetEpoch?: number;
+}
+
+export type WorkerResponse =
+  | WorkerProgressEvent
+  | WorkerResultEvent
+  | WorkerBudgetExceededEvent
+  | WorkerErrorEvent;
