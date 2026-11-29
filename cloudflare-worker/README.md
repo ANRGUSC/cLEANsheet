@@ -14,7 +14,7 @@ A zero-logging Cloudflare Worker supporting v1 read-only ingestion and v2 gated 
 - **`POST /verify`**: Enforces all v2 abuse & billing guardrails before dispatching `ANRGUSC/cLEANsheet/.github/workflows/verify.yml`:
   1. **Permanent SHA Dedup Cache:** Returns cached results immediately without consuming quota.
   2. **Authentication:** Accepts a signed cLEANsheet GitHub OAuth session (`Authorization: Bearer cs1.<...>`), a raw GitHub OAuth Bearer token (rejecting accounts `< 30 days` old), or an optional conference/journal reviewer passcode (`X-Reviewer-Passcode`).
-  3. **Daily Quotas:** Enforces per-user (`3`/day) and global (`40`/day) limits, returning structured `429` responses with `fallback: "reviewer-fork"` when capped.
+  3. **Daily Quotas:** Enforces per-user (`10`/UTC day) and global (`100`/UTC day) limits (resets at `00:00 UTC`), returning structured `429` responses with `fallback: "reviewer-fork"` when capped.
   4. **v1 Static Pre-Gate:** Reuses `src/core/` directly inside the Worker to require an official pinned `lean-toolchain`, valid `lakefile.*` with zero escaping `../` paths, zero live soundness bypasses, and `≤ 15,000` owned LoC.
   5. **Workflow Dispatch:** Dispatches `verify.yml` on standard public `ubuntu-latest` runners (`$0/min`).
 - **`POST /verify/record`**: Authenticated callback (`VERIFY_CALLBACK_SECRET`) invoked by `verify.yml` on completion to persist verified `cleansheet-dynamic.v2.json` results permanently into `VERIFY_CACHE`.

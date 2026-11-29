@@ -2,8 +2,8 @@
 
 > **Deterministic, zero-LLM hygiene grader for Lean 4 GitHub repositories**—static soundness & packaging audits, bloat checks, actionable remediation scorecards, and clean-room kernel verification.
 
-- **Live Web App (`v2.0.0`):** <https://anrgusc.github.io/cLEANsheet/> *(live Verified Gold demo: [`electronjoe/lifo-backpressure-lean@94cc56f`](https://anrgusc.github.io/cLEANsheet/?repo=electronjoe%2Flifo-backpressure-lean&ref=94cc56f0efcfa8c83605123613f70c916dc3dd75))*
-- **Current Status:** **`v2.0.0` Live in Production (M0–M5 Complete)** — static hygiene grader with Focused Triage UX (`src/core/`, `src/ui/`), live **v2 Clean-Room Dynamic Verification** (`v2/sandbox/` two-phase offline `--network=none` Docker harness on `ghcr.io/anrgusc/cleansheet-sandbox:v2`, `v2/cli/` combined static+dynamic CLI, Sigstore-attested `.github/workflows/verify.yml`, `ANRGUSC` GitHub App–authenticated Cloudflare Worker with permanent SHA `VERIFY_CACHE` KV, `v2/reviewer-fork/` fallback template, and frontend v2 bridge — verified live end-to-end on `electronjoe/lifo-backpressure-lean@94cc56f`: 19 modules, 122 theorems, 0 non-standard axioms, `cLEANsheet Verified Gold`).
+- **Live Web App (`v2.1.0`):** <https://anrgusc.github.io/cLEANsheet/> *(live Verified Gold demo: [`electronjoe/lifo-backpressure-lean@94cc56f`](https://anrgusc.github.io/cLEANsheet/?repo=electronjoe%2Flifo-backpressure-lean&ref=94cc56f0efcfa8c83605123613f70c916dc3dd75))*
+- **Current Status:** **`v2.1.0` Live in Production (M0–M5 + Guided Two-Tab UX)** — two-stage certification scorecard (**Stage 1: Static Hygiene** with AI-agent fix prompt export → **Stage 2: Clean-Room Kernel Verification** to earn **cLEANsheet Verified Gold**), 1-click zero-scope **Sign in with GitHub** OAuth on our `ANRGUSC` Cloudflare Worker (`10`/user/UTC day, permanent SHA `VERIFY_CACHE` KV), live async progress tracking with reload recovery, inline diagnostic error escalation, expandable paper terminology glossary, `v2/sandbox/` two-phase offline `--network=none` Docker harness (`ghcr.io/anrgusc/cleansheet-sandbox:v2`), `v2/cli/`, Sigstore-attested `.github/workflows/verify.yml`, and `v2/reviewer-fork/` fallback template.
 - **Scientific Basis:** Grounded in **Moeller & Krishnamachari (2026)**, *"Lean Adoption in Engineering Research: A Longitudinal Empirical Study of arXiv Preprints and Formal Proof Artifacts"* ([**Latest Paper PDF**](https://github.com/ANRGUSC/lean-engineering-study/releases/download/papers-latest/lean-adoption-2026.pdf) · companion replication repo: [`ANRGUSC/lean-engineering-study`](https://github.com/ANRGUSC/lean-engineering-study)).
 - **Lab:** Developed by the [Autonomous Networks Research Group (ANRG)](https://anrg.usc.edu/), University of Southern California.
 
@@ -11,7 +11,9 @@
 
 1. Open **<https://anrgusc.github.io/cLEANsheet/>**.
 2. Paste any public Lean 4 GitHub repository URL (e.g. `owner/repo` or `https://github.com/owner/repo/tree/<ref>/<subdir>`) and run the audit—or drop a local OpenReview supplementary `.zip` archive to audit double-blind submissions 100% in-browser with zero network uploads.
-3. Inspect the verdict-first scorecard (`Gold` / `Silver` / `Bronze` — *Static Hygiene*), follow **What to Fix First**, expand triage-sorted `file:line` findings, flag any unexpected score via **Score look wrong? Report an issue**, and share via **Copy Permalink** or **Export ▾** (Shields.io README badge, Markdown summary, `cleansheet-report.v1.json`, or Print/PDF).
+3. Inspect the two-stage scorecard:
+   - **Stage 1 (`1. Static Hygiene`):** Review your verdict (`Gold` / `Silver` / `Bronze` — *Static Hygiene*), follow **What to Fix First** (or click **Copy AI Fix Prompt** to paste exact `file:line` findings, snippets, and templates into an AI coding agent), expand triage-sorted findings, and share via **Copy Permalink** or **Export ▾**.
+   - **Stage 2 (`2. Kernel Verification`):** Once static hygiene is clean, click **Upgrade to Verified Gold →**, sign in with 1-click zero-scope **Sign in with GitHub** (or pick **Your Own GitHub Fork** / **Local Docker CLI**), and run an offline clean-room `lake build` + `Lean.collectAxioms` check with live progress and reload recovery to earn **`cLEANsheet Verified Gold`**.
 
 ### What `cLEANsheet v1` Checks (6 Static Categories)
 
@@ -29,7 +31,7 @@
 - **Clean-Room Sandbox (`v2/sandbox/`):** Two-phase harness (Phase A host cache prep cloning all pinned `lake-manifest.json` revisions + Mathlib `.olean` cache mounted `:ro`; Phase B `--network=none --user=65534:65534 --cap-drop=ALL --read-only` container running `lake build` + `check_axioms.lean`).
 - **Combined CLI (`v2/cli/`):** `npm run build:cli && node dist-cli/cleansheet-cli.mjs verify <repo-dir> --out cleansheet-dynamic.v2.json` reuses `src/core/` directly for static pre-gate + dynamic kernel verification.
 - **Reusable Workflow & Sigstore Attestation (`.github/workflows/verify.yml`):** Runs on `$0/min` public `ubuntu-latest` runners with disk reclaim, `timeout-minutes: 15`, `retention-days: 1`, and `actions/attest-build-provenance@v2`.
-- **Gated Public Pool & Reviewer Fork Fallback:** Extended `cloudflare-worker/` (`POST /verify`, `GET /verify/status/...`, `POST /verify/record`) with GitHub OAuth (`≥ 30d`) / reviewer passcodes, daily quotas (`3`/user, `40`/global), v1 static pre-gate (`≤ 15k` LoC), permanent SHA KV cache, and 1-click fallback to [`v2/reviewer-fork/`](v2/reviewer-fork/README.md).
+- **Gated Public Pool & Reviewer Fork Fallback:** Extended `cloudflare-worker/` (`GET /auth/github/start`, `GET /auth/github/callback`, `POST /verify`, `GET /verify/status/...`, `POST /verify/record`) with 1-click zero-scope GitHub OAuth (`≥ 30d`) / reviewer passcodes, daily quotas (`10`/user, `100`/global per UTC day), v1 static pre-gate (`≤ 15k` LoC), permanent SHA KV cache, and 1-click fallback to [`v2/reviewer-fork/`](v2/reviewer-fork/README.md).
 
 ## Local Development
 
@@ -46,7 +48,7 @@ We maintain the product specification, system architecture, live milestone progr
 
 - **[Product Description](docs/product-description.md):** Empirical grounding in the 12,613-preprint survey, 6-category static grading rubric (`Gold` / `Silver` / `Bronze`), scorecard UX, explicit trust boundaries, and survey back-references.
 - **[Implementation Architecture](docs/architecture.md):** Simple, framework-free static web architecture (`npm` + Vite + TypeScript + Vanilla CSS on GitHub Pages), hybrid GitHub REST + `raw.githubusercontent.com` ingestion, line-preserving Lean 4 & LaTeX lexers, versioned `cleansheet-report.v1.json` contract, and v2 `$0`-compute clean-room verification (edge-gated public runners, Sigstore OIDC anti-spoofing, and Reviewer Fork Runner fallback).
-- **[Implementation Plan & Live Status](docs/implementation-plan.md):** Locked-in design decisions, milestone progress tracker (`M0–M4` done / `v1.1.1` live, `M5` planned), and operational checklist.
+- **[Implementation Plan & Live Status](docs/implementation-plan.md):** Locked-in design decisions, milestone progress tracker (`M0–M5` complete / `v2.1.0` live), and operational checklist.
 - **[Engineering Premortem & Risk Register](docs/premortem.md):** Proactive analysis of high-impact failure modes—false-positive traps (`local notation`, test suites, internal monorepo paths), double-blind OpenReview `.zip` submissions, conference Wi-Fi NAT rate limits, badge laundering, Vanilla DOM XSS & privacy redaction, and v2 runner disk/dependency gotchas—with concrete mitigations folded directly into each milestone.
 
 ## Citation
