@@ -11,9 +11,9 @@
 
 1. Open **<https://anrgusc.github.io/cLEANsheet/>**.
 2. Paste any public Lean 4 GitHub repository URL (e.g. `owner/repo` or `https://github.com/owner/repo/tree/<ref>/<subdir>`) and run the audit—or drop a local OpenReview supplementary `.zip` archive to audit double-blind submissions 100% in-browser with zero network uploads.
-3. Inspect the 6-category static scorecard (`Gold` / `Silver` / `Bronze` — *Static Hygiene*), expand `file:line` findings, follow the prioritized **"Path to a cLEANsheet"** action plan, and export a pinned permalink, Shields.io README badge, Markdown summary, or `cleansheet-report.v1.json`.
+3. Inspect the verdict-first scorecard (`Gold` / `Silver` / `Bronze` — *Static Hygiene*), follow **What to Fix First**, expand triage-sorted `file:line` findings, flag any unexpected score via **Score look wrong? Report an issue**, and share via **Copy Permalink** or **Export ▾** (Shields.io README badge, Markdown summary, `cleansheet-report.v1.json`, or Print/PDF).
 
-### What `v1.0.0` Checks (6 Static Categories)
+### What `cLEANsheet v1` Checks (6 Static Categories)
 
 1. **Soundness & TCB Hygiene:** `sorry`, `sorryAx`, tactic `admit`, custom `axiom`s, `native_decide` / `Lean.ofReduceBool` / `Lean.trustCompiler`, P4 `Challenge`/`Solution` verification, and `#print axioms` / axiom-audit scripts.
 2. **Metaprogramming & Spec Integrity:** `unsafe`, `@[implemented_by]`, top-level `#eval`, macro/elaborator overrides, and P4 spec locks.
@@ -22,7 +22,7 @@
 5. **Scale, Modularity & Proof Bloat:** Paper-owned non-empty LoC (excluding vendored/build/scratch trees), compact spec module isolation, and bloat thresholds (`15k` / `20k` LoC).
 6. **Provenance, Scope & Manuscript Alignment:** README correspondence table, scope/limitations notes, `LICENSE`, AI-disclosure signals, and optional in-repo / local `.tex` (or `.tar.gz`) theorem & blueprint alignment.
 
-> **Trust Boundary (`v1.0.0`):** `cLEANsheet v1` performs deterministic static analysis only and does **not** run `lake build` or invoke the Lean 4 kernel. Passing all static checks awards `cLEANsheet Static Gold`, not kernel-verified execution. Dynamic clean-room verification (`cLEANsheet Verified Gold`) is planned for M5 (v2).
+> **Trust Boundary (`v1`):** `cLEANsheet v1` performs deterministic static analysis only and does **not** run `lake build` or invoke the Lean 4 kernel. Passing all static checks awards `cLEANsheet Static Gold`, not kernel-verified execution. Dynamic clean-room verification (`cLEANsheet Verified Gold`) is planned for M5 (v2).
 
 ## Local Development
 
@@ -39,7 +39,7 @@ We maintain the product specification, system architecture, live milestone progr
 
 - **[Product Description](docs/product-description.md):** Empirical grounding in the 12,613-preprint survey, 6-category static grading rubric (`Gold` / `Silver` / `Bronze`), scorecard UX, explicit trust boundaries, and survey back-references.
 - **[Implementation Architecture](docs/architecture.md):** Simple, framework-free static web architecture (`npm` + Vite + TypeScript + Vanilla CSS on GitHub Pages), hybrid GitHub REST + `raw.githubusercontent.com` ingestion, line-preserving Lean 4 & LaTeX lexers, versioned `cleansheet-report.v1.json` contract, and v2 `$0`-compute clean-room verification (edge-gated public runners, Sigstore OIDC anti-spoofing, and Reviewer Fork Runner fallback).
-- **[Implementation Plan & Live Status](docs/implementation-plan.md):** Locked-in design decisions, milestone progress tracker (`M0–M4` done / `v1.0.0` live, `M5` planned), and operational checklist.
+- **[Implementation Plan & Live Status](docs/implementation-plan.md):** Locked-in design decisions, milestone progress tracker (`M0–M4` done / `v1.1.1` live, `M5` planned), and operational checklist.
 - **[Engineering Premortem & Risk Register](docs/premortem.md):** Proactive analysis of high-impact failure modes—false-positive traps (`local notation`, test suites, internal monorepo paths), double-blind OpenReview `.zip` submissions, conference Wi-Fi NAT rate limits, badge laundering, Vanilla DOM XSS & privacy redaction, and v2 runner disk/dependency gotchas—with concrete mitigations folded directly into each milestone.
 
 ## Citation

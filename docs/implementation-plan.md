@@ -1,9 +1,9 @@
 # cLEANsheet — Implementation Plan
 
-> **Status:** `v1.0.0` Released — M0–M4 Complete; M5 (v2 Dynamic Clean-Room Verification) Planned  
+> **Status:** `v1.1.1` Live — M0–M4 Complete (with Playwright E2E & Focused Triage UX); M5 (v2 Dynamic Clean-Room Verification) Planned  
 > **Companion Docs:** [Product Description](./product-description.md) · [Implementation Architecture](./architecture.md) · [Engineering Premortem](./premortem.md)  
 > **Reference Study Repo:** [`ANRGUSC/lean-engineering-study`](https://github.com/ANRGUSC/lean-engineering-study)  
-> **Live Deployment (`v1.0.0`):** `https://anrgusc.github.io/cLEANsheet/`
+> **Live Deployment (`v1.1.1`):** `https://anrgusc.github.io/cLEANsheet/`
 
 ### Milestone Progress
 
@@ -12,8 +12,9 @@
 | **M0** | **Done** | Repo bootstrap, ESLint purity/XSS guards, GitHub Pages live (`bb3e359`) + ANRG USC branding (`e7a7140`) |
 | **M1** | **Done** | Pure `src/core/` engine, survey parity suite, rubric, remediation, exporters & 9 golden fixtures (`2bcfc47`..`a6a0160`) |
 | **M2** | **Done** | Hybrid GitHub fetcher, double-blind `.zip` loader, tar/arXiv extractor, Cloudflare Worker code & tests (`602a006`..`cb46921`; Cloudflare live deploy postponed until creds provided) |
-| **M3** | **Done** | Off-thread Module Web Worker, interactive Vanilla TS scorecard UI, action plan, export bar, subdir picker, collapsible Scope & Limitations panel, XSS DOM tests (`515ba21`..`405ea81`) |
-| **M4** | **Done** | Live benchmark validation against `ANRGUSC/lean-engineering-study` repos, scanner hardening & regression fixtures (`395292e`, `6f685a5`; 9 test files, 55/55 passing), `v1.0.0` docs & release tag |
+| **M3** | **Done** | Off-thread Module Web Worker, interactive Vanilla TS scorecard UI, action plan, export controls, subdir picker, collapsible Scope & Limitations panel, XSS DOM tests (`515ba21`..`405ea81`) + Playwright Chromium E2E suite in CI (`828246c`; 8/8 passing) |
+| **M4** | **Done** | Live benchmark validation against `ANRGUSC/lean-engineering-study` repos, scanner hardening & regression fixtures (`395292e`, `6f685a5`; 9 test files, 55/55 passing), `v1.0.0` launch (`c7648a2`) |
+| **v1.1 UX Polish** | **Done** | Focused Triage UX redesign (`d92b674`, `v1.1.0` — merged top bar, collapsed options on permalinks, verdict-first hero with inline `Export ▾` menu & 1-line summary, triage-sorted categories) + prominent verdict/category issue-reporting links (`5ac5533`..`cdfbc08`, `v1.1.1`) |
 | **M5 (v2)** | Pending | Clean-room CLI, gated public runner pool & Reviewer Fork fallback |
 
 ---
