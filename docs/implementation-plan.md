@@ -12,7 +12,7 @@
 | **M0** | **Done** | Repo bootstrap, ESLint purity/XSS guards, GitHub Pages live (`bb3e359`) + ANRG USC branding (`e7a7140`) |
 | **M1** | **Done** | Pure `src/core/` engine, survey parity suite, rubric, remediation, exporters & 9 golden fixtures (`2bcfc47`..`a6a0160`) |
 | **M2** | **Done** | Hybrid GitHub fetcher, double-blind `.zip` loader, tar/arXiv extractor, Cloudflare Worker code & tests (`602a006`..`cb46921`; Cloudflare live deploy postponed until creds provided) |
-| **M3** | **Done** | Off-thread Module Web Worker, interactive Vanilla TS scorecard UI, action plan, export bar, subdir picker, XSS DOM tests (`515ba21`, `ce6f002`) |
+| **M3** | **Done** | Off-thread Module Web Worker, interactive Vanilla TS scorecard UI, action plan, export bar, subdir picker, collapsible Scope & Limitations panel, XSS DOM tests (`515ba21`..`405ea81`; 9 test files, 43/43 passing) |
 | **M4** | Next | Live benchmark validation against `ANRGUSC/lean-engineering-study` repos & `v1.0.0` |
 | **M5 (v2)** | Pending | Clean-room CLI, gated public runner pool & Reviewer Fork fallback |
 
