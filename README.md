@@ -2,8 +2,8 @@
 
 > **Deterministic, zero-LLM hygiene grader for Lean 4 GitHub repositories**—static soundness & packaging audits, bloat checks, actionable remediation scorecards, and clean-room kernel verification.
 
-- **Live Web App (`v1.1.0`):** <https://anrgusc.github.io/cLEANsheet/>
-- **Current Status:** **`v1.1.0` Released (M0–M4 Complete)** — live interactive static grader with Focused Triage UX, validated against real repositories from `ANRGUSC/lean-engineering-study` (55/55 unit & parity tests + 8/8 Playwright Chromium E2E tests passing); **M5 (v2 dynamic clean-room verification)** planned next.
+- **Live Web App (`v1.1.1`):** <https://anrgusc.github.io/cLEANsheet/>
+- **Current Status:** **`v1.1.1` Released (M0–M4 Complete)** — live interactive static grader with Focused Triage UX, validated against real repositories from `ANRGUSC/lean-engineering-study` (55/55 unit & parity tests + 8/8 Playwright Chromium E2E tests passing); **M5 (v2 dynamic clean-room verification)** planned next.
 - **Scientific Basis:** Grounded in **Moeller & Krishnamachari (2026)**, *"How Are Engineering Papers Adopting Lean? A Longitudinal Empirical Study of arXiv Preprints, Authoring Paradigms, Kernel Reproducibility, and Semantic Fidelity"* (arXiv ID TBD; companion study repository: [`ANRGUSC/lean-engineering-study`](https://github.com/ANRGUSC/lean-engineering-study)).
 - **Lab:** Developed by the [Autonomous Networks Research Group (ANRG)](https://anrg.usc.edu/), University of Southern California.
 

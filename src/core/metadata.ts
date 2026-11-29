@@ -1,7 +1,7 @@
 export const TOOL_META = {
   name: 'cLEANsheet',
   tagline: 'Deterministic, zero-LLM hygiene grader for Lean 4 GitHub repositories',
-  version: '1.1.0',
+  version: '1.1.1',
   schemaVersion: 'cleansheet-report.v1' as const,
   rubricVersion: '1.0.0' as const,
   repoOwner: 'ANRGUSC',
