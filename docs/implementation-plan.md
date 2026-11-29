@@ -1,6 +1,6 @@
 # cLEANsheet — Implementation Plan
 
-> **Status:** In Progress — M0, M1, M2 Complete; Executing M3  
+> **Status:** In Progress — M0, M1, M2, M3 Complete; Ready for M4 Benchmark Validation  
 > **Companion Docs:** [Product Description](./product-description.md) · [Implementation Architecture](./architecture.md) · [Engineering Premortem](./premortem.md)  
 > **Reference Study Repo:** [`ANRGUSC/lean-engineering-study`](https://github.com/ANRGUSC/lean-engineering-study)  
 > **Live Deployment (v1):** `https://anrgusc.github.io/cLEANsheet/`
@@ -12,8 +12,8 @@
 | **M0** | **Done** | Repo bootstrap, ESLint purity/XSS guards, GitHub Pages live (`bb3e359`) + ANRG USC branding (`e7a7140`) |
 | **M1** | **Done** | Pure `src/core/` engine, survey parity suite, rubric, remediation, exporters & 9 golden fixtures (`2bcfc47`..`a6a0160`) |
 | **M2** | **Done** | Hybrid GitHub fetcher, double-blind `.zip` loader, tar/arXiv extractor, Cloudflare Worker code & tests (`602a006`..`cb46921`; Cloudflare live deploy postponed until creds provided) |
-| **M3** | **In Progress** | Interactive Vanilla TS scorecard UI + Web Worker |
-| **M4** | Pending | Live benchmark validation against `ANRGUSC/lean-engineering-study` repos & `v1.0.0` |
+| **M3** | **Done** | Off-thread Module Web Worker, interactive Vanilla TS scorecard UI, action plan, export bar, subdir picker, XSS DOM tests (`515ba21`, `ce6f002`) |
+| **M4** | Next | Live benchmark validation against `ANRGUSC/lean-engineering-study` repos & `v1.0.0` |
 | **M5 (v2)** | Pending | Clean-room CLI, gated public runner pool & Reviewer Fork fallback |
 
 ---

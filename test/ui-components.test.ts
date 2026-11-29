@@ -1,0 +1,92 @@
+// @vitest-environment happy-dom
+import { describe, expect, it, vi } from 'vitest';
+import { analyzeSnapshot, type RepoSnapshot } from '../src/core';
+import { safeHref } from '../src/ui/dom';
+import { renderActionPlan } from '../src/ui/components/action-plan';
+import { renderExportBar } from '../src/ui/components/export-bar';
+import { renderScorecard } from '../src/ui/components/scorecard';
+import { renderSubdirPicker } from '../src/ui/components/subdir-picker';
+
+const SHA_A = '1111111111111111111111111111111111111111';
+const SHA_B = '2222222222222222222222222222222222222222';
+
+describe('UI components & XSS safety (happy-dom)', () => {
+  it('blocks javascript: and data: URLs in safeHref', () => {
+    expect(safeHref('https://github.com/ANRGUSC/cLEANsheet')).toBe(
+      'https://github.com/ANRGUSC/cLEANsheet',
+    );
+    expect(safeHref('/cLEANsheet/anrg-logo.png')).toBe('/cLEANsheet/anrg-logo.png');
+    expect(safeHref('javascript:alert(1)')).toBe('#');
+    expect(safeHref('data:text/html,<script>alert(1)</script>')).toBe('#');
+  });
+
+  it('escapes malicious HTML/XSS payloads in Lean snippets and renders scorecard, action plan, and export bar', () => {
+    const snap: RepoSnapshot = {
+      sourceKind: 'github-public',
+      owner: 'evil',
+      repo: 'xss-test',
+      commitSha: SHA_A,
+      defaultBranch: 'main',
+      defaultBranchHeadSha: SHA_B,
+      allPaths: ['Main.lean'],
+      files: {
+        'Main.lean': 'theorem x : True := by sorry -- <img src=x onerror=alert(1)>\n',
+      },
+    };
+    const report = analyzeSnapshot(snap, '2026-11-28T00:00:00.000Z');
+    const onLatest = vi.fn();
+
+    const scorecardEl = renderScorecard(report, { onAuditLatestHead: onLatest });
+    // Malicious <img> must NEVER be parsed into an actual DOM element
+    expect(scorecardEl.querySelector('img')).toBeNull();
+    expect(scorecardEl.textContent).toContain('<img src=x onerror=alert(1)>');
+    expect(scorecardEl.textContent).toContain('cLEANsheet Static Bronze');
+    expect(scorecardEl.querySelectorAll('.cat-row')).toHaveLength(6);
+
+    // Stale-HEAD button triggers callback
+    const latestBtn = Array.from(scorecardEl.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Audit latest main'),
+    );
+    expect(latestBtn).toBeDefined();
+    latestBtn!.click();
+    expect(onLatest).toHaveBeenCalledWith('main');
+
+    // Action plan renders P0 templates with copy buttons
+    const planEl = renderActionPlan(report.remediation);
+    expect(planEl.querySelectorAll('.action-item').length).toBeGreaterThanOrEqual(3);
+    expect(planEl.textContent).toContain('lean-toolchain');
+
+    // Export bar includes permalink, badge, JSON, Markdown, and pre-filled GitHub Issue link
+    const exportEl = renderExportBar(report);
+    const issueAnchor = exportEl.querySelector('a[href*="ANRGUSC/cLEANsheet/issues/new"]');
+    expect(issueAnchor).not.toBeNull();
+  });
+
+  it('invokes callbacks cleanly in SubdirPicker', () => {
+    const onPick = vi.fn();
+    const onForce = vi.fn();
+    const el = renderSubdirPicker(
+      {
+        message: 'Too many files',
+        ownedLeanCount: 450,
+        ownedLeanBytes: 5_000_000,
+        candidateSubdirs: [
+          {
+            subdir: 'papers/foo',
+            leanFileCount: 40,
+            totalBytes: 200_000,
+            hasLakefile: true,
+            hasLeanToolchain: true,
+          },
+        ],
+      },
+      onPick,
+      onForce,
+    );
+
+    const optBtn = el.querySelector<HTMLButtonElement>('.subdir-option');
+    expect(optBtn).not.toBeNull();
+    optBtn!.click();
+    expect(onPick).toHaveBeenCalledWith('papers/foo');
+  });
+});
