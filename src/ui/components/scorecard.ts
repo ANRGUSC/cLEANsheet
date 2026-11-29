@@ -200,6 +200,7 @@ export function renderVerdictCard(
   const targetTitle = isLocal
     ? `Local archive: ${target.repo}`
     : `${target.owner}/${target.repo}@${shortSha}`;
+  const reportIssueUrl = buildIssueReportUrl({ report });
 
   return h(
     'section',
@@ -342,7 +343,22 @@ export function renderVerdictCard(
           'Read limitations →',
         ),
       ),
-      h('span', { className: 'timestamp-label' }, `Audited ${new Date(report.generatedAt).toLocaleString()}`),
+      h(
+        'div',
+        { className: 'trust-line-right' },
+        h(
+          'a',
+          {
+            className: 'verdict-report-link',
+            href: reportIssueUrl,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+            title: 'Pre-fills this scorecard summary into a GitHub issue on ANRGUSC/cLEANsheet',
+          },
+          'Score look wrong? Report an issue ↗',
+        ),
+        h('span', { className: 'timestamp-label' }, `Audited ${new Date(report.generatedAt).toLocaleString()}`),
+      ),
     ),
   );
 }
@@ -355,11 +371,27 @@ export function renderCategoryMatrix(report: ScorecardReportV1): HTMLElement {
   const rank = (s: CategoryVerdict['status']): number =>
     s === 'Fail' ? 0 : s === 'Warn' ? 1 : 2;
   const ordered = [...report.categories].sort((a, b) => rank(a.status) - rank(b.status) || a.id - b.id);
+  const reportIssueUrl = buildIssueReportUrl({ report });
 
   return h(
     'section',
     { className: 'card', ariaLabel: 'Six-Category Grading Matrix' },
-    h('h2', null, 'Category Breakdown'),
+    h(
+      'div',
+      { className: 'section-head-row' },
+      h('h2', null, 'Category Breakdown'),
+      h(
+        'a',
+        {
+          className: 'category-report-link',
+          href: reportIssueUrl,
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          title: 'Report a misclassified category or false positive on GitHub',
+        },
+        'Spot a false positive? Report it ↗',
+      ),
+    ),
     h(
       'div',
       { className: 'cat-matrix' },

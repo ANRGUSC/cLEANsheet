@@ -461,7 +461,12 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
     await expect(page.locator('.tier-gold')).toHaveText('cLEANsheet Static Gold');
     await expect(page.locator('.target-link')).toHaveText('Local archive: blind-submission.zip');
 
-    // Privacy check: GitHub issue link inside Export menu redacts local archive name
+    // Privacy check: visible verdict report link & Export menu link both redact local archive name
+    const verdictBugHref = await page.locator('.verdict-report-link').getAttribute('href');
+    expect(verdictBugHref).toBeTruthy();
+    expect(verdictBugHref).not.toContain('blind-submission');
+    expect(verdictBugHref).toContain('redacted');
+
     await page.locator('.export-trigger').click();
     const bugHref = await page.locator('.export-menu-link').getAttribute('href');
     expect(bugHref).toBeTruthy();
