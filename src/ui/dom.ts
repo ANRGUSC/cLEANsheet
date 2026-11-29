@@ -18,6 +18,9 @@ export interface ElementProps {
   htmlFor?: string;
   title?: string;
   ariaLabel?: string;
+  ariaHidden?: string;
+  ariaSelected?: string;
+  ariaExpanded?: string;
   role?: string;
   disabled?: boolean;
   open?: boolean;
@@ -73,6 +76,9 @@ export function h<K extends keyof HTMLElementTagNameMap>(
     if (props.htmlFor) el.setAttribute('for', props.htmlFor);
     if (props.title) el.title = props.title;
     if (props.ariaLabel) el.setAttribute('aria-label', props.ariaLabel);
+    if (props.ariaHidden !== undefined) el.setAttribute('aria-hidden', props.ariaHidden);
+    if (props.ariaSelected !== undefined) el.setAttribute('aria-selected', props.ariaSelected);
+    if (props.ariaExpanded !== undefined) el.setAttribute('aria-expanded', props.ariaExpanded);
     if (props.role) el.setAttribute('role', props.role);
     if (props.autocomplete) el.setAttribute('autocomplete', props.autocomplete);
     if (props.spellcheck !== undefined) el.spellcheck = props.spellcheck;

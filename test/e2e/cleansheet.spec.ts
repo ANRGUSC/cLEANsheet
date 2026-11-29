@@ -520,6 +520,9 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
     await expect(page.locator('.verdict-headline')).toContainText(
       'Clean-room Lean 4 kernel build & axiom audit verified (14 theorems',
     );
+    // Tab 1 shows Verified Gold handoff, and Tab 2 shows full Sigstore OIDC proof
+    await expect(page.locator('#tab-kernel-verification')).toContainText('✓ Verified');
+    await page.locator('#tab-kernel-verification').click();
     await expect(page.locator('#dynamic-result-summary')).toContainText('Verified Gold (Sigstore OIDC)');
     expect(net.githubApiCalls.length).toBeLessThanOrEqual(3);
 
@@ -533,7 +536,7 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
     expect(errors).toEqual([]);
   });
 
-  test('10. v2 Dynamic verification ladder: local JSON upload stays Self-Reported, and 429 cap falls back to Reviewer Fork', async ({
+  test('10. Option C two-tab Kernel Verification: OR accordion, Self-Reported JSON upload, and 429 fallback to Reviewer Fork', async ({
     context,
     page,
   }) => {
@@ -556,10 +559,14 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
     await page.goto('./?repo=example-lab/gold-paper&ref=main');
     await expect(page.locator('.tier-gold')).toHaveText('cLEANsheet Static Gold');
 
-    // Expand v2 dynamic verification panel
-    await page.locator('#dynamic-verification-panel summary').click();
+    // Switch to Tab 2 (2. Kernel Verification)
+    await page.locator('#tab-kernel-verification').click();
+    await expect(page.locator('#dynamic-verification-panel')).toContainText(
+      'Choose ONE Way to Run Verification',
+    );
 
-    // 10A: Upload local cleansheet-dynamic.v2.json -> displays Self-Reported Dynamic Result (never Verified Gold!)
+    // 10A: Select Local Docker CLI option and upload cleansheet-dynamic.v2.json -> stays Self-Reported
+    await page.locator('#local-cli-section .acc-head').click();
     const localDynamicJson = JSON.stringify({
       schemaVersion: 'cleansheet-dynamic.v2',
       verifierVersion: '2.0.0',
@@ -594,20 +601,121 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
     await expect(page.locator('.banner-badges')).toContainText('Self-Reported Dynamic Result');
     await expect(page.locator('#dynamic-result-summary')).toContainText('Clean (8 theorems)');
 
-    // 10B: Click shared pool verify -> hits 429 cap -> highlights Reviewer Fork fallback -> dispatch succeeds
+    // 10B: Shared Cloud Verifier shows 1-click Sign in with GitHub + privacy explanation + quiet Reviewer Passcode disclosure
+    await page.locator('#shared-cloud-section .acc-head').click();
+    await expect(page.locator('#github-signin-btn')).toHaveText('Sign in with GitHub');
+    await expect(page.locator('.oauth-privacy-box')).toContainText('abuse mitigation');
+    await expect(page.locator('.oauth-privacy-box')).toContainText('zero repository scopes');
+
+    // Expand quiet reviewer passcode link -> hit 429 cap -> auto-selects & highlights Reviewer Fork -> dispatch succeeds & enters live progress
+    await page.locator('#reviewer-passcode-disclosure summary').click();
     await page.locator('#verify-passcode-input').fill('CONF-2026');
-    await page.locator('#dispatch-public-pool-btn').click();
+    await page.locator('#dispatch-passcode-btn').click();
     await expect(page.locator('#reviewer-fork-section')).toHaveClass(/dynamic-option-highlight/);
+    await expect(page.locator('#reviewer-fork-section')).toHaveClass(/is-selected/);
 
     await page.locator('#reviewer-fork-repo-input').fill('reviewer-alice/cleansheet-runner');
     await page.locator('#reviewer-fork-pat-input').fill('ghp_reviewer_token');
     await page.locator('#dispatch-reviewer-fork-btn').click();
+    await expect(page.locator('#dynamic-inflight-card')).toBeVisible();
     await expect(page.locator('#dynamic-verification-panel')).toContainText(
       'Dispatched clean-room verification on reviewer-alice/cleansheet-runner',
     );
 
+    // Dismiss in-flight Reviewer Fork watch so we can verify OAuth redirect recovery cleanly
+    await page.getByRole('button', { name: 'Try Another Method' }).click();
+    await expect(page.locator('#dynamic-inflight-card')).toHaveCount(0);
+
+    // 10C: Simulated OAuth redirect callback hash signs the user in and reveals 1-click Start Clean-Room Build
+    const authPayload = encodeURIComponent(
+      JSON.stringify({
+        sessionToken: 'cs1.mockpayload.mocksig',
+        login: 'octo-reviewer',
+        expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      }),
+    );
+    await page.goto(`./?repo=example-lab/gold-paper&ref=main#cs_auth=${authPayload}`);
+    await expect(page.locator('#github-oauth-signed-in')).toContainText('@octo-reviewer');
+    await expect(page.locator('#dispatch-public-pool-btn')).toHaveText('Start Clean-Room Build');
+    // Hash fragment is stripped immediately from URL for cleanliness
+    await expect.poll(() => new URL(page.url()).hash).toBe('');
+
     expect(net.unauthorizedExternalCalls).toEqual([]);
     // Ignore Chromium's expected network log for the intentionally mocked 429 quota response
     expect(errors.filter((e) => !e.includes('status of 429'))).toEqual([]);
+  });
+
+  test('11. Async reload recovery resumes queued clean-room runs & Bronze blockers copy AI fix prompts', async ({
+    context,
+    page,
+  }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+
+    // 11A: Worker reports status='queued' -> page load recovers live progress card & polling
+    const netQueued = await installMockNetwork(context, {
+      repos: [GOLD_REPO],
+      worker: {
+        verifyStatus: {
+          [`example-lab/gold-paper@${GOLD_SHA_NEW}`]: {
+            status: 'queued',
+            cached: false,
+            queuedAt: new Date(Date.now() - 40_000).toISOString(),
+            actionsUrl: 'https://github.com/ANRGUSC/cLEANsheet/actions/runs/55555',
+          },
+        },
+      },
+    });
+    const errors = attachPageErrorGuard(page);
+
+    await page.goto('./?repo=example-lab/gold-paper&ref=main');
+    await expect(page.locator('.tier-gold')).toHaveText('cLEANsheet Static Gold');
+    // Tab 2 pill shows live running indicator & Tab 1 handoff reflects resumed state
+    await expect(page.locator('#tab-kernel-verification .live-dot')).toBeVisible();
+    await expect(page.locator('.handoff-card')).toContainText('Resumed after reload');
+
+    await page.locator('#tab-kernel-verification').click();
+    await expect(page.locator('#dynamic-inflight-card')).toContainText(
+      'Session recovered after reload',
+    );
+    await expect(page.locator('#dynamic-inflight-card')).toContainText('Safe to switch tabs, reload');
+
+    expect(netQueued.unauthorizedExternalCalls).toEqual([]);
+
+    // 11B: Bronze repo with sorry surfaces Copy AI Fix Prompt with file:line & code snippet
+    const browser = context.browser()!;
+    const bronzeCtx = await browser.newContext();
+    await bronzeCtx.grantPermissions(['clipboard-read', 'clipboard-write']);
+    const bronzePage = await bronzeCtx.newPage();
+    const bronzeErrors = attachPageErrorGuard(bronzePage);
+
+    const bronzeSha = 'f'.repeat(40);
+    const bronzeRepo: MockRepoSpec = {
+      owner: 'alice-lab',
+      repo: 'draft-lean',
+      defaultBranch: 'main',
+      refs: { main: bronzeSha },
+      commits: {
+        [bronzeSha]: {
+          'Main.lean': 'theorem draft_claim : 1 + 1 = 2 := by\n  sorry\n',
+        },
+      },
+    };
+    const netBronze = await installMockNetwork(bronzeCtx, { repos: [bronzeRepo] });
+
+    await bronzePage.goto('http://127.0.0.1:4173/cLEANsheet/?repo=alice-lab/draft-lean&ref=main');
+    await expect(bronzePage.locator('.tier-bronze')).toHaveText('cLEANsheet Static Bronze');
+    await bronzePage.locator('.copy-ai-all-btn').click();
+    await expect(bronzePage.locator('.copy-ai-all-btn')).toHaveText('AI Prompt Copied!');
+
+    const copiedPrompt = await bronzePage.evaluate(() => navigator.clipboard.readText());
+    expect(copiedPrompt).toContain('alice-lab/draft-lean@fffffff');
+    expect(copiedPrompt).toContain('`Main.lean:2`');
+    expect(copiedPrompt).toContain('sorry_in_library');
+    expect(copiedPrompt).toContain('lake build');
+
+    expect(netBronze.unauthorizedExternalCalls).toEqual([]);
+    expect(bronzeErrors).toEqual([]);
+    await bronzeCtx.close();
+    expect(errors).toEqual([]);
   });
 });

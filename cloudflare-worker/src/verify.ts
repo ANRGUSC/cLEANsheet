@@ -16,6 +16,11 @@ import {
   resolveReadOnlyGitHubToken,
   type GitHubAppEnv,
 } from './github-app';
+import {
+  isGitHubOAuthConfigured,
+  verifySessionToken,
+  type GitHubOAuthEnv,
+} from './oauth';
 
 export interface WorkerKvStore {
   get(key: string): Promise<string | null>;
@@ -23,7 +28,7 @@ export interface WorkerKvStore {
   delete?(key: string): Promise<void>;
 }
 
-export interface VerifyEnv extends GitHubAppEnv {
+export interface VerifyEnv extends GitHubAppEnv, GitHubOAuthEnv {
   /** Target verifier repository (defaults to `ANRGUSC/cLEANsheet`). */
   VERIFY_DISPATCH_REPO?: string;
   /** Target workflow ref for dispatch (defaults to `main`). */
@@ -145,7 +150,7 @@ async function authenticateVerifierRequest(
     return { ok: true, actorKey: passcodeActor, authKind: 'reviewer-passcode' };
   }
 
-  // 2. GitHub OAuth Bearer token (rejects accounts younger than MIN_GITHUB_ACCOUNT_AGE_DAYS)
+  // 2. Signed cLEANsheet GitHub OAuth session token (`cs1.<payload>.<sig>`) or raw GitHub Bearer token
   const authHeader = request.headers.get('Authorization') ?? '';
   const bearerMatch = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
   if (!bearerMatch?.[1]) {
@@ -154,12 +159,29 @@ async function authenticateVerifierRequest(
       status: 401,
       code: 'AUTH_REQUIRED',
       error:
-        'Provide a GitHub OAuth token (Authorization: Bearer ...) or a conference/journal reviewer passcode to dispatch on the shared pool.',
+        'Sign in with GitHub (or enter a conference reviewer passcode) to run verification on the shared cloud pool.',
       fallback: 'reviewer-fork',
     };
   }
 
   const token = bearerMatch[1].trim();
+  if (token.startsWith('cs1.')) {
+    const session = await verifySessionToken(token, env, now);
+    if (!session) {
+      return {
+        ok: false,
+        status: 401,
+        code: 'SESSION_EXPIRED',
+        error: 'Your GitHub sign-in session expired or is invalid. Please click "Sign in with GitHub" again.',
+        fallback: 'reviewer-fork',
+      };
+    }
+    return {
+      ok: true,
+      actorKey: `gh:${session.sub}`,
+      authKind: 'github-oauth',
+    };
+  }
   const userRes = await fetchFn('https://api.github.com/user', {
     headers: {
       Accept: 'application/vnd.github+json',
@@ -455,6 +477,7 @@ export async function handleVerifyStatusEndpoint(
       cached: false,
       cacheKey,
       poolConfigured,
+      oauthConfigured: isGitHubOAuthConfigured(env),
     },
     200,
     corsOrigin,

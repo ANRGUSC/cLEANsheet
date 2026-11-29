@@ -8,6 +8,7 @@ import {
   ScanError,
 } from '../github';
 import type {
+  PendingDynamicJobInfo,
   ScanGithubRequest,
   ScanLocalZipRequest,
   WorkerRequest,
@@ -94,7 +95,8 @@ async function handleGithubScan(req: ScanGithubRequest, controller: AbortControl
     }
   }
 
-  // Auto-detect permanently cached v2 dynamic verification from Cloudflare Worker (0 GitHub API calls)
+  // Auto-detect permanently cached or in-flight v2 dynamic verification from Cloudflare Worker (0 GitHub API calls)
+  let pendingDynamicJob: PendingDynamicJobInfo | undefined;
   if (req.workerUrl && snapshot.sourceKind === 'github-public') {
     const dynStatus = await fetchWorkerDynamicStatus({
       workerUrl: req.workerUrl,
@@ -106,6 +108,12 @@ async function handleGithubScan(req: ScanGithubRequest, controller: AbortControl
     });
     if (dynStatus.status === 'cached' && dynStatus.attestation) {
       snapshot.dynamicAttestation = dynStatus.attestation;
+    } else if (dynStatus.status === 'queued') {
+      pendingDynamicJob = {
+        source: 'worker-pool',
+        queuedAt: dynStatus.queuedAt,
+        actionsUrl: dynStatus.actionsUrl,
+      };
     }
   }
 
@@ -124,6 +132,7 @@ async function handleGithubScan(req: ScanGithubRequest, controller: AbortControl
     requestId: req.requestId,
     report,
     notices,
+    pendingDynamicJob,
   });
 }
 

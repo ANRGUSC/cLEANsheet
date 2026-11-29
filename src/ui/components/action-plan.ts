@@ -1,4 +1,5 @@
-import type { RemediationItem } from '../../core/types';
+import { buildAgentFixPrompt } from '../../core/export';
+import type { RemediationItem, ScorecardReportV1 } from '../../core/types';
 import { copyToClipboard, flashButtonLabel, h } from '../dom';
 
 function priorityLabel(p: RemediationItem['priority']): string {
@@ -7,7 +8,20 @@ function priorityLabel(p: RemediationItem['priority']): string {
   return 'P2 · Polish';
 }
 
-export function renderActionPlan(items: RemediationItem[]): HTMLElement {
+function isReport(input: ScorecardReportV1 | RemediationItem[]): input is ScorecardReportV1 {
+  return !Array.isArray(input);
+}
+
+/**
+ * Renders the priority-ordered "What to Fix First" remediation list.
+ * When given the full `ScorecardReportV1`, surfaces a compact `Copy AI Fix Prompt`
+ * button in the header and a `Copy for AI` button on each item so authors can paste
+ * exact file:line findings, snippets, and templates directly into an AI coding agent.
+ */
+export function renderActionPlan(input: ScorecardReportV1 | RemediationItem[]): HTMLElement {
+  const report = isReport(input) ? input : undefined;
+  const items = isReport(input) ? input.remediation : input;
+
   if (items.length === 0) {
     return h(
       'section',
@@ -24,23 +38,47 @@ export function renderActionPlan(items: RemediationItem[]): HTMLElement {
   const p0Count = items.filter((i) => i.priority === 'P0').length;
   const p1Count = items.filter((i) => i.priority === 'P1').length;
 
+  let copyAllBtn: HTMLButtonElement | null = null;
+  if (report) {
+    copyAllBtn = h(
+      'button',
+      {
+        className: 'btn btn-small btn-secondary copy-ai-all-btn',
+        type: 'button',
+        title: 'Copy all static findings, file:line locations, and code snippets as an AI-agent fix prompt',
+        onClick: async () => {
+          const prompt = buildAgentFixPrompt(report);
+          if (copyAllBtn && (await copyToClipboard(prompt))) {
+            flashButtonLabel(copyAllBtn, 'AI Prompt Copied!');
+          }
+        },
+      },
+      p0Count > 0 ? 'Copy AI Fix Prompt (All)' : 'Copy AI Fix Prompt',
+    );
+  }
+
   return h(
     'section',
     { className: 'card action-card', ariaLabel: 'Path to a cLEANsheet' },
     h(
       'div',
       { className: 'section-head-row' },
-      h('h2', null, 'What to Fix First'),
       h(
         'div',
-        { className: 'section-head-badges' },
-        p0Count > 0
-          ? h('span', { className: 'status-pill status-fail' }, `${p0Count} blocker${p0Count === 1 ? '' : 's'}`)
-          : null,
-        p1Count > 0
-          ? h('span', { className: 'status-pill status-warn' }, `${p1Count} warning${p1Count === 1 ? '' : 's'}`)
-          : null,
+        { className: 'section-head-title-group' },
+        h('h2', null, 'What to Fix First'),
+        h(
+          'div',
+          { className: 'section-head-badges' },
+          p0Count > 0
+            ? h('span', { className: 'status-pill status-fail' }, `${p0Count} blocker${p0Count === 1 ? '' : 's'}`)
+            : null,
+          p1Count > 0
+            ? h('span', { className: 'status-pill status-warn' }, `${p1Count} warning${p1Count === 1 ? '' : 's'}`)
+            : null,
+        ),
       ),
+      copyAllBtn,
     ),
     h(
       'ol',
@@ -64,6 +102,25 @@ export function renderActionPlan(items: RemediationItem[]): HTMLElement {
           );
         }
 
+        let copyItemPromptBtn: HTMLButtonElement | null = null;
+        if (report) {
+          copyItemPromptBtn = h(
+            'button',
+            {
+              className: 'btn btn-small btn-ghost copy-ai-item-btn',
+              type: 'button',
+              title: 'Copy this issue with exact file:line locations & snippets to paste into an AI coding agent',
+              onClick: async () => {
+                const prompt = buildAgentFixPrompt(report, item);
+                if (copyItemPromptBtn && (await copyToClipboard(prompt))) {
+                  flashButtonLabel(copyItemPromptBtn, 'Copied for AI!');
+                }
+              },
+            },
+            'Copy for AI',
+          );
+        }
+
         return h(
           'li',
           { className: `action-item action-${item.priority.toLowerCase()}` },
@@ -72,9 +129,14 @@ export function renderActionPlan(items: RemediationItem[]): HTMLElement {
             { className: 'action-head' },
             h('strong', { className: 'action-title' }, item.title),
             h(
-              'span',
-              { className: `priority-pill priority-${item.priority.toLowerCase()}` },
-              priorityLabel(item.priority),
+              'div',
+              { className: 'action-head-right' },
+              copyItemPromptBtn,
+              h(
+                'span',
+                { className: `priority-pill priority-${item.priority.toLowerCase()}` },
+                priorityLabel(item.priority),
+              ),
             ),
           ),
           h('p', { className: 'action-summary' }, item.summary),

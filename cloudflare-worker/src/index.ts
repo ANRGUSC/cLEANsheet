@@ -2,6 +2,11 @@ import { ARXIV_ID_RE } from '../../src/github/arxiv';
 import { extractTexFromArxivPayload } from '../../src/github/tar-tex';
 import { resolveReadOnlyGitHubToken } from './github-app';
 import {
+  handleGitHubOAuthCallback,
+  handleGitHubOAuthStart,
+  isGitHubOAuthConfigured,
+} from './oauth';
+import {
   handleVerifyDispatchEndpoint,
   handleVerifyRecordEndpoint,
   handleVerifyStatusEndpoint,
@@ -17,6 +22,11 @@ export {
   resetGitHubAppTokenCache,
   signGitHubAppJwt,
 } from './github-app';
+export {
+  createSessionToken,
+  isGitHubOAuthConfigured,
+  verifySessionToken,
+} from './oauth';
 
 export interface WorkerEnv extends VerifyEnv {
   /** Comma-separated allowed CORS origins (defaults to https://anrgusc.github.io + localhost). */
@@ -314,18 +324,29 @@ export async function handleWorkerRequest(
       {
         ok: true,
         service: 'cleansheet-worker',
+        oauthConfigured: isGitHubOAuthConfigured(env),
         endpoints: [
           '/arxiv/:id',
           '/gh-tree/:owner/:repo/:ref',
           '/verify/status/:owner/:repo/:sha',
           'POST /verify',
           'POST /verify/record',
+          '/auth/github/start',
+          '/auth/github/callback',
         ],
       },
       200,
       corsOrigin,
       'public, max-age=60',
     );
+  }
+
+  if (path === '/auth/github/start') {
+    return handleGitHubOAuthStart(request, env, deps.now?.());
+  }
+
+  if (path === '/auth/github/callback') {
+    return handleGitHubOAuthCallback(request, env, fetchFn, deps.now?.());
   }
 
   const verifyStatusMatch = path.match(/^\/verify\/status\/([^/]+)\/([^/]+)\/([^/]+)$/);

@@ -8,10 +8,20 @@ import {
   dispatchReviewerForkVerification,
   dispatchWorkerVerification,
   fetchGithubDynamicAttestation,
+  fetchWorkerDynamicStatus,
 } from '../github/dynamic-bridge';
 import type { WorkerRequest, WorkerResponse } from '../worker/protocol';
 import { renderActionPlan } from './components/action-plan';
-import { renderDynamicPanel, type DynamicPanelState } from './components/dynamic-panel';
+import {
+  formatElapsedTime,
+  renderDynamicPanel,
+  renderStaticHandoffCard,
+  renderWorkspaceTabs,
+  type DynamicPanelState,
+  type GitHubOAuthSession,
+  type InFlightDynamicJob,
+  type WorkspaceTab,
+} from './components/dynamic-panel';
 import { renderInputForm, type FormValues } from './components/input-form';
 import { renderLimitationsPanel } from './components/limitations';
 import { renderCategoryMatrix, renderVerdictCard } from './components/scorecard';
@@ -20,6 +30,18 @@ import { clearNode, h } from './dom';
 
 const ANRG_LOGO_SRC = `${import.meta.env.BASE_URL}anrg-logo.png`;
 const WORKER_URL = (import.meta.env.VITE_WORKER_URL as string | undefined)?.trim() || undefined;
+const WORKER_ORIGIN = (() => {
+  if (!WORKER_URL) return undefined;
+  try {
+    return new URL(WORKER_URL).origin;
+  } catch {
+    return undefined;
+  }
+})();
+const PENDING_JOBS_STORAGE_KEY = 'cleansheet.pendingDynamicJobs.v1';
+const OAUTH_SESSION_STORAGE_KEY = 'cleansheet.oauthSession.v1';
+const PENDING_JOB_TTL_MS = 30 * 60 * 1000;
+const POLL_INTERVAL_SEC = 15;
 
 type ViewState =
   | { kind: 'idle' }
@@ -27,6 +49,13 @@ type ViewState =
   | { kind: 'budget'; data: SubdirPickerState }
   | { kind: 'result'; report: ScorecardReportV1; notices: string[] }
   | { kind: 'error'; code: string; message: string; rateLimitResetEpoch?: number };
+
+interface StoredPendingJob {
+  method: 'cloud' | 'fork';
+  startedAtMs: number;
+  actionsUrl?: string;
+  forkRepo?: string;
+}
 
 const formValues: FormValues = {
   repoInput: '',
@@ -41,13 +70,51 @@ const formValues: FormValues = {
 let companionTexFile: File | null = null;
 let lastSourceKind: 'github-public' | 'github-private' | 'local-zip' = 'github-public';
 let advancedOpen = false;
+let activeTab: WorkspaceTab = 'static';
+let openKernelTabAfterScan = false;
 let viewState: ViewState = { kind: 'idle' };
 let activeRequestId = 0;
+let pollTickTimer: number | null = null;
+let pollInProgress = false;
+
+function loadStoredOAuthSession(): GitHubOAuthSession | undefined {
+  try {
+    const raw = window.sessionStorage.getItem(OAUTH_SESSION_STORAGE_KEY);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as Partial<GitHubOAuthSession>;
+    if (!parsed.sessionToken || !parsed.login) return undefined;
+    if (parsed.expiresAt && Date.parse(parsed.expiresAt) <= Date.now()) {
+      window.sessionStorage.removeItem(OAUTH_SESSION_STORAGE_KEY);
+      return undefined;
+    }
+    return {
+      sessionToken: parsed.sessionToken,
+      login: parsed.login,
+      expiresAt: parsed.expiresAt,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+function saveStoredOAuthSession(session: GitHubOAuthSession | undefined): void {
+  try {
+    if (!session) {
+      window.sessionStorage.removeItem(OAUTH_SESSION_STORAGE_KEY);
+    } else {
+      window.sessionStorage.setItem(OAUTH_SESSION_STORAGE_KEY, JSON.stringify(session));
+    }
+  } catch {
+    // Ignore storage restrictions
+  }
+}
 
 const dynamicState: DynamicPanelState = {
-  open: false,
   busy: false,
   workerConfigured: Boolean(WORKER_URL),
+  selectedMethod: undefined,
+  oauthSession: loadStoredOAuthSession(),
+  passcodeOpen: false,
   passcode: '',
   oauthToken: '',
   forkRepo: '',
@@ -57,16 +124,215 @@ const dynamicState: DynamicPanelState = {
   queuedActionsUrl: undefined,
   highlightFallback: undefined,
   uploadedFileSha256: undefined,
+  inFlight: undefined,
+  pollCountdownSec: POLL_INTERVAL_SEC,
 };
 
+function pendingJobKey(report: ScorecardReportV1): string | undefined {
+  if (report.target.sourceKind !== 'github-public' || !report.target.owner || !report.target.repo) {
+    return undefined;
+  }
+  const subdir = (report.target.subdir || '').trim().replace(/^\/+|\/+$/g, '');
+  return `${report.target.owner.toLowerCase()}/${report.target.repo.toLowerCase()}@${report.target.commitSha.toLowerCase()}:${subdir || '.'}`;
+}
+
+function readStoredPendingJobs(): Record<string, StoredPendingJob> {
+  try {
+    const raw = window.localStorage.getItem(PENDING_JOBS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, StoredPendingJob>;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const now = Date.now();
+    const fresh: Record<string, StoredPendingJob> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v && typeof v.startedAtMs === 'number' && now - v.startedAtMs < PENDING_JOB_TTL_MS) {
+        fresh[k] = v;
+      }
+    }
+    return fresh;
+  } catch {
+    return {};
+  }
+}
+
+function saveStoredPendingJob(report: ScorecardReportV1, job: InFlightDynamicJob): void {
+  const key = pendingJobKey(report);
+  if (!key) return;
+  try {
+    const jobs = readStoredPendingJobs();
+    jobs[key] = {
+      method: job.method,
+      startedAtMs: job.startedAtMs,
+      actionsUrl: job.actionsUrl,
+      forkRepo: job.forkRepo,
+    };
+    window.localStorage.setItem(PENDING_JOBS_STORAGE_KEY, JSON.stringify(jobs));
+  } catch {
+    // Ignore storage quota or private-mode restrictions
+  }
+}
+
+function loadStoredPendingJob(report: ScorecardReportV1): StoredPendingJob | undefined {
+  const key = pendingJobKey(report);
+  if (!key) return undefined;
+  return readStoredPendingJobs()[key];
+}
+
+function clearStoredPendingJob(report: ScorecardReportV1): void {
+  const key = pendingJobKey(report);
+  if (!key) return;
+  try {
+    const jobs = readStoredPendingJobs();
+    if (key in jobs) {
+      delete jobs[key];
+      window.localStorage.setItem(PENDING_JOBS_STORAGE_KEY, JSON.stringify(jobs));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function stopDynamicPolling(): void {
+  if (pollTickTimer !== null) {
+    window.clearInterval(pollTickTimer);
+    pollTickTimer = null;
+  }
+  pollInProgress = false;
+}
+
+function updateLiveTimersInDom(): void {
+  if (!dynamicState.inFlight) return;
+  const elapsedSec = Math.max(0, Math.floor((Date.now() - dynamicState.inFlight.startedAtMs) / 1000));
+  const formatted = formatElapsedTime(elapsedSec);
+  const countdown = `${dynamicState.pollCountdownSec ?? POLL_INTERVAL_SEC}s`;
+
+  document.querySelectorAll('[data-live-elapsed]').forEach((el) => {
+    el.textContent = formatted;
+  });
+  document.querySelectorAll('[data-live-tab-elapsed]').forEach((el) => {
+    el.textContent = formatted;
+  });
+  document.querySelectorAll('[data-live-countdown]').forEach((el) => {
+    el.textContent = countdown;
+  });
+}
+
+async function pollInFlightDynamicJob(manual = false): Promise<void> {
+  if (viewState.kind !== 'result' || !dynamicState.inFlight || pollInProgress) return;
+  const { report } = viewState;
+  const job = dynamicState.inFlight;
+  const commitSha = report.target.commitSha;
+
+  pollInProgress = true;
+  if (manual) {
+    dynamicState.busy = true;
+    renderApp();
+  }
+
+  try {
+    if (job.method === 'cloud' && WORKER_URL) {
+      const status = await fetchWorkerDynamicStatus({
+        workerUrl: WORKER_URL,
+        owner: report.target.owner,
+        repo: report.target.repo,
+        commitSha,
+        subdir: report.target.subdir,
+      });
+
+      if (viewState.kind !== 'result' || viewState.report.target.commitSha !== commitSha) return;
+
+      if (status.status === 'cached' && status.attestation) {
+        stopDynamicPolling();
+        clearStoredPendingJob(viewState.report);
+        dynamicState.inFlight = undefined;
+        dynamicState.busy = false;
+        dynamicState.queuedActionsUrl = undefined;
+        dynamicState.statusMessage =
+          'Clean-room verification complete! Cryptographic attestation loaded.';
+        dynamicState.statusKind = 'success';
+        viewState = {
+          ...viewState,
+          report: applyDynamicAttestation(viewState.report, status.attestation),
+        };
+        renderApp();
+        return;
+      }
+
+      if (status.status === 'queued' && status.actionsUrl && !job.actionsUrl) {
+        job.actionsUrl = status.actionsUrl;
+        saveStoredPendingJob(viewState.report, job);
+      }
+    } else if (job.method === 'fork') {
+      const res = await fetchGithubDynamicAttestation({
+        owner: report.target.owner,
+        repo: report.target.repo,
+        commitSha,
+        attestationRepo: job.forkRepo,
+        pat: formValues.pat || dynamicState.forkPat || undefined,
+      });
+
+      if (viewState.kind !== 'result' || viewState.report.target.commitSha !== commitSha) return;
+
+      if (res.attestation) {
+        stopDynamicPolling();
+        clearStoredPendingJob(viewState.report);
+        dynamicState.inFlight = undefined;
+        dynamicState.busy = false;
+        dynamicState.queuedActionsUrl = undefined;
+        dynamicState.statusMessage = res.provenanceNote;
+        dynamicState.statusKind =
+          res.attestation.source === 'github-sigstore-attestation' ? 'success' : 'info';
+        viewState = {
+          ...viewState,
+          report: applyDynamicAttestation(viewState.report, res.attestation),
+        };
+        renderApp();
+        return;
+      }
+    }
+  } finally {
+    pollInProgress = false;
+    dynamicState.pollCountdownSec = POLL_INTERVAL_SEC;
+    if (manual) {
+      dynamicState.busy = false;
+      renderApp();
+    } else {
+      updateLiveTimersInDom();
+    }
+  }
+}
+
+function startDynamicPolling(): void {
+  stopDynamicPolling();
+  if (!dynamicState.inFlight) return;
+  dynamicState.pollCountdownSec = POLL_INTERVAL_SEC;
+  pollTickTimer = window.setInterval(() => {
+    if (!dynamicState.inFlight || viewState.kind !== 'result') {
+      stopDynamicPolling();
+      return;
+    }
+    if (document.hidden) return;
+    const next = (dynamicState.pollCountdownSec ?? POLL_INTERVAL_SEC) - 1;
+    dynamicState.pollCountdownSec = Math.max(0, next);
+    updateLiveTimersInDom();
+    if (dynamicState.pollCountdownSec <= 0) {
+      dynamicState.pollCountdownSec = POLL_INTERVAL_SEC;
+      void pollInFlightDynamicJob(false);
+    }
+  }, 1000);
+}
+
 function resetDynamicTransientStatus(): void {
-  dynamicState.open = false;
+  stopDynamicPolling();
   dynamicState.busy = false;
+  dynamicState.selectedMethod = undefined;
   dynamicState.statusMessage = undefined;
   dynamicState.statusKind = undefined;
   dynamicState.queuedActionsUrl = undefined;
   dynamicState.highlightFallback = undefined;
   dynamicState.uploadedFileSha256 = undefined;
+  dynamicState.inFlight = undefined;
+  dynamicState.pollCountdownSec = POLL_INTERVAL_SEC;
 }
 
 const scanWorker = new Worker(new URL('../worker/scan.worker.ts', import.meta.url), {
@@ -91,6 +357,121 @@ document.addEventListener('keydown', (event) => {
   }
 });
 
+// Receive 1-click GitHub OAuth session token from Worker popup callback
+window.addEventListener('message', (event: MessageEvent<unknown>) => {
+  if (!WORKER_ORIGIN || event.origin !== WORKER_ORIGIN) return;
+  const data = event.data as
+    | {
+        type?: string;
+        ok?: boolean;
+        sessionToken?: string;
+        login?: string;
+        expiresAt?: string;
+        code?: string;
+        error?: string;
+      }
+    | null;
+  if (!data || data.type !== 'cleansheet:oauth') return;
+
+  if (data.ok && data.sessionToken && data.login) {
+    const session: GitHubOAuthSession = {
+      sessionToken: data.sessionToken,
+      login: data.login,
+      expiresAt: data.expiresAt,
+    };
+    dynamicState.oauthSession = session;
+    saveStoredOAuthSession(session);
+    dynamicState.statusMessage = `Signed in as @${session.login} — click "Start Clean-Room Build" to run verification.`;
+    dynamicState.statusKind = 'success';
+    activeTab = 'kernel';
+    renderApp();
+  } else {
+    dynamicState.statusMessage = data.error || 'GitHub sign-in did not complete.';
+    dynamicState.statusKind = 'warn';
+    if (data.code === 'ACCOUNT_TOO_NEW') {
+      dynamicState.highlightFallback = 'reviewer-fork';
+      dynamicState.selectedMethod = 'fork';
+    }
+    activeTab = 'kernel';
+    renderApp();
+  }
+});
+
+function consumeOAuthRedirectHash(): void {
+  const hash = window.location.hash;
+  if (!hash) return;
+  if (hash.startsWith('#cs_auth=')) {
+    try {
+      const encoded = hash.slice('#cs_auth='.length);
+      const parsed = JSON.parse(decodeURIComponent(encoded)) as Partial<GitHubOAuthSession>;
+      if (parsed.sessionToken && parsed.login) {
+        const session: GitHubOAuthSession = {
+          sessionToken: parsed.sessionToken,
+          login: parsed.login,
+          expiresAt: parsed.expiresAt,
+        };
+        dynamicState.oauthSession = session;
+        saveStoredOAuthSession(session);
+        dynamicState.statusMessage = `Signed in as @${session.login} — click "Start Clean-Room Build" to run verification.`;
+        dynamicState.statusKind = 'success';
+        openKernelTabAfterScan = true;
+      }
+    } catch {
+      // Ignore malformed hash
+    }
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+  } else if (hash.startsWith('#cs_auth_error=')) {
+    try {
+      dynamicState.statusMessage = decodeURIComponent(hash.slice('#cs_auth_error='.length));
+      dynamicState.statusKind = 'warn';
+      openKernelTabAfterScan = true;
+    } catch {
+      // Ignore malformed hash
+    }
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+  }
+}
+
+function handleSignInGithub(): void {
+  if (!WORKER_URL) return;
+  const baseUrl = WORKER_URL.replace(/\/+$/, '');
+  const returnTo = `${window.location.origin}${window.location.pathname}${window.location.search}`;
+  const popupUrl = `${baseUrl}/auth/github/start?returnTo=${encodeURIComponent(returnTo)}&mode=popup`;
+
+  const w = 540;
+  const h = 680;
+  const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - w) / 2));
+  const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - h) / 2));
+  const popup = window.open(
+    popupUrl,
+    'cleansheet_github_oauth',
+    `width=${w},height=${h},left=${left},top=${top},noopener=no,noreferrer=no`,
+  );
+
+  if (!popup) {
+    // Popup blocked -> seamless redirect fallback preserving current permalink
+    const redirectUrl = `${baseUrl}/auth/github/start?returnTo=${encodeURIComponent(returnTo)}&mode=redirect`;
+    window.location.assign(redirectUrl);
+    return;
+  }
+  popup.focus();
+}
+
+function handleSignOutGithub(): void {
+  dynamicState.oauthSession = undefined;
+  saveStoredOAuthSession(undefined);
+  dynamicState.statusMessage = 'Signed out of GitHub.';
+  dynamicState.statusKind = 'info';
+  renderApp();
+}
+
+// Immediately check in-flight verification when returning to a backgrounded tab
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && dynamicState.inFlight && viewState.kind === 'result') {
+    void pollInFlightDynamicJob(false);
+  }
+});
+
 function readUrlParams(): boolean {
   const params = new URLSearchParams(window.location.search);
   const repo = params.get('repo')?.trim();
@@ -105,8 +486,6 @@ function readUrlParams(): boolean {
   if (tex) formValues.companionTexPath = tex;
   if (arxiv) formValues.arxivId = arxiv;
 
-  // Keep advanced options collapsed by default even on permalinks so the verdict
-  // appears immediately above the fold; active parameters show via `Options (N)`.
   return Boolean(repo);
 }
 
@@ -130,8 +509,10 @@ function resetToHome(): void {
     const msg: WorkerRequest = { type: 'cancel', requestId: activeRequestId };
     scanWorker.postMessage(msg);
   }
+  stopDynamicPolling();
   activeRequestId++;
   viewState = { kind: 'idle' };
+  activeTab = 'static';
   advancedOpen = false;
   window.history.replaceState(null, '', window.location.pathname);
   renderApp();
@@ -149,6 +530,7 @@ async function startGithubScan(allowOverSoftBudget = false): Promise<void> {
     return;
   }
 
+  stopDynamicPolling();
   const requestId = ++activeRequestId;
   lastSourceKind = formValues.pat ? 'github-private' : 'github-public';
   advancedOpen = false;
@@ -187,6 +569,7 @@ async function startGithubScan(allowOverSoftBudget = false): Promise<void> {
 }
 
 async function startLocalZipScan(file: File): Promise<void> {
+  stopDynamicPolling();
   const requestId = ++activeRequestId;
   lastSourceKind = 'local-zip';
   advancedOpen = false;
@@ -260,13 +643,61 @@ scanWorker.addEventListener('message', (event: MessageEvent<WorkerResponse>) => 
   }
 
   if (msg.type === 'result') {
+    const preservedOAuthNotice = openKernelTabAfterScan ? dynamicState.statusMessage : undefined;
+    const preservedOAuthKind = openKernelTabAfterScan ? dynamicState.statusKind : undefined;
     resetDynamicTransientStatus();
+    if (preservedOAuthNotice) {
+      dynamicState.statusMessage = preservedOAuthNotice;
+      dynamicState.statusKind = preservedOAuthKind;
+    }
+    activeTab = openKernelTabAfterScan ? 'kernel' : 'static';
+    openKernelTabAfterScan = false;
     lastSourceKind = msg.report.target.sourceKind;
     if (msg.report.target.sourceKind !== 'local-zip') {
       formValues.ref = msg.report.target.commitSha;
       if (msg.report.target.subdir) formValues.subdir = msg.report.target.subdir;
     }
     syncCanonicalUrl(msg.report);
+
+    // Reconcile cached results vs. in-flight verification jobs (for reload recovery)
+    if (msg.report.dynamicAttestation) {
+      clearStoredPendingJob(msg.report);
+    } else if (msg.pendingDynamicJob) {
+      const parsedStart = msg.pendingDynamicJob.queuedAt
+        ? Date.parse(msg.pendingDynamicJob.queuedAt)
+        : NaN;
+      const stored = loadStoredPendingJob(msg.report);
+      const job: InFlightDynamicJob = {
+        method: 'cloud',
+        startedAtMs: Number.isFinite(parsedStart)
+          ? parsedStart
+          : stored?.startedAtMs ?? Date.now(),
+        actionsUrl: msg.pendingDynamicJob.actionsUrl ?? stored?.actionsUrl,
+        recoveredFromReload: true,
+      };
+      dynamicState.inFlight = job;
+      dynamicState.queuedActionsUrl = job.actionsUrl;
+      saveStoredPendingJob(msg.report, job);
+      startDynamicPolling();
+    } else {
+      const stored = loadStoredPendingJob(msg.report);
+      if (stored) {
+        const job: InFlightDynamicJob = {
+          method: stored.method,
+          startedAtMs: stored.startedAtMs,
+          actionsUrl: stored.actionsUrl,
+          forkRepo: stored.forkRepo,
+          recoveredFromReload: true,
+        };
+        dynamicState.inFlight = job;
+        dynamicState.queuedActionsUrl = job.actionsUrl;
+        if (stored.forkRepo && !dynamicState.forkRepo) {
+          dynamicState.forkRepo = stored.forkRepo;
+        }
+        startDynamicPolling();
+      }
+    }
+
     viewState = { kind: 'result', report: msg.report, notices: msg.notices };
     renderApp();
     return;
@@ -283,15 +714,21 @@ scanWorker.addEventListener('message', (event: MessageEvent<WorkerResponse>) => 
   }
 });
 
-async function handleDispatchPublicPool(): Promise<void> {
+async function handleDispatchPublicPool(mode: 'oauth' | 'passcode' = 'oauth'): Promise<void> {
   if (viewState.kind !== 'result' || !WORKER_URL) return;
   const { report } = viewState;
-  dynamicState.open = true;
+  activeTab = 'kernel';
   dynamicState.busy = true;
-  dynamicState.statusMessage = 'Checking cache, static pre-gate & dispatching to clean-room pool…';
+  dynamicState.statusMessage = 'Checking cache, static pre-gate & dispatching to clean-room runner…';
   dynamicState.statusKind = 'info';
   dynamicState.highlightFallback = undefined;
   renderApp();
+
+  const passcode = mode === 'passcode' ? dynamicState.passcode || undefined : undefined;
+  const oauthToken =
+    mode === 'oauth'
+      ? dynamicState.oauthSession?.sessionToken || dynamicState.oauthToken || formValues.pat || undefined
+      : undefined;
 
   const outcome = await dispatchWorkerVerification({
     workerUrl: WORKER_URL,
@@ -299,14 +736,22 @@ async function handleDispatchPublicPool(): Promise<void> {
     repo: report.target.repo,
     commitSha: report.target.commitSha,
     subdir: report.target.subdir,
-    passcode: dynamicState.passcode || undefined,
-    oauthToken: dynamicState.oauthToken || formValues.pat || undefined,
+    passcode,
+    oauthToken,
   });
 
   dynamicState.busy = false;
   if (viewState.kind !== 'result') return;
 
+  if (outcome.code === 'SESSION_EXPIRED') {
+    dynamicState.oauthSession = undefined;
+    saveStoredOAuthSession(undefined);
+  }
+
   if (outcome.kind === 'cached' && outcome.attestation) {
+    stopDynamicPolling();
+    clearStoredPendingJob(viewState.report);
+    dynamicState.inFlight = undefined;
     viewState = {
       ...viewState,
       report: applyDynamicAttestation(viewState.report, outcome.attestation),
@@ -314,7 +759,16 @@ async function handleDispatchPublicPool(): Promise<void> {
     dynamicState.statusMessage = outcome.message;
     dynamicState.statusKind = 'success';
   } else if (outcome.kind === 'queued') {
+    const job: InFlightDynamicJob = {
+      method: 'cloud',
+      startedAtMs: Date.now(),
+      actionsUrl: outcome.actionsUrl,
+      recoveredFromReload: false,
+    };
+    dynamicState.inFlight = job;
     dynamicState.queuedActionsUrl = outcome.actionsUrl;
+    saveStoredPendingJob(viewState.report, job);
+    startDynamicPolling();
     const quotaText = outcome.quota
       ? ` (Quota: ${outcome.quota.userUsed}/${outcome.quota.userLimit} user, ${outcome.quota.globalUsed}/${outcome.quota.globalLimit} global today)`
       : '';
@@ -322,6 +776,11 @@ async function handleDispatchPublicPool(): Promise<void> {
     dynamicState.statusKind = 'info';
   } else if (outcome.kind === 'fallback') {
     dynamicState.highlightFallback = outcome.fallback;
+    if (outcome.fallback === 'reviewer-fork') {
+      dynamicState.selectedMethod = 'fork';
+    } else if (outcome.fallback === 'local-cli') {
+      dynamicState.selectedMethod = 'cli';
+    }
     dynamicState.statusMessage = outcome.message;
     dynamicState.statusKind = 'warn';
   } else {
@@ -334,7 +793,7 @@ async function handleDispatchPublicPool(): Promise<void> {
 async function handleDispatchReviewerFork(): Promise<void> {
   if (viewState.kind !== 'result') return;
   const { report } = viewState;
-  dynamicState.open = true;
+  activeTab = 'kernel';
   dynamicState.busy = true;
   dynamicState.statusMessage = 'Dispatching clean-room verification on your Reviewer Fork…';
   dynamicState.statusKind = 'info';
@@ -350,10 +809,22 @@ async function handleDispatchReviewerFork(): Promise<void> {
   });
 
   dynamicState.busy = false;
+  if (viewState.kind !== 'result') return;
+
   dynamicState.statusMessage = res.message;
   dynamicState.statusKind = res.ok ? 'info' : 'error';
-  if (res.actionsUrl) {
+  if (res.ok) {
+    const job: InFlightDynamicJob = {
+      method: 'fork',
+      startedAtMs: Date.now(),
+      actionsUrl: res.actionsUrl,
+      forkRepo: dynamicState.forkRepo.trim() || undefined,
+      recoveredFromReload: false,
+    };
+    dynamicState.inFlight = job;
     dynamicState.queuedActionsUrl = res.actionsUrl;
+    saveStoredPendingJob(viewState.report, job);
+    startDynamicPolling();
   }
   renderApp();
 }
@@ -361,7 +832,7 @@ async function handleDispatchReviewerFork(): Promise<void> {
 async function handleCheckGithubAttestations(attestationRepo?: string): Promise<void> {
   if (viewState.kind !== 'result') return;
   const { report } = viewState;
-  dynamicState.open = true;
+  activeTab = 'kernel';
   dynamicState.busy = true;
   dynamicState.statusMessage = 'Querying GitHub Sigstore Attestations & Check Runs…';
   dynamicState.statusKind = 'info';
@@ -380,7 +851,9 @@ async function handleCheckGithubAttestations(attestationRepo?: string): Promise<
   if (viewState.kind !== 'result') return;
 
   if (res.attestation) {
-    // If we verified a Sigstore attestation matching an uploaded local JSON, preserve theorem metrics!
+    stopDynamicPolling();
+    clearStoredPendingJob(viewState.report);
+    dynamicState.inFlight = undefined;
     const existing = viewState.report.dynamicAttestation;
     const merged =
       res.attestation.source === 'github-sigstore-attestation' && existing
@@ -414,18 +887,18 @@ async function handleUploadDynamicJson(file: File): Promise<void> {
     const text = new TextDecoder('utf-8').decode(bytes);
     const parsed: unknown = JSON.parse(text);
     const att = parseDynamicReportV2(parsed, 'uploaded-file');
-    dynamicState.open = true;
+    activeTab = 'kernel';
     dynamicState.uploadedFileSha256 = sha256;
     viewState = {
       ...viewState,
       report: applyDynamicAttestation(viewState.report, att),
     };
     dynamicState.statusMessage = sha256
-      ? `Loaded ${file.name} (Self-Reported Dynamic Result · sha256:${sha256.slice(0, 12)}…). Click "Check GitHub Attestations" if this artifact was signed via Sigstore.`
+      ? `Loaded ${file.name} (Self-Reported Dynamic Result · sha256:${sha256.slice(0, 12)}…). Use "Check GitHub attestations" if this artifact was signed via Sigstore.`
       : `Loaded ${file.name} (Self-Reported Dynamic Result).`;
     dynamicState.statusKind = 'info';
   } catch (err) {
-    dynamicState.open = true;
+    activeTab = 'kernel';
     dynamicState.statusMessage = `Could not parse ${file.name}: ${err instanceof Error ? err.message : String(err)}`;
     dynamicState.statusKind = 'error';
   }
@@ -454,9 +927,17 @@ function handleClearDynamicAttestation(): void {
   renderApp();
 }
 
+function handleDismissInFlight(): void {
+  if (viewState.kind !== 'result') return;
+  stopDynamicPolling();
+  clearStoredPendingJob(viewState.report);
+  dynamicState.inFlight = undefined;
+  dynamicState.statusMessage = undefined;
+  renderApp();
+}
+
 /**
- * Merged single top bar combining cLEANsheet branding, version pill, and ANRG USC attribution
- * (eliminating the redundant double-banner + hero card stack).
+ * Merged single top bar combining cLEANsheet branding, version pill, and ANRG USC attribution.
  */
 function renderTopBar(): HTMLElement {
   return h(
@@ -528,15 +1009,25 @@ function renderTopBar(): HTMLElement {
 }
 
 /**
- * Calm, centered landing headline shown ONLY in idle mode (disappears once results render
- * so the Verdict Card sits immediately at the top of the viewport).
+ * Calm, centered landing headline shown ONLY in idle mode, clearly framing
+ * the two-stage workflow (instant Static Hygiene → optional Clean-Room Kernel Verification).
  */
 function renderLandingIntro(): HTMLElement {
   return h(
     'section',
     { className: 'landing-intro' },
-    h('h2', { className: 'landing-heading' }, 'Static Hygiene Grader for Lean 4 Repositories'),
-    h('p', { className: 'landing-tagline' }, TOOL_META.tagline),
+    h('h2', { className: 'landing-heading' }, 'Hygiene & Kernel Grader for Lean 4 Repositories'),
+    h(
+      'p',
+      { className: 'landing-tagline' },
+      'Start with an instant in-browser ',
+      h('strong', null, 'Static Hygiene'),
+      ' audit, then optionally run an offline ',
+      h('strong', null, 'Clean-Room Kernel Build'),
+      ' to earn cryptographic ',
+      h('strong', null, 'Verified Gold'),
+      '.',
+    ),
   );
 }
 
@@ -741,7 +1232,6 @@ function renderApp(): void {
     {
       onChangeValues: (patch) => {
         Object.assign(formValues, patch);
-        // Only re-render when clearing PAT explicitly (so Clear button disappears); avoid focus loss on typing
         if ('pat' in patch && patch.pat === '') {
           renderApp();
         }
@@ -803,7 +1293,60 @@ function renderApp(): void {
       );
     }
 
-    // Focused Triage hierarchy: Verdict (+ inline Export) -> Dynamic Clean-Room (v2) -> What to Fix First -> Category Breakdown
+    const openKernelTab = () => {
+      activeTab = 'kernel';
+      renderApp();
+    };
+
+    const tabContentNodes: Array<HTMLElement | null> =
+      activeTab === 'static'
+        ? [
+            report.remediation.length > 0 ? renderActionPlan(report) : null,
+            renderCategoryMatrix(report),
+            renderStaticHandoffCard(report, dynamicState, openKernelTab),
+          ]
+        : [
+            renderDynamicPanel(report, dynamicState, {
+              onChangeState: (patch, rerender) => {
+                Object.assign(dynamicState, patch);
+                if (rerender) renderApp();
+              },
+              onSwitchToStaticTab: () => {
+                activeTab = 'static';
+                renderApp();
+              },
+              onSignInGithub: () => {
+                handleSignInGithub();
+              },
+              onSignOutGithub: () => {
+                handleSignOutGithub();
+              },
+              onDispatchPublicPool: (mode) => {
+                void handleDispatchPublicPool(mode);
+              },
+              onDispatchReviewerFork: () => {
+                void handleDispatchReviewerFork();
+              },
+              onCheckGithubAttestations: (attRepo) => {
+                void handleCheckGithubAttestations(attRepo);
+              },
+              onPollNow: () => {
+                void pollInFlightDynamicJob(true);
+              },
+              onDismissInFlight: () => {
+                handleDismissInFlight();
+              },
+              onUploadDynamicJson: (file) => {
+                void handleUploadDynamicJson(file);
+              },
+              onClearDynamicAttestation: () => {
+                handleClearDynamicAttestation();
+              },
+            }),
+          ];
+
+    // Option C Two-Tab Scorecard hierarchy:
+    // Persistent Verdict Card -> Two-Tab Switcher (1. Static Hygiene | 2. Kernel Verification) -> Active Tab Workspace
     const scorecardStack = h(
       'div',
       { className: 'scorecard-stack' },
@@ -813,32 +1356,11 @@ function renderApp(): void {
           void startGithubScan(false);
         },
       }),
-      renderDynamicPanel(report, dynamicState, {
-        onToggleOpen: (open) => {
-          dynamicState.open = open;
-          renderApp();
-        },
-        onChangeState: (patch) => {
-          Object.assign(dynamicState, patch);
-        },
-        onDispatchPublicPool: () => {
-          void handleDispatchPublicPool();
-        },
-        onDispatchReviewerFork: () => {
-          void handleDispatchReviewerFork();
-        },
-        onCheckGithubAttestations: (attRepo) => {
-          void handleCheckGithubAttestations(attRepo);
-        },
-        onUploadDynamicJson: (file) => {
-          void handleUploadDynamicJson(file);
-        },
-        onClearDynamicAttestation: () => {
-          handleClearDynamicAttestation();
-        },
+      renderWorkspaceTabs(report, activeTab, dynamicState, (nextTab) => {
+        activeTab = nextTab;
+        renderApp();
       }),
-      report.remediation.length > 0 ? renderActionPlan(report.remediation) : null,
-      renderCategoryMatrix(report),
+      ...tabContentNodes,
     );
     contentNodes.push(scorecardStack);
   } else {
@@ -852,7 +1374,8 @@ function renderApp(): void {
   root.appendChild(h('main', { className: 'shell' }, ...contentNodes));
 }
 
-// Initial mount + auto-run permalink if `?repo=...` is present
+// Initial mount + consume OAuth redirect hash + auto-run permalink if `?repo=...` is present
+consumeOAuthRedirectHash();
 const hasInitialRepo = readUrlParams();
 renderApp();
 if (hasInitialRepo) {

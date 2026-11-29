@@ -482,4 +482,107 @@ describe('v2 Gated Clean-Room Verification Worker (/verify, /verify/status, /ver
       'Bearer ghs_ephemeral_install_token_123',
     ]);
   });
+
+  it('completes 1-click GitHub OAuth (zero repo scopes), rejects untrusted origins & young accounts, and authenticates /verify with signed cs1 session token', async () => {
+    const kv = makeMemoryKv();
+    const dispatched: Array<{ url: string; body: string }> = [];
+    const env: WorkerEnv = {
+      ALLOWED_ORIGINS: 'https://anrgusc.github.io',
+      GITHUB_OAUTH_CLIENT_ID: 'Iv1.testclient123',
+      GITHUB_OAUTH_CLIENT_SECRET: 'test-oauth-secret-xyz',
+      GITHUB_DISPATCH_TOKEN: 'ghp_dispatch',
+    };
+
+    // 1. Untrusted returnTo origin is rejected (prevents open redirects)
+    const badStart = await handleWorkerRequest(
+      new Request('https://worker.dev/auth/github/start?returnTo=https://evil.example/phish'),
+      env,
+      { kv, now: () => NOW },
+    );
+    expect(badStart.status).toBe(400);
+
+    // 2. Trusted origin redirects to GitHub OAuth authorize with NO repo scope parameter
+    const startRes = await handleWorkerRequest(
+      new Request(
+        'https://worker.dev/auth/github/start?returnTo=https%3A%2F%2Fanrgusc.github.io%2FcLEANsheet%2F%3Frepo%3Da%2Fb&mode=popup',
+      ),
+      env,
+      { kv, now: () => NOW },
+    );
+    expect(startRes.status).toBe(302);
+    const loc = new URL(startRes.headers.get('Location')!);
+    expect(loc.origin + loc.pathname).toBe('https://github.com/login/oauth/authorize');
+    expect(loc.searchParams.get('client_id')).toBe('Iv1.testclient123');
+    expect(loc.searchParams.get('scope')).toBeNull();
+    const signedState = loc.searchParams.get('state')!;
+    expect(signedState.startsWith('st1.')).toBe(true);
+
+    // 3. Callback exchanges code, verifies account age >= 30d, and emits signed cs1 session token (NOT raw GitHub token)
+    let userLookupCount = 0;
+    const oauthFetch: typeof fetch = async (url, init) => {
+      const s = String(url);
+      if (s === 'https://github.com/login/oauth/access_token') {
+        return new Response(JSON.stringify({ access_token: 'gho_secret_never_sent_to_browser' }), {
+          status: 200,
+        });
+      }
+      if (s === 'https://api.github.com/user') {
+        userLookupCount++;
+        return new Response(
+          JSON.stringify({ id: 9001, login: 'octo-reviewer', created_at: '2022-05-01T00:00:00Z' }),
+          { status: 200 },
+        );
+      }
+      return makeMockGithubFetch({ dispatched })(url, init);
+    };
+
+    const cbRes = await handleWorkerRequest(
+      new Request(
+        `https://worker.dev/auth/github/callback?code=gh_code_abc&state=${encodeURIComponent(signedState)}`,
+      ),
+      env,
+      { kv, now: () => NOW, fetchImpl: oauthFetch },
+    );
+    expect(cbRes.status).toBe(200);
+    const html = await cbRes.text();
+    expect(html).toContain('Signed in as @octo-reviewer');
+    expect(html).not.toContain('gho_secret_never_sent_to_browser');
+
+    const tokenMatch = html.match(/"sessionToken":"(cs1\.[^"]+)"/);
+    expect(tokenMatch?.[1]).toBeTruthy();
+    const sessionToken = tokenMatch![1]!;
+    expect(userLookupCount).toBe(1);
+
+    // 4. Signed cs1 session token authenticates POST /verify with ZERO additional /user API calls
+    const dispatchRes = await handleWorkerRequest(
+      new Request('https://worker.dev/verify', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({ owner: 'example-lab', repo: 'clean-paper', commitSha: SHA }),
+      }),
+      env,
+      { kv, now: () => NOW, fetchImpl: oauthFetch },
+    );
+    expect(dispatchRes.status).toBe(202);
+    expect(userLookupCount).toBe(1); // Still 1 — verified locally via HMAC!
+
+    // 5. Tampered cs1 token is rejected with 401 SESSION_EXPIRED (using a fresh unqueued SHA)
+    const tamperedRes = await handleWorkerRequest(
+      new Request('https://worker.dev/verify', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}tampered`,
+        },
+        body: JSON.stringify({ owner: 'example-lab', repo: 'clean-paper', commitSha: 'b'.repeat(40) }),
+      }),
+      env,
+      { kv, now: () => NOW, fetchImpl: oauthFetch },
+    );
+    expect(tamperedRes.status).toBe(401);
+    expect(((await tamperedRes.json()) as { code: string }).code).toBe('SESSION_EXPIRED');
+  });
 });

@@ -45,11 +45,19 @@ export interface WorkerProgressEvent {
   message: string;
 }
 
+export interface PendingDynamicJobInfo {
+  source: 'worker-pool' | 'reviewer-fork';
+  queuedAt?: string;
+  actionsUrl?: string;
+  forkRepo?: string;
+}
+
 export interface WorkerResultEvent {
   type: 'result';
   requestId: number;
   report: ScorecardReportV1;
   notices: string[];
+  pendingDynamicJob?: PendingDynamicJobInfo;
 }
 
 export interface WorkerBudgetExceededEvent {

@@ -10,9 +10,10 @@ A zero-logging Cloudflare Worker supporting v1 read-only ingestion and v2 gated 
 ## v2 Gated Clean-Room Verification Endpoints
 
 - **`GET /verify/status/:owner/:repo/:sha?subdir=...`**: Checks the permanent SHA-keyed Cloudflare KV cache (`VERIFY_CACHE`) for an already-completed or in-flight verification (`status: "cached" | "queued" | "not_found"`).
+- **`GET /auth/github/start` & `GET /auth/github/callback`**: 1-click GitHub Sign-In requesting **zero repository scopes** (read-only public identity only: numeric ID, username, account creation date). Enforces the `≥ 30` day account-age abuse check, discards GitHub's token immediately on the Worker, and returns a short-lived (24h) HMAC-SHA256 signed cLEANsheet session token (`cs1.<payload>.<sig>`).
 - **`POST /verify`**: Enforces all v2 abuse & billing guardrails before dispatching `ANRGUSC/cLEANsheet/.github/workflows/verify.yml`:
   1. **Permanent SHA Dedup Cache:** Returns cached results immediately without consuming quota.
-  2. **Authentication:** Accepts either a GitHub OAuth Bearer token (rejecting accounts `< 30 days` old) or a conference/journal reviewer passcode (`X-Reviewer-Passcode`).
+  2. **Authentication:** Accepts a signed cLEANsheet GitHub OAuth session (`Authorization: Bearer cs1.<...>`), a raw GitHub OAuth Bearer token (rejecting accounts `< 30 days` old), or an optional conference/journal reviewer passcode (`X-Reviewer-Passcode`).
   3. **Daily Quotas:** Enforces per-user (`3`/day) and global (`40`/day) limits, returning structured `429` responses with `fallback: "reviewer-fork"` when capped.
   4. **v1 Static Pre-Gate:** Reuses `src/core/` directly inside the Worker to require an official pinned `lean-toolchain`, valid `lakefile.*` with zero escaping `../` paths, zero live soundness bypasses, and `≤ 15,000` owned LoC.
   5. **Workflow Dispatch:** Dispatches `verify.yml` on standard public `ubuntu-latest` runners (`$0/min`).
@@ -34,10 +35,16 @@ cd cloudflare-worker
 wrangler secret put GITHUB_APP_ID               # Numeric App ID from GitHub App General settings
 wrangler secret put GITHUB_APP_INSTALLATION_ID  # Numeric Installation ID on ANRGUSC/cLEANsheet
 wrangler secret put GITHUB_APP_PRIVATE_KEY < path/to/cleansheet-verifier.private-key.pem
+wrangler secret put GITHUB_OAUTH_CLIENT_ID      # From ANRGUSC GitHub App (or zero-scope OAuth App)
+wrangler secret put GITHUB_OAUTH_CLIENT_SECRET  # Client Secret for 1-click "Sign in with GitHub"
 wrangler secret put REVIEWER_PASSCODES          # Optional: comma-separated conference/journal passcodes
 wrangler secret put VERIFY_CALLBACK_SECRET      # Already synced with GitHub Actions secret VERIFY_CALLBACK_SECRET
 wrangler deploy
 ```
+
+To enable 1-click **Sign in with GitHub** on your existing `ANRGUSC` GitHub App (or a dedicated OAuth App), set the **Callback URL** to:
+`https://cleansheet-worker.<your-subdomain>.workers.dev/auth/github/callback`
+(no repository scopes or user permissions are required—only read-only public profile identity).
 
 *(Legacy fine-grained PAT fallbacks `GITHUB_DISPATCH_TOKEN` and `GITHUB_READONLY_TOKEN` remain supported if GitHub App secrets are omitted.)*
 
