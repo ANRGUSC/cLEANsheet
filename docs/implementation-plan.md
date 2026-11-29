@@ -1,9 +1,9 @@
 # cLEANsheet — Implementation Plan
 
-> **Status:** `v2.0.0` Ready — M0–M5 Complete (v1 Static Grader + Focused Triage UX + v2 Dynamic Clean-Room Verification)  
+> **Status:** `v2.0.0` Live in Production — M0–M5 Complete & End-to-End Verified (Static Grader + Focused Triage UX + Live v2 Clean-Room Verification & Sigstore Attestations)  
 > **Companion Docs:** [Product Description](./product-description.md) · [Implementation Architecture](./architecture.md) · [Engineering Premortem](./premortem.md)  
 > **Reference Study Repo:** [`ANRGUSC/lean-engineering-study`](https://github.com/ANRGUSC/lean-engineering-study)  
-> **Live Deployment:** `https://anrgusc.github.io/cLEANsheet/`
+> **Live Deployment (`v2.0.0`):** `https://anrgusc.github.io/cLEANsheet/` · **Edge Worker:** `https://cleansheet-worker.northernlightssoftware.workers.dev`
 
 ### Milestone Progress
 
@@ -15,7 +15,7 @@
 | **M3** | **Done** | Off-thread Module Web Worker, interactive Vanilla TS scorecard UI, action plan, export controls, subdir picker, collapsible Scope & Limitations panel, XSS DOM tests (`515ba21`..`405ea81`) + Playwright Chromium E2E suite in CI (`828246c`; 8/8 passing) |
 | **M4** | **Done** | Live benchmark validation against `ANRGUSC/lean-engineering-study` repos, scanner hardening & regression fixtures (`395292e`, `6f685a5`; 9 test files, 55/55 passing), `v1.0.0` launch (`c7648a2`) |
 | **v1.1 UX Polish** | **Done** | Focused Triage UX redesign (`d92b674`, `v1.1.0` — merged top bar, collapsed options on permalinks, verdict-first hero with inline `Export ▾` menu & 1-line summary, triage-sorted categories) + prominent verdict/category issue-reporting links (`5ac5533`..`cdfbc08`, `v1.1.1`) |
-| **M5 (v2)** | **Done** | Clean-room two-phase Docker sandbox (`v2/sandbox/`), combined CLI (`v2/cli/`), reusable Sigstore-attested `.github/workflows/verify.yml` + GHCR image workflow, gated Cloudflare Worker `/verify` API, `v2/reviewer-fork/` template, frontend v2 dynamic bridge & UI panel (10/10 Vitest files, 64/64 tests + 10/10 Playwright E2E passing) |
+| **M5 (v2)** | **Live** | Clean-room two-phase Docker sandbox (`v2/sandbox/`, public `ghcr.io/anrgusc/cleansheet-sandbox:v2`), combined CLI (`v2/cli/` with nested `lean/` package auto-detection), reusable Sigstore-attested `.github/workflows/verify.yml`, `ANRGUSC` GitHub App–authenticated Cloudflare Worker (`/verify`, `/verify/status`, `/verify/record`, `VERIFY_CACHE` KV), `v2/reviewer-fork/` template, frontend v2 dynamic bridge & UI panel (10/10 Vitest files, 66/66 tests + 10/10 Playwright E2E passing). **Live E2E verified** via `POST /verify` on `electronjoe/lifo-backpressure-lean@94cc56f` (run `#46226359760`: Lean `v4.33.1` + Mathlib offline `--network=none` build passed in 83.6s, 19 modules / 122 theorems axiom-clean, Sigstore OIDC attested, permanently cached in KV → `cLEANsheet Verified Gold`) |
 
 ---
 
