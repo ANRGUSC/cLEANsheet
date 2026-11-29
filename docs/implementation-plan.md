@@ -1,9 +1,20 @@
 # cLEANsheet — Implementation Plan
 
-> **Status:** Approved Implementation Plan  
+> **Status:** In Progress — M0, M1, M2 Complete; Executing M3  
 > **Companion Docs:** [Product Description](./product-description.md) · [Implementation Architecture](./architecture.md) · [Engineering Premortem](./premortem.md)  
 > **Reference Study Repo:** [`ANRGUSC/lean-engineering-study`](https://github.com/ANRGUSC/lean-engineering-study)  
-> **Target Deployment (v1):** `https://anrgusc.github.io/cLEANsheet/`
+> **Live Deployment (v1):** `https://anrgusc.github.io/cLEANsheet/`
+
+### Milestone Progress
+
+| Phase | Status | Notes / Commits |
+| :---: | :---: | :--- |
+| **M0** | **Done** | Repo bootstrap, ESLint purity/XSS guards, GitHub Pages live (`bb3e359`) + ANRG USC branding (`e7a7140`) |
+| **M1** | **Done** | Pure `src/core/` engine, survey parity suite, rubric, remediation, exporters & 9 golden fixtures (`2bcfc47`..`a6a0160`) |
+| **M2** | **Done** | Hybrid GitHub fetcher, double-blind `.zip` loader, tar/arXiv extractor, Cloudflare Worker code & tests (`602a006`..`cb46921`; Cloudflare live deploy postponed until creds provided) |
+| **M3** | **In Progress** | Interactive Vanilla TS scorecard UI + Web Worker |
+| **M4** | Pending | Live benchmark validation against `ANRGUSC/lean-engineering-study` repos & `v1.0.0` |
+| **M5 (v2)** | Pending | Clean-room CLI, gated public runner pool & Reviewer Fork fallback |
 
 ---
 
@@ -203,8 +214,8 @@ flowchart LR
 
 These lightweight setup items don't block starting M0/M1, and can be knocked out right when needed:
 
-- [ ] **M0:** Enable GitHub Pages in `ANRGUSC/cLEANsheet` repo settings (**Settings → Pages → Source: GitHub Actions**).
-- [ ] **M1:** Confirm `https://github.com/ANRGUSC/lean-engineering-study` is accessible (or provide local clone path) so we can pull `src/patterns.py`, `tests/test_patterns.py`, `src/profile_artifacts.py`, and `scripts/analyze_phase_c1_15cat.py` directly for 100% parity.
-- [ ] **M2:** Provision a free Cloudflare account (`*.workers.dev`), create a read-only GitHub App token (zero write scope) for the 5-min `403` NAT fallback, and deploy `cloudflare-worker/` (set `VITE_WORKER_URL` as a GitHub Actions repository variable).
+- [x] **M0:** Enable GitHub Pages in `ANRGUSC/cLEANsheet` repo settings (**Settings → Pages → Source: GitHub Actions**) — enabled via `gh api`, live at `https://anrgusc.github.io/cLEANsheet/`.
+- [x] **M1:** Confirm `https://github.com/ANRGUSC/lean-engineering-study` is accessible and pull `src/patterns.py`, `tests/test_patterns.py`, `src/profile_artifacts.py`, and `scripts/analyze_phase_c1_15cat.py` directly for 100% parity.
+- [ ] **M2 *(Postponed — optional for v1)*:** Provision a free Cloudflare account (`*.workers.dev`), create a read-only GitHub App token (zero write scope) for the 5-min `403` NAT fallback, and deploy `cloudflare-worker/` (set `VITE_WORKER_URL` as a GitHub Actions repository variable).
 - [ ] **M4:** Replace placeholder `arXiv:XXXX.XXXXX` in `src/core/metadata.ts` and `docs/product-description.md` once the companion paper's arXiv ID is assigned.
 - [ ] **M5 (v2):** Add `actions:write` permission (scoped solely to `ANRGUSC/cLEANsheet`) + GitHub OAuth client for the Cloudflare Worker's gated `/verify` endpoint.
