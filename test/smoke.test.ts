@@ -16,8 +16,9 @@ describe('M0 bootstrap smoke checks', () => {
     expect(GRADING_CATEGORIES).toHaveLength(6);
 
     const bib = formatBibtexCitation();
-    expect(bib).toContain('@misc{moeller2026engineering_lean,');
-    expect(bib).toContain(CITATION_META.studyUrl);
+    expect(bib).toContain('@misc{moeller2026lean_engineering,');
+    expect(bib).toContain(CITATION_META.shortTitle);
+    expect(bib).toContain(CITATION_META.paperPdfUrl);
   });
 
   it('parses lakefile.toml snippets cleanly with smol-toml', () => {

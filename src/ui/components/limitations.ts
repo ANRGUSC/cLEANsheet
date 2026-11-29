@@ -1,4 +1,4 @@
-import { TOOL_META } from '../../core/metadata';
+import { CITATION_META, TOOL_META } from '../../core/metadata';
 import { h } from '../dom';
 
 /**
@@ -30,7 +30,19 @@ export function renderLimitationsPanel(): HTMLElement {
       h(
         'p',
         { className: 'limitations-intro' },
-        'To uphold the scholarly transparency standards advocated by Moeller & Krishnamachari (2026), cLEANsheet surfaces four explicit boundaries:',
+        'Grounded in ',
+        h(
+          'a',
+          { href: TOOL_META.paperPdfUrl, target: '_blank', rel: 'noopener noreferrer' },
+          `${CITATION_META.authors} (${CITATION_META.year}), "${CITATION_META.shortTitle}" (PDF ↗)`,
+        ),
+        ' and its ',
+        h(
+          'a',
+          { href: TOOL_META.taxonomyUrl, target: '_blank', rel: 'noopener noreferrer' },
+          '12-mode failure taxonomy ↗',
+        ),
+        ', cLEANsheet surfaces four explicit boundaries:',
       ),
       h(
         'ol',

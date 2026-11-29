@@ -18,6 +18,10 @@ export const TOOL_META = {
   anrgUrl: 'https://anrg.usc.edu/',
   pagesUrl: 'https://anrgusc.github.io/cLEANsheet/',
   studyRepoUrl: 'https://github.com/ANRGUSC/lean-engineering-study',
+  paperPdfUrl:
+    'https://github.com/ANRGUSC/lean-engineering-study/releases/download/papers-latest/lean-adoption-2026.pdf',
+  taxonomyUrl:
+    'https://github.com/ANRGUSC/lean-engineering-study/blob/main/docs/proof-methods.md',
   license: 'BSD-3-Clause',
   copyright: 'Copyright (c) 2026, ANRG USC',
 } as const;
@@ -25,23 +29,24 @@ export const TOOL_META = {
 export const CITATION_META = {
   authors: 'Scott Moeller and Bhaskar Krishnamachari',
   bibtexAuthors: 'Moeller, Scott and Krishnamachari, Bhaskar',
+  shortTitle: 'Lean Adoption in Engineering Research',
   title:
-    'How Are Engineering Papers Adopting Lean? A Longitudinal Empirical Study of arXiv Preprints, Authoring Paradigms, Kernel Reproducibility, and Semantic Fidelity',
+    'Lean Adoption in Engineering Research: A Longitudinal Empirical Study of arXiv Preprints and Formal Proof Artifacts',
   affiliation: 'Autonomous Networks Research Group (ANRG), University of Southern California',
   year: 2026,
-  /** Replace once the final arXiv identifier is assigned. */
-  arxivId: 'XXXX.XXXXX',
+  /** Direct CI-built rolling PDF release until arXiv posting is finalized. */
+  paperPdfUrl: TOOL_META.paperPdfUrl,
   studyUrl: TOOL_META.studyRepoUrl,
 } as const;
 
 export function formatBibtexCitation(): string {
   return [
-    '@misc{moeller2026engineering_lean,',
+    '@misc{moeller2026lean_engineering,',
     `  author       = {${CITATION_META.bibtexAuthors}},`,
     `  title        = {${CITATION_META.title}},`,
     `  year         = {${CITATION_META.year}},`,
-    `  howpublished = {${CITATION_META.affiliation}; arXiv preprint [arXiv:${CITATION_META.arxivId}]},`,
-    `  url          = {${CITATION_META.studyUrl}}`,
+    `  howpublished = {Working paper, ${CITATION_META.affiliation}; latest PDF via GitHub Releases},`,
+    `  url          = {${CITATION_META.paperPdfUrl}}`,
     '}',
   ].join('\n');
 }

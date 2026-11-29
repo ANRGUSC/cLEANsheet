@@ -101,6 +101,13 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
     await expect(rubric).toHaveAttribute('open', '');
     await expect(rubric.locator('.category-item')).toHaveCount(6);
 
+    const glossary = page.locator('#paper-glossary');
+    await expect(glossary).not.toHaveAttribute('open', '');
+    await glossary.locator('summary').click();
+    await expect(glossary).toHaveAttribute('open', '');
+    await expect(glossary).toContainText('cLEANsheet Verified Gold');
+    await expect(glossary.locator('a[href*="lean-adoption-2026.pdf"]')).toBeVisible();
+
     const limitations = page.locator('#scope-limitations');
     await expect(limitations).not.toHaveAttribute('open', '');
     await limitations.locator('summary').click();
@@ -558,9 +565,9 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
 
     await page.goto('./?repo=example-lab/gold-paper&ref=main');
     await expect(page.locator('.tier-gold')).toHaveText('cLEANsheet Static Gold');
-
-    // Switch to Tab 2 (2. Kernel Verification)
-    await page.locator('#tab-kernel-verification').click();
+    // Verdict card clearly signals Static Gold is Stage 1 of 2 and offers 1-click upgrade to Verified Gold
+    await expect(page.locator('#cert-ladder-strip')).toContainText('Higher Certification Available');
+    await page.locator('#verdict-upgrade-gold-btn').click();
     await expect(page.locator('#dynamic-verification-panel')).toContainText(
       'Choose ONE Way to Run Verification',
     );

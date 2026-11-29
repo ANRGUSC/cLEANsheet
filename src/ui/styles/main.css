@@ -824,6 +824,49 @@ code,
   font-weight: 600;
 }
 
+/* Certification Ladder Strip inside Verdict Card */
+.cert-ladder-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.7rem;
+  padding: 0.72rem 0.95rem;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+
+.cert-ladder-strip.is-upgrade-ready {
+  background: linear-gradient(90deg, var(--gold-bg), var(--surface-subtle));
+  border-color: var(--gold-border);
+}
+
+.cert-ladder-strip.is-verified {
+  background: linear-gradient(90deg, var(--pass-bg), var(--surface-subtle));
+  border-color: var(--pass-border);
+}
+
+.cert-ladder-strip.is-stage1 {
+  border-style: dashed;
+}
+
+.cert-ladder-text {
+  flex: 1 1 320px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.14rem;
+}
+
+.cert-ladder-text strong {
+  font-size: 0.85rem;
+}
+
+.cert-ladder-text span {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
 .trust-line {
   display: flex;
   flex-wrap: wrap;
@@ -1137,6 +1180,21 @@ code,
   margin-bottom: 0.5rem;
 }
 
+.cat-glossary-link {
+  background: none;
+  border: none;
+  padding: 0;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--accent);
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.cat-glossary-link:hover {
+  text-decoration: underline;
+}
+
 .clean-note {
   margin: 0;
   font-size: 0.84rem;
@@ -1316,6 +1374,83 @@ code,
   margin: 0;
   font-size: 0.82rem;
   color: var(--text-muted);
+}
+
+/* Expandable Paper Terminology & Certification Glossary */
+.glossary-summary-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.glossary-teaser {
+  font-size: 0.84rem;
+  color: var(--text-muted);
+}
+
+.glossary-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.glossary-paper-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.7rem 0.9rem;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 0.83rem;
+}
+
+.glossary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(255px, 1fr));
+  gap: 0.8rem;
+}
+
+.glossary-group {
+  padding: 0.85rem 0.95rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.glossary-group-title {
+  margin: 0 0 0.5rem;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.glossary-dl {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.glossary-dl dt {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text);
+  margin-top: 0.35rem;
+}
+
+.glossary-dl dt:first-child {
+  margin-top: 0;
+}
+
+.glossary-dl dd {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  line-height: 1.45;
 }
 
 /* Expandable Scope & Limitations Panel */

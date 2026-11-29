@@ -4,7 +4,7 @@
 
 - **Live Web App (`v2.0.0`):** <https://anrgusc.github.io/cLEANsheet/> *(live Verified Gold demo: [`electronjoe/lifo-backpressure-lean@94cc56f`](https://anrgusc.github.io/cLEANsheet/?repo=electronjoe%2Flifo-backpressure-lean&ref=94cc56f0efcfa8c83605123613f70c916dc3dd75))*
 - **Current Status:** **`v2.0.0` Live in Production (M0–M5 Complete)** — static hygiene grader with Focused Triage UX (`src/core/`, `src/ui/`), live **v2 Clean-Room Dynamic Verification** (`v2/sandbox/` two-phase offline `--network=none` Docker harness on `ghcr.io/anrgusc/cleansheet-sandbox:v2`, `v2/cli/` combined static+dynamic CLI, Sigstore-attested `.github/workflows/verify.yml`, `ANRGUSC` GitHub App–authenticated Cloudflare Worker with permanent SHA `VERIFY_CACHE` KV, `v2/reviewer-fork/` fallback template, and frontend v2 bridge — verified live end-to-end on `electronjoe/lifo-backpressure-lean@94cc56f`: 19 modules, 122 theorems, 0 non-standard axioms, `cLEANsheet Verified Gold`).
-- **Scientific Basis:** Grounded in **Moeller & Krishnamachari (2026)**, *"How Are Engineering Papers Adopting Lean? A Longitudinal Empirical Study of arXiv Preprints, Authoring Paradigms, Kernel Reproducibility, and Semantic Fidelity"* (arXiv ID TBD; companion study repository: [`ANRGUSC/lean-engineering-study`](https://github.com/ANRGUSC/lean-engineering-study)).
+- **Scientific Basis:** Grounded in **Moeller & Krishnamachari (2026)**, *"Lean Adoption in Engineering Research: A Longitudinal Empirical Study of arXiv Preprints and Formal Proof Artifacts"* ([**Latest Paper PDF**](https://github.com/ANRGUSC/lean-engineering-study/releases/download/papers-latest/lean-adoption-2026.pdf) · companion replication repo: [`ANRGUSC/lean-engineering-study`](https://github.com/ANRGUSC/lean-engineering-study)).
 - **Lab:** Developed by the [Autonomous Networks Research Group (ANRG)](https://anrg.usc.edu/), University of Southern California.
 
 ## Quickstart
@@ -51,15 +51,15 @@ We maintain the product specification, system architecture, live milestone progr
 
 ## Citation
 
-If you use `cLEANsheet` in your research, artifact evaluation, or paper workflow, please cite the companion empirical study (arXiv ID TBD):
+If you use `cLEANsheet` in your research, artifact evaluation, or paper workflow, please cite the companion empirical study ([Latest Paper PDF](https://github.com/ANRGUSC/lean-engineering-study/releases/download/papers-latest/lean-adoption-2026.pdf)):
 
 ```bibtex
-@misc{moeller2026engineering_lean,
+@misc{moeller2026lean_engineering,
   author       = {Moeller, Scott and Krishnamachari, Bhaskar},
-  title        = {How Are Engineering Papers Adopting Lean? A Longitudinal Empirical Study of arXiv Preprints, Authoring Paradigms, Kernel Reproducibility, and Semantic Fidelity},
+  title        = {Lean Adoption in Engineering Research: A Longitudinal Empirical Study of arXiv Preprints and Formal Proof Artifacts},
   year         = {2026},
-  howpublished = {Autonomous Networks Research Group (ANRG), University of Southern California; arXiv preprint [arXiv:XXXX.XXXXX]},
-  url          = {https://github.com/ANRGUSC/lean-engineering-study}
+  howpublished = {Working paper, Autonomous Networks Research Group (ANRG), University of Southern California},
+  url          = {https://github.com/ANRGUSC/lean-engineering-study/releases/download/papers-latest/lean-adoption-2026.pdf}
 }
 ```
 

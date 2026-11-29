@@ -1,10 +1,13 @@
 import { buildIssueReportUrl } from '../../core/export';
+import { CITATION_META, TOOL_META } from '../../core/metadata';
 import type { CategoryVerdict, Finding, ScorecardReportV1 } from '../../core/types';
 import { h } from '../dom';
 import { renderExportActions } from './export-bar';
+import { openGlossaryPanel } from './glossary';
 
 export interface ScorecardCallbacks {
   onAuditLatestHead: (defaultBranch: string) => void;
+  onOpenKernelVerification?: () => void;
 }
 
 function tierClass(tier: ScorecardReportV1['summary']['tier']): string {
@@ -174,7 +177,31 @@ function renderCategoryRow(report: ScorecardReportV1, cat: CategoryVerdict): HTM
     h(
       'div',
       { className: 'cat-body' },
-      h('div', { className: 'cat-survey-ref' }, `Survey taxonomy: ${cat.surveyModes.join(', ')}`),
+      h(
+        'div',
+        { className: 'cat-survey-ref' },
+        h('span', null, `Paper taxonomy: ${cat.surveyModes.join(', ')} · `),
+        h(
+          'a',
+          {
+            href: TOOL_META.paperPdfUrl,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+            title: `${CITATION_META.authors} (${CITATION_META.year}), "${CITATION_META.shortTitle}"`,
+          },
+          'Read paper PDF ↗',
+        ),
+        ' · ',
+        h(
+          'button',
+          {
+            className: 'cat-glossary-link',
+            type: 'button',
+            onClick: () => openGlossaryPanel(),
+          },
+          'Glossary',
+        ),
+      ),
       cat.findings.length > 0
         ? h(
             'ul',
@@ -337,6 +364,82 @@ export function renderVerdictCard(
           ...summary.goldEvidence.map((ev) => h('span', { className: 'evidence-pill' }, ev)),
         )
       : null,
+
+    summary.verificationScope === 'dynamic-verified'
+      ? h(
+          'div',
+          { className: 'cert-ladder-strip is-verified', id: 'cert-ladder-strip' },
+          h(
+            'div',
+            { className: 'cert-ladder-text' },
+            h('strong', null, '✓ Highest Certification Achieved — Stages 1 & 2 Complete'),
+            h(
+              'span',
+              null,
+              'Static hygiene passed AND offline clean-room kernel build + axiom audit cryptographically verified.',
+            ),
+          ),
+          cb.onOpenKernelVerification
+            ? h(
+                'button',
+                {
+                  className: 'btn btn-small btn-secondary',
+                  type: 'button',
+                  onClick: () => cb.onOpenKernelVerification?.(),
+                },
+                'View Kernel Proof',
+              )
+            : null,
+        )
+      : summary.tier === 'Gold'
+        ? h(
+            'div',
+            { className: 'cert-ladder-strip is-upgrade-ready', id: 'cert-ladder-strip' },
+            h(
+              'div',
+              { className: 'cert-ladder-text' },
+              h(
+                'strong',
+                null,
+                'Stage 1 of 2 Complete — Higher Certification Available: cLEANsheet Verified Gold',
+              ),
+              h(
+                'span',
+                null,
+                'Static Gold checks source hygiene only. Complete Stage 2 (Clean-Room Kernel Verification) to prove offline lake build + zero hidden axioms.',
+              ),
+            ),
+            cb.onOpenKernelVerification
+              ? h(
+                  'button',
+                  {
+                    id: 'verdict-upgrade-gold-btn',
+                    className: 'btn btn-small btn-primary',
+                    type: 'button',
+                    onClick: () => cb.onOpenKernelVerification?.(),
+                  },
+                  'Upgrade to Verified Gold →',
+                )
+              : null,
+          )
+        : h(
+            'div',
+            { className: 'cert-ladder-strip is-stage1', id: 'cert-ladder-strip' },
+            h(
+              'div',
+              { className: 'cert-ladder-text' },
+              h(
+                'strong',
+                null,
+                'Certification Pipeline: Stage 1 of 2 (Static Hygiene) → Stage 2 (Verified Gold)',
+              ),
+              h(
+                'span',
+                null,
+                'Resolve static items below to reach Static Gold, then run Clean-Room Kernel Verification for our highest Verified Gold badge.',
+              ),
+            ),
+          ),
 
     h(
       'div',

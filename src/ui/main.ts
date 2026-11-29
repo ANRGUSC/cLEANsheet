@@ -23,6 +23,7 @@ import {
   type WorkspaceTab,
 } from './components/dynamic-panel';
 import { renderInputForm, type FormValues } from './components/input-form';
+import { openGlossaryPanel, renderGlossaryPanel } from './components/glossary';
 import { renderLimitationsPanel } from './components/limitations';
 import { renderCategoryMatrix, renderVerdictCard } from './components/scorecard';
 import { renderSubdirPicker, type SubdirPickerState } from './components/subdir-picker';
@@ -1002,6 +1003,27 @@ function renderTopBar(): HTMLElement {
         h(
           'a',
           {
+            href: TOOL_META.paperPdfUrl,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+            title: `${CITATION_META.authors} (${CITATION_META.year}), "${CITATION_META.title}"`,
+          },
+          'Read Paper (PDF)',
+        ),
+        h(
+          'a',
+          {
+            href: '#paper-glossary',
+            onClick: (e) => {
+              e.preventDefault();
+              openGlossaryPanel();
+            },
+          },
+          'Glossary',
+        ),
+        h(
+          'a',
+          {
             href: '#scope-limitations',
             onClick: (e) => {
               e.preventDefault();
@@ -1013,11 +1035,6 @@ function renderTopBar(): HTMLElement {
             },
           },
           'Limitations',
-        ),
-        h(
-          'a',
-          { href: TOOL_META.studyRepoUrl, target: '_blank', rel: 'noopener noreferrer' },
-          'Survey Study',
         ),
         h(
           'a',
@@ -1041,12 +1058,18 @@ function renderLandingIntro(): HTMLElement {
     h(
       'p',
       { className: 'landing-tagline' },
-      'Start with an instant in-browser ',
-      h('strong', null, 'Static Hygiene'),
-      ' audit, then optionally run an offline ',
-      h('strong', null, 'Clean-Room Kernel Build'),
-      ' to earn cryptographic ',
+      'Two-stage certification: pass ',
+      h('strong', null, 'Stage 1 (Static Hygiene)'),
+      ' instantaneously in your browser, then complete ',
+      h('strong', null, 'Stage 2 (Clean-Room Kernel Verification)'),
+      ' to earn our highest badge — ',
       h('strong', null, 'Verified Gold'),
+      '. Grounded in ',
+      h(
+        'a',
+        { href: TOOL_META.paperPdfUrl, target: '_blank', rel: 'noopener noreferrer' },
+        `${CITATION_META.shortTitle} (PDF ↗)`,
+      ),
       '.',
     ),
   );
@@ -1175,7 +1198,19 @@ function renderFooter(): HTMLElement {
     h(
       'div',
       { className: 'footer-citation' },
-      `Scientific basis: ${CITATION_META.authors} (${CITATION_META.year}), "${CITATION_META.title}" [arXiv:${CITATION_META.arxivId}].`,
+      `Scientific basis: ${CITATION_META.authors} (${CITATION_META.year}), "${CITATION_META.title}" — `,
+      h(
+        'a',
+        { href: TOOL_META.paperPdfUrl, target: '_blank', rel: 'noopener noreferrer' },
+        'Read Latest Paper PDF ↗',
+      ),
+      ' · ',
+      h(
+        'a',
+        { href: TOOL_META.studyRepoUrl, target: '_blank', rel: 'noopener noreferrer' },
+        'Dataset & Replication Repo ↗',
+      ),
+      '.',
     ),
     h(
       'div',
@@ -1376,6 +1411,7 @@ function renderApp(): void {
           formValues.ref = defaultBranch;
           void startGithubScan(false);
         },
+        onOpenKernelVerification: openKernelTab,
       }),
       renderWorkspaceTabs(report, activeTab, dynamicState, (nextTab) => {
         activeTab = nextTab;
@@ -1388,6 +1424,7 @@ function renderApp(): void {
     contentNodes.push(renderIdleOverview());
   }
 
+  contentNodes.push(renderGlossaryPanel());
   contentNodes.push(renderLimitationsPanel());
   contentNodes.push(renderFooter());
 

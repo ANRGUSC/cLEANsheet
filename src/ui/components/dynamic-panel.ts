@@ -176,7 +176,7 @@ export function renderWorkspaceTabs(
   } else if (!preGate.eligible) {
     kernelPillEl = h('span', { className: 'status-pill status-muted' }, 'Fix blockers first');
   } else {
-    kernelPillEl = h('span', { className: 'status-pill status-warn' }, 'Optional');
+    kernelPillEl = h('span', { className: 'status-pill status-warn' }, 'Next Step →');
   }
 
   return h(
@@ -196,7 +196,7 @@ export function renderWorkspaceTabs(
         'span',
         { className: 'ws-tab-left' },
         h('span', { className: 'ws-tab-title' }, '1. Static Hygiene'),
-        h('span', { className: 'ws-tab-sub' }, 'Instant in-browser audit (6 categories)'),
+        h('span', { className: 'ws-tab-sub' }, 'Stage 1 · Instant in-browser audit (6 categories)'),
       ),
       h('span', { className: `status-pill ${staticPillClass}` }, staticPillText),
     ),
@@ -214,7 +214,7 @@ export function renderWorkspaceTabs(
         'span',
         { className: 'ws-tab-left' },
         h('span', { className: 'ws-tab-title' }, '2. Kernel Verification'),
-        h('span', { className: 'ws-tab-sub' }, 'Optional offline lake build & axiom audit'),
+        h('span', { className: 'ws-tab-sub' }, 'Stage 2 · Recommended next step for Verified Gold'),
       ),
       kernelPillEl,
     ),
@@ -386,7 +386,7 @@ export function renderStaticHandoffCard(
 
   return h(
     'section',
-    { className: 'handoff-card', ariaLabel: 'Optional Next Step: Kernel Verification' },
+    { className: 'handoff-card', ariaLabel: 'Next Step: Kernel Verification' },
     h(
       'div',
       { className: 'handoff-text' },
@@ -394,15 +394,15 @@ export function renderStaticHandoffCard(
         'strong',
         null,
         preGate.exceedsCompactCeiling
-          ? 'Static checks passed! Ready to prove it compiles offline?'
-          : 'Ready to prove this compiles offline with zero hidden axioms?',
+          ? 'Stage 1 Complete — Unlock Our Highest Certification: Verified Gold'
+          : 'Stage 1 Complete — Next Step: Earn cLEANsheet Verified Gold',
       ),
       h(
         'span',
         { className: 'handoff-sub' },
         preGate.exceedsCompactCeiling
-          ? 'Optional (~2–5 min): for repos over 15k LoC, dispatch via Your Own GitHub Fork to earn Verified Gold.'
-          : 'Optional (~2–5 min): run an isolated lake build + Lean.collectAxioms audit to upgrade Static Gold → Verified Gold.',
+          ? 'Static Gold does not compile your repository. For repos over 15k LoC, complete Stage 2 via Your Own GitHub Fork to earn Verified Gold.'
+          : 'Static Gold checks source hygiene only. Complete Stage 2 (~2–5 min) to prove offline lake build + zero hidden axioms and earn our highest Verified Gold badge.',
       ),
     ),
     h(
@@ -412,7 +412,7 @@ export function renderStaticHandoffCard(
         type: 'button',
         onClick: onOpenKernelTab,
       },
-      'Continue to Kernel Verification →',
+      'Continue to Stage 2: Verified Gold →',
     ),
   );
 }
@@ -691,12 +691,12 @@ function renderInFlightCard(
 function renderComparisonCard(): HTMLElement {
   return h(
     'section',
-    { className: 'card kernel-explainer-card', ariaLabel: 'Why Run Clean-Room Kernel Verification' },
-    h('h2', { className: 'kernel-section-title' }, 'Why Run Clean-Room Kernel Verification?'),
+    { className: 'card kernel-explainer-card', ariaLabel: 'Stage 2: Earn Verified Gold' },
+    h('h2', { className: 'kernel-section-title' }, 'Stage 2 of 2: Earn cLEANsheet Verified Gold'),
     h(
       'p',
       { className: 'dynamic-muted' },
-      'Optional second stage (~2–5 min async). Proves the Lean 4 kernel compiles every theorem offline with zero hidden transitive axioms.',
+      'Static Gold is only Stage 1 (source hygiene). Running Clean-Room Kernel Verification (~2–5 min) proves your repository compiles offline with zero hidden transitive axioms and upgrades your badge to our highest certification: Verified Gold.',
     ),
     h(
       'div',
