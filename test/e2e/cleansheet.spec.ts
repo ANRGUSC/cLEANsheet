@@ -90,11 +90,16 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
     await page.goto('./');
 
     await expect(page.getByRole('heading', { name: 'cLEANsheet', level: 1 })).toBeVisible();
-    await expect(page.locator('.hero .pill')).toHaveText(
+    await expect(page.locator('.topbar-pill')).toHaveText(
       `v${TOOL_META.version} · Rubric ${TOOL_META.rubricVersion}`,
     );
-    await expect(page.getByText('What cLEANsheet Grades (6 Deterministic Categories)')).toBeVisible();
-    await expect(page.locator('.category-item')).toHaveCount(6);
+
+    // Rubric overview starts collapsed on idle to reduce visual clutter, then reveals all 6 categories
+    const rubric = page.locator('#rubric-overview');
+    await expect(rubric).not.toHaveAttribute('open', '');
+    await rubric.locator('summary').click();
+    await expect(rubric).toHaveAttribute('open', '');
+    await expect(rubric.locator('.category-item')).toHaveCount(6);
 
     const limitations = page.locator('#scope-limitations');
     await expect(limitations).not.toHaveAttribute('open', '');
@@ -120,10 +125,17 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
     await page.goto('./?repo=example-lab/gold-paper&ref=main');
 
     await expect(page.locator('.tier-gold')).toHaveText('cLEANsheet Static Gold');
+    await expect(page.locator('.verdict-headline')).toContainText(
+      'All 6 static hygiene categories passed',
+    );
     await expect(page.locator('.target-link')).toHaveText(
       `example-lab/gold-paper@${GOLD_SHA_NEW.slice(0, 7)}`,
     );
     await expect(page.locator('.cat-row .status-pass')).toHaveCount(6);
+
+    // Advanced options remain collapsed by default even on permalinks, surfacing active count on button
+    await expect(page.locator('#advanced-options-panel')).toHaveCount(0);
+    await expect(page.locator('#options-toggle-btn')).toHaveText('Options (1)');
 
     // URL was canonicalized via history.replaceState to the immutable 40-char SHA
     await expect.poll(() => new URL(page.url()).searchParams.get('ref')).toBe(GOLD_SHA_NEW);
@@ -301,7 +313,7 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
 
     await page.goto('./');
     await page.locator('#repo-url-input').fill('example-lab/gold-paper');
-    await page.locator('.advanced-summary').click();
+    await page.locator('#options-toggle-btn').click();
     await page.locator('#arxiv-input').fill('2611.18455');
     await page.getByRole('button', { name: 'Grade Repository' }).click();
 
@@ -324,29 +336,32 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
     await page.goto('./?repo=example-lab/gold-paper&ref=main');
     await expect(page.locator('.tier-gold')).toHaveText('cLEANsheet Static Gold');
 
-    // Copy Permalink
+    // Copy Permalink (inline in Verdict header)
     await page.getByRole('button', { name: 'Copy Permalink' }).click();
     await expect(page.getByRole('button', { name: 'Permalink copied!' })).toBeVisible();
     const permalinkText = await page.evaluate(() => navigator.clipboard.readText());
     expect(permalinkText).toContain('repo=example-lab%2Fgold-paper');
     expect(permalinkText).toContain(`ref=${GOLD_SHA_NEW}`);
 
+    // Open Export dropdown menu
+    await page.locator('.export-trigger').click();
+
     // Copy README Badge
-    await page.getByRole('button', { name: 'Copy README Badge' }).click();
-    await expect(page.getByRole('button', { name: 'Badge Markdown copied!' })).toBeVisible();
+    await page.getByRole('menuitem', { name: 'Copy README Badge' }).click();
+    await expect(page.getByRole('menuitem', { name: 'Badge Markdown copied!' })).toBeVisible();
     const badgeText = await page.evaluate(() => navigator.clipboard.readText());
     expect(badgeText).toContain('cLEANsheet_Static-Gold-D4AF37');
 
     // Copy Markdown Summary
-    await page.getByRole('button', { name: 'Copy Markdown' }).click();
-    await expect(page.getByRole('button', { name: 'Markdown copied!', exact: true })).toBeVisible();
+    await page.getByRole('menuitem', { name: 'Copy Markdown' }).click();
+    await expect(page.getByRole('menuitem', { name: 'Markdown copied!', exact: true })).toBeVisible();
     const mdText = await page.evaluate(() => navigator.clipboard.readText());
     expect(mdText).toContain('cLEANsheet Static Gold');
     expect(mdText).toContain('example-lab/gold-paper');
 
     // Download JSON
     const downloadPromise = page.waitForEvent('download');
-    await page.getByRole('button', { name: 'Download JSON' }).click();
+    await page.getByRole('menuitem', { name: 'Download JSON' }).click();
     const download = await downloadPromise;
     expect(download.suggestedFilename()).toBe(
       `cleansheet-gold-paper-${GOLD_SHA_NEW.slice(0, 7)}.v1.json`,
@@ -446,11 +461,9 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
     await expect(page.locator('.tier-gold')).toHaveText('cLEANsheet Static Gold');
     await expect(page.locator('.target-link')).toHaveText('Local archive: blind-submission.zip');
 
-    // Privacy check: GitHub issue link redacts local archive name
-    const bugHref = await page
-      .getByRole('link', { name: 'Report Bug / False Positive' })
-      .first()
-      .getAttribute('href');
+    // Privacy check: GitHub issue link inside Export menu redacts local archive name
+    await page.locator('.export-trigger').click();
+    const bugHref = await page.locator('.export-menu-link').getAttribute('href');
     expect(bugHref).toBeTruthy();
     expect(bugHref).not.toContain('blind-submission');
     expect(bugHref).toContain('redacted');

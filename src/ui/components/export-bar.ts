@@ -7,7 +7,11 @@ import {
 import type { ScorecardReportV1 } from '../../core/types';
 import { copyToClipboard, downloadTextFile, flashButtonLabel, h } from '../dom';
 
-export function renderExportBar(report: ScorecardReportV1): HTMLElement {
+/**
+ * Compact inline action cluster (`Copy Permalink` + `Export ▾` dropdown menu)
+ * embedded directly in the Verdict Card header so actions never precede the grade.
+ */
+export function renderExportActions(report: ScorecardReportV1): HTMLElement {
   const badgeMd = buildShieldsBadgeMarkdown(report);
   const issueUrl = buildIssueReportUrl({ report });
   const shortSha = report.target.commitSha.slice(0, 7);
@@ -30,91 +34,104 @@ export function renderExportBar(report: ScorecardReportV1): HTMLElement {
       )
     : null;
 
-  const copyBadgeBtn = h(
-    'button',
-    {
-      className: 'btn btn-small btn-secondary',
-      type: 'button',
-      onClick: async (e) => {
-        const btn = e.currentTarget as HTMLButtonElement | null;
-        if ((await copyToClipboard(badgeMd)) && btn) {
-          flashButtonLabel(btn, 'Badge Markdown copied!');
-        }
+  const badgePreview = h(
+    'details',
+    { className: 'export-menu-preview' },
+    h('summary', { className: 'export-menu-preview-summary' }, 'Preview README badge Markdown'),
+    h('pre', { className: 'template-pre' }, h('code', null, badgeMd)),
+  );
+
+  const menuBox = h(
+    'div',
+    { className: 'export-menu', role: 'menu', ariaLabel: 'Export and Share Options' },
+    h(
+      'button',
+      {
+        className: 'export-menu-item',
+        type: 'button',
+        role: 'menuitem',
+        onClick: async (e) => {
+          const btn = e.currentTarget as HTMLButtonElement | null;
+          if ((await copyToClipboard(badgeMd)) && btn) {
+            flashButtonLabel(btn, 'Badge Markdown copied!');
+          }
+        },
       },
-    },
-    'Copy README Badge',
-  );
-
-  const copyMdBtn = h(
-    'button',
-    {
-      className: 'btn btn-small btn-secondary',
-      type: 'button',
-      onClick: async (e) => {
-        const btn = e.currentTarget as HTMLButtonElement | null;
-        if ((await copyToClipboard(formatReportMarkdown(report))) && btn) {
-          flashButtonLabel(btn, 'Markdown copied!');
-        }
+      'Copy README Badge',
+    ),
+    h(
+      'button',
+      {
+        className: 'export-menu-item',
+        type: 'button',
+        role: 'menuitem',
+        onClick: async (e) => {
+          const btn = e.currentTarget as HTMLButtonElement | null;
+          if ((await copyToClipboard(formatReportMarkdown(report))) && btn) {
+            flashButtonLabel(btn, 'Markdown copied!');
+          }
+        },
       },
-    },
-    'Copy Markdown',
-  );
-
-  const downloadJsonBtn = h(
-    'button',
-    {
-      className: 'btn btn-small btn-secondary',
-      type: 'button',
-      onClick: () => {
-        downloadTextFile(
-          `cleansheet-${safeRepo}-${shortSha}.v1.json`,
-          formatReportJson(report),
-          'application/json',
-        );
+      'Copy Markdown',
+    ),
+    h(
+      'button',
+      {
+        className: 'export-menu-item',
+        type: 'button',
+        role: 'menuitem',
+        onClick: () => {
+          downloadTextFile(
+            `cleansheet-${safeRepo}-${shortSha}.v1.json`,
+            formatReportJson(report),
+            'application/json',
+          );
+        },
       },
-    },
-    'Download JSON',
+      'Download JSON',
+    ),
+    h(
+      'button',
+      {
+        className: 'export-menu-item',
+        type: 'button',
+        role: 'menuitem',
+        onClick: () => window.print(),
+      },
+      'Print / PDF',
+    ),
+    badgePreview,
+    h('div', { className: 'export-menu-sep' }),
+    h(
+      'a',
+      {
+        className: 'export-menu-item export-menu-link',
+        href: issueUrl,
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        role: 'menuitem',
+      },
+      'Report Bug / False Positive',
+    ),
   );
 
-  const printBtn = h(
-    'button',
-    {
-      className: 'btn btn-small btn-secondary',
-      type: 'button',
-      onClick: () => window.print(),
-    },
-    'Print / PDF',
+  const exportDetails = h(
+    'details',
+    { className: 'export-dropdown' },
+    h('summary', { className: 'btn btn-small btn-secondary export-trigger' }, 'Export ▾'),
+    menuBox,
   );
 
-  const reportBugLink = h(
-    'a',
-    {
-      className: 'btn btn-small btn-ghost',
-      href: issueUrl,
-      target: '_blank',
-      rel: 'noopener noreferrer',
-    },
-    'Report Bug / False Positive',
-  );
+  return h('div', { className: 'verdict-actions' }, copyPermalinkBtn, exportDetails);
+}
 
+/**
+ * Standalone export wrapper (kept for component tests and reuse).
+ */
+export function renderExportBar(report: ScorecardReportV1): HTMLElement {
   return h(
     'section',
     { className: 'card export-card', ariaLabel: 'Share and Export Scorecard' },
-    h(
-      'div',
-      { className: 'export-row' },
-      copyPermalinkBtn,
-      copyBadgeBtn,
-      copyMdBtn,
-      downloadJsonBtn,
-      printBtn,
-      reportBugLink,
-    ),
-    h(
-      'details',
-      { className: 'badge-preview-box' },
-      h('summary', { className: 'tiny-summary' }, 'Preview README badge Markdown'),
-      h('pre', { className: 'template-pre' }, h('code', null, badgeMd)),
-    ),
+    renderExportActions(report),
   );
 }

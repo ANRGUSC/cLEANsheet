@@ -4,10 +4,9 @@ import { CITATION_META, GRADING_CATEGORIES, TOOL_META } from '../core/metadata';
 import type { ScorecardReportV1 } from '../core/types';
 import type { WorkerRequest, WorkerResponse } from '../worker/protocol';
 import { renderActionPlan } from './components/action-plan';
-import { renderExportBar } from './components/export-bar';
 import { renderInputForm, type FormValues } from './components/input-form';
 import { renderLimitationsPanel } from './components/limitations';
-import { renderScorecard } from './components/scorecard';
+import { renderCategoryMatrix, renderVerdictCard } from './components/scorecard';
 import { renderSubdirPicker, type SubdirPickerState } from './components/subdir-picker';
 import { clearNode, h } from './dom';
 
@@ -41,6 +40,24 @@ const scanWorker = new Worker(new URL('../worker/scan.worker.ts', import.meta.ur
   type: 'module',
 });
 
+// Close open Export dropdown menus on outside click or Escape
+document.addEventListener('click', (event) => {
+  const target = event.target as Node | null;
+  document.querySelectorAll<HTMLDetailsElement>('details.export-dropdown[open]').forEach((el) => {
+    if (!target || !el.contains(target)) {
+      el.open = false;
+    }
+  });
+});
+
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    document.querySelectorAll<HTMLDetailsElement>('details.export-dropdown[open]').forEach((el) => {
+      el.open = false;
+    });
+  }
+});
+
 function readUrlParams(): boolean {
   const params = new URLSearchParams(window.location.search);
   const repo = params.get('repo')?.trim();
@@ -54,8 +71,9 @@ function readUrlParams(): boolean {
   if (subdir) formValues.subdir = subdir;
   if (tex) formValues.companionTexPath = tex;
   if (arxiv) formValues.arxivId = arxiv;
-  if (ref || subdir || tex || arxiv) advancedOpen = true;
 
+  // Keep advanced options collapsed by default even on permalinks so the verdict
+  // appears immediately above the fold; active parameters show via `Options (N)`.
   return Boolean(repo);
 }
 
@@ -74,6 +92,18 @@ function syncCanonicalUrl(report: ScorecardReportV1): void {
   window.history.replaceState(null, '', nextUrl);
 }
 
+function resetToHome(): void {
+  if (viewState.kind === 'scanning') {
+    const msg: WorkerRequest = { type: 'cancel', requestId: activeRequestId };
+    scanWorker.postMessage(msg);
+  }
+  activeRequestId++;
+  viewState = { kind: 'idle' };
+  advancedOpen = false;
+  window.history.replaceState(null, '', window.location.pathname);
+  renderApp();
+}
+
 async function startGithubScan(allowOverSoftBudget = false): Promise<void> {
   const repoInput = formValues.repoInput.trim();
   if (!repoInput) {
@@ -88,6 +118,7 @@ async function startGithubScan(allowOverSoftBudget = false): Promise<void> {
 
   const requestId = ++activeRequestId;
   lastSourceKind = formValues.pat ? 'github-private' : 'github-public';
+  advancedOpen = false;
   viewState = {
     kind: 'scanning',
     phase: 'metadata',
@@ -125,6 +156,7 @@ async function startGithubScan(allowOverSoftBudget = false): Promise<void> {
 async function startLocalZipScan(file: File): Promise<void> {
   const requestId = ++activeRequestId;
   lastSourceKind = 'local-zip';
+  advancedOpen = false;
   viewState = {
     kind: 'scanning',
     phase: 'extract',
@@ -217,31 +249,63 @@ scanWorker.addEventListener('message', (event: MessageEvent<WorkerResponse>) => 
   }
 });
 
-function renderAnrgBar(): HTMLElement {
+/**
+ * Merged single top bar combining cLEANsheet branding, version pill, and ANRG USC attribution
+ * (eliminating the redundant double-banner + hero card stack).
+ */
+function renderTopBar(): HTMLElement {
   return h(
-    'div',
+    'header',
     { className: 'anrg-bar', role: 'banner' },
     h(
       'div',
       { className: 'anrg-bar-inner' },
       h(
-        'a',
-        {
-          className: 'anrg-bar-brand',
-          href: TOOL_META.anrgUrl,
-          target: '_blank',
-          rel: 'noopener noreferrer',
-        },
-        'ANRG · Autonomous Networks Research Group',
-        h('span', { className: 'anrg-bar-sub' }, '— USC Viterbi'),
+        'div',
+        { className: 'topbar-brand-group' },
+        h(
+          'button',
+          {
+            className: 'topbar-home-btn',
+            type: 'button',
+            onClick: resetToHome,
+            title: 'Return to cLEANsheet home',
+          },
+          h('h1', { className: 'topbar-title' }, TOOL_META.name),
+        ),
+        h(
+          'span',
+          { className: 'topbar-pill' },
+          `v${TOOL_META.version} · Rubric ${TOOL_META.rubricVersion}`,
+        ),
+        h(
+          'a',
+          {
+            className: 'anrg-bar-sub-link',
+            href: TOOL_META.anrgUrl,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+          },
+          'ANRG · USC Viterbi',
+        ),
       ),
       h(
         'nav',
         { className: 'anrg-bar-nav', ariaLabel: 'ANRG and Project Links' },
         h(
           'a',
-          { href: TOOL_META.anrgUrl, target: '_blank', rel: 'noopener noreferrer' },
-          'anrg.usc.edu',
+          {
+            href: '#scope-limitations',
+            onClick: (e) => {
+              e.preventDefault();
+              const panel = document.getElementById('scope-limitations') as HTMLDetailsElement | null;
+              if (panel) {
+                panel.open = true;
+                panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+              }
+            },
+          },
+          'Limitations',
         ),
         h(
           'a',
@@ -258,38 +322,16 @@ function renderAnrgBar(): HTMLElement {
   );
 }
 
-function renderHero(): HTMLElement {
+/**
+ * Calm, centered landing headline shown ONLY in idle mode (disappears once results render
+ * so the Verdict Card sits immediately at the top of the viewport).
+ */
+function renderLandingIntro(): HTMLElement {
   return h(
-    'header',
-    { className: 'hero' },
-    h(
-      'div',
-      { className: 'hero-top' },
-      h(
-        'div',
-        { className: 'hero-brand-group' },
-        h('h1', { className: 'brand' }, TOOL_META.name),
-        h('span', { className: 'pill' }, `v${TOOL_META.version} · Rubric ${TOOL_META.rubricVersion}`),
-      ),
-      h(
-        'a',
-        {
-          className: 'anrg-logo-badge',
-          href: TOOL_META.anrgUrl,
-          target: '_blank',
-          rel: 'noopener noreferrer',
-          title: 'Autonomous Networks Research Group (ANRG), USC',
-        },
-        h('img', {
-          className: 'anrg-logo-img',
-          src: ANRG_LOGO_SRC,
-          alt: 'ANRG — Autonomous Networks Research Group, USC',
-          width: 53,
-          height: 44,
-        }),
-      ),
-    ),
-    h('p', { className: 'tagline' }, TOOL_META.tagline),
+    'section',
+    { className: 'landing-intro' },
+    h('h2', { className: 'landing-heading' }, 'Static Hygiene Grader for Lean 4 Repositories'),
+    h('p', { className: 'landing-tagline' }, TOOL_META.tagline),
   );
 }
 
@@ -368,25 +410,41 @@ function renderErrorCard(state: Extract<ViewState, { kind: 'error' }>): HTMLElem
   );
 }
 
+/**
+ * Collapsed-by-default 6-category rubric disclosure on the landing page,
+ * keeping idle view serene while preserving full discoverability on click.
+ */
 function renderIdleOverview(): HTMLElement {
   return h(
-    'section',
-    { className: 'card', ariaLabel: 'Six Deterministic Grading Categories' },
-    h('h2', null, 'What cLEANsheet Grades (6 Deterministic Categories)'),
+    'details',
+    {
+      className: 'card quiet-details',
+      id: 'rubric-overview',
+      ariaLabel: 'Six Deterministic Grading Categories',
+    },
+    h(
+      'summary',
+      { className: 'quiet-summary' },
+      h('span', { className: 'quiet-summary-title' }, 'What gets checked? (6 deterministic categories)'),
+      h('span', { className: 'quiet-toggle' }, 'Expand'),
+    ),
     h(
       'div',
-      { className: 'category-grid' },
-      ...GRADING_CATEGORIES.map((cat) =>
-        h(
-          'article',
-          { className: 'category-item' },
+      { className: 'quiet-body' },
+      h(
+        'div',
+        { className: 'category-grid' },
+        ...GRADING_CATEGORIES.map((cat) =>
           h(
-            'div',
-            { className: 'category-header' },
-            h('span', { className: 'category-title' }, `${cat.id}. ${cat.title}`),
-            h('span', { className: 'category-mode' }, cat.surveyModes),
+            'article',
+            { className: 'category-item' },
+            h(
+              'div',
+              { className: 'category-header' },
+              h('span', { className: 'category-title' }, `${cat.id}. ${cat.title}`),
+            ),
+            h('p', { className: 'category-summary' }, cat.summary),
           ),
-          h('p', { className: 'category-summary' }, cat.summary),
         ),
       ),
     ),
@@ -399,12 +457,7 @@ function renderFooter(): HTMLElement {
     { className: 'footer' },
     h(
       'div',
-      null,
-      'Trust boundary: v1 certifies deterministic static hygiene only—not dynamic compilation (v2) or semantic equivalence with prose (Layer A human/blueprint audit).',
-    ),
-    h(
-      'div',
-      null,
+      { className: 'footer-citation' },
       `Scientific basis: ${CITATION_META.authors} (${CITATION_META.year}), "${CITATION_META.title}" [arXiv:${CITATION_META.arxivId}].`,
     ),
     h(
@@ -470,18 +523,20 @@ function renderApp(): void {
   clearNode(root);
 
   const busy = viewState.kind === 'scanning';
+  const isIdle = viewState.kind === 'idle';
 
   const inputCard = renderInputForm(
     formValues,
     {
       busy,
+      compact: !isIdle,
       workerConfigured: Boolean(WORKER_URL),
       advancedOpen,
     },
     {
       onChangeValues: (patch) => {
         Object.assign(formValues, patch);
-        // Only re-render when clearing PAT explicitly (so button disappears); avoid focus loss on typing
+        // Only re-render when clearing PAT explicitly (so Clear button disappears); avoid focus loss on typing
         if ('pat' in patch && patch.pat === '') {
           renderApp();
         }
@@ -498,10 +553,20 @@ function renderApp(): void {
         advancedOpen = true;
         renderApp();
       },
+      onToggleAdvanced: () => {
+        advancedOpen = !advancedOpen;
+        renderApp();
+      },
     },
   );
 
-  const contentNodes: HTMLElement[] = [renderHero(), inputCard];
+  const contentNodes: HTMLElement[] = [];
+
+  if (isIdle) {
+    contentNodes.push(renderLandingIntro());
+  }
+
+  contentNodes.push(inputCard);
 
   if (viewState.kind === 'scanning') {
     contentNodes.push(renderProgressCard(viewState));
@@ -513,7 +578,7 @@ function renderApp(): void {
         viewState.data,
         (pickedSubdir) => {
           formValues.subdir = pickedSubdir;
-          advancedOpen = true;
+          advancedOpen = false;
           void startGithubScan(false);
         },
         () => {
@@ -532,16 +597,21 @@ function renderApp(): void {
         ),
       );
     }
-    contentNodes.push(renderExportBar(report));
-    contentNodes.push(
-      renderScorecard(report, {
+
+    // Focused Triage hierarchy: Verdict (+ inline Export) -> What to Fix First -> Category Breakdown
+    const scorecardStack = h(
+      'div',
+      { className: 'scorecard-stack' },
+      renderVerdictCard(report, {
         onAuditLatestHead: (defaultBranch) => {
           formValues.ref = defaultBranch;
           void startGithubScan(false);
         },
       }),
+      report.remediation.length > 0 ? renderActionPlan(report.remediation) : null,
+      renderCategoryMatrix(report),
     );
-    contentNodes.push(renderActionPlan(report.remediation));
+    contentNodes.push(scorecardStack);
   } else {
     contentNodes.push(renderIdleOverview());
   }
@@ -549,7 +619,7 @@ function renderApp(): void {
   contentNodes.push(renderLimitationsPanel());
   contentNodes.push(renderFooter());
 
-  root.appendChild(renderAnrgBar());
+  root.appendChild(renderTopBar());
   root.appendChild(h('main', { className: 'shell' }, ...contentNodes));
 }
 

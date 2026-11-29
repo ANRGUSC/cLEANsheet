@@ -42,6 +42,7 @@ describe('UI components & XSS safety (happy-dom)', () => {
     expect(scorecardEl.querySelector('img')).toBeNull();
     expect(scorecardEl.textContent).toContain('<img src=x onerror=alert(1)>');
     expect(scorecardEl.textContent).toContain('cLEANsheet Static Bronze');
+    expect(scorecardEl.querySelector('.verdict-headline')?.textContent).toContain('blocking issue');
     expect(scorecardEl.querySelectorAll('.cat-row')).toHaveLength(6);
 
     // Stale-HEAD button triggers callback

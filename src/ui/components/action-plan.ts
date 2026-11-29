@@ -2,7 +2,7 @@ import type { RemediationItem } from '../../core/types';
 import { copyToClipboard, flashButtonLabel, h } from '../dom';
 
 function priorityLabel(p: RemediationItem['priority']): string {
-  if (p === 'P0') return 'P0 · Blocking';
+  if (p === 'P0') return 'P0 · Blocker';
   if (p === 'P1') return 'P1 · Unlock Gold';
   return 'P2 · Polish';
 }
@@ -12,7 +12,7 @@ export function renderActionPlan(items: RemediationItem[]): HTMLElement {
     return h(
       'section',
       { className: 'card', ariaLabel: 'Path to a cLEANsheet' },
-      h('h2', null, 'Path to a cLEANsheet'),
+      h('h2', null, 'What to Fix First'),
       h(
         'p',
         { className: 'clean-note' },
@@ -21,10 +21,27 @@ export function renderActionPlan(items: RemediationItem[]): HTMLElement {
     );
   }
 
+  const p0Count = items.filter((i) => i.priority === 'P0').length;
+  const p1Count = items.filter((i) => i.priority === 'P1').length;
+
   return h(
     'section',
-    { className: 'card', ariaLabel: 'Path to a cLEANsheet' },
-    h('h2', null, `Path to a cLEANsheet (${items.length} next step${items.length === 1 ? '' : 's'})`),
+    { className: 'card action-card', ariaLabel: 'Path to a cLEANsheet' },
+    h(
+      'div',
+      { className: 'section-head-row' },
+      h('h2', null, 'What to Fix First'),
+      h(
+        'div',
+        { className: 'section-head-badges' },
+        p0Count > 0
+          ? h('span', { className: 'status-pill status-fail' }, `${p0Count} blocker${p0Count === 1 ? '' : 's'}`)
+          : null,
+        p1Count > 0
+          ? h('span', { className: 'status-pill status-warn' }, `${p1Count} warning${p1Count === 1 ? '' : 's'}`)
+          : null,
+      ),
+    ),
     h(
       'ol',
       { className: 'action-list' },
@@ -53,12 +70,12 @@ export function renderActionPlan(items: RemediationItem[]): HTMLElement {
           h(
             'div',
             { className: 'action-head' },
+            h('strong', { className: 'action-title' }, item.title),
             h(
               'span',
               { className: `priority-pill priority-${item.priority.toLowerCase()}` },
               priorityLabel(item.priority),
             ),
-            h('strong', { className: 'action-title' }, item.title),
           ),
           h('p', { className: 'action-summary' }, item.summary),
           item.affectedLocations && item.affectedLocations.length > 0

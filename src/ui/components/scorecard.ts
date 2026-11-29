@@ -1,6 +1,7 @@
 import { buildIssueReportUrl } from '../../core/export';
 import type { CategoryVerdict, Finding, ScorecardReportV1 } from '../../core/types';
 import { h } from '../dom';
+import { renderExportActions } from './export-bar';
 
 export interface ScorecardCallbacks {
   onAuditLatestHead: (defaultBranch: string) => void;
@@ -12,10 +13,81 @@ function tierClass(tier: ScorecardReportV1['summary']['tier']): string {
   return 'tier-bronze';
 }
 
+function verdictBorderClass(tier: ScorecardReportV1['summary']['tier']): string {
+  if (tier === 'Gold') return 'verdict-gold';
+  if (tier === 'Silver') return 'verdict-silver';
+  return 'verdict-bronze';
+}
+
 function statusClass(status: CategoryVerdict['status']): string {
   if (status === 'Pass') return 'status-pass';
   if (status === 'Warn') return 'status-warn';
   return 'status-fail';
+}
+
+function formatParadigmLabel(paradigm: ScorecardReportV1['summary']['authoringParadigm']): string {
+  if (paradigm === 'P4') return 'Pinned Spec (P4)';
+  if (paradigm === 'P3') return 'Blueprint (P3)';
+  if (paradigm === 'P1') return 'Standard (P1)';
+  return 'Unclassified';
+}
+
+/**
+ * Synthesizes a plain-English 1-sentence executive takeaway explaining WHY the repo
+ * received its tier so reviewers and authors grasp the outcome in <5 seconds.
+ */
+function buildVerdictHeadline(report: ScorecardReportV1): string {
+  const { summary, categories } = report;
+  const failingCats = categories.filter((c) => c.status === 'Fail');
+  const warningCats = categories.filter((c) => c.status === 'Warn');
+  const failFindingCount = failingCats.reduce(
+    (acc, c) => acc + c.findings.filter((f) => f.severity === 'fail').length,
+    0,
+  );
+  const warnFindingCount = warningCats.reduce(
+    (acc, c) => acc + c.findings.filter((f) => f.severity === 'warn').length,
+    0,
+  );
+
+  if (summary.tier === 'Gold') {
+    const ev =
+      summary.goldEvidence.length > 0
+        ? ` — ${summary.goldEvidence.slice(0, 2).join(' · ')}.`
+        : '.';
+    return `All 6 static hygiene categories passed${ev}`;
+  }
+
+  if (failingCats.length > 0) {
+    const countLabel =
+      failFindingCount === 1 ? '1 blocking issue' : `${failFindingCount} blocking issues`;
+    const names = failingCats
+      .slice(0, 2)
+      .map((c) => c.title)
+      .join(' & ');
+    const more = failingCats.length > 2 ? ` (+${failingCats.length - 2} more)` : '';
+    const warnSuffix =
+      warnFindingCount > 0
+        ? ` and ${warnFindingCount} warning${warnFindingCount === 1 ? '' : 's'}`
+        : '';
+    return `${countLabel}${warnSuffix} in ${names}${more}.`;
+  }
+
+  if (summary.incompleteScan) {
+    return `Incomplete scan (${summary.failedFetchCount} file${summary.failedFetchCount === 1 ? '' : 's'} skipped) — Static Gold withheld until all files load.`;
+  }
+
+  if (warningCats.length > 0) {
+    const countLabel =
+      warnFindingCount === 1 ? '1 warning caps' : `${warnFindingCount} warnings cap`;
+    const names = warningCats
+      .slice(0, 2)
+      .map((c) => c.title)
+      .join(' & ');
+    const more = warningCats.length > 2 ? ` (+${warningCats.length - 2} more)` : '';
+    return `Zero blockers; ${countLabel} this audit at Silver (${names}${more}).`;
+  }
+
+  return 'Static hygiene review complete.';
 }
 
 function renderFindingRow(report: ScorecardReportV1, finding: Finding): HTMLElement {
@@ -75,7 +147,7 @@ function renderCategoryRow(report: ScorecardReportV1, cat: CategoryVerdict): HTM
   if (failCount > 0) summaryBits.push(`${failCount} fail`);
   if (warnCount > 0) summaryBits.push(`${warnCount} warn`);
   if (infoCount > 0) summaryBits.push(`${infoCount} note`);
-  const summaryLabel = summaryBits.length > 0 ? summaryBits.join(' · ') : 'All checks clean';
+  const summaryLabel = summaryBits.length > 0 ? summaryBits.join(' · ') : 'Clean';
 
   const shouldDefaultOpen = cat.status === 'Fail';
 
@@ -90,13 +162,13 @@ function renderCategoryRow(report: ScorecardReportV1, cat: CategoryVerdict): HTM
         { className: 'cat-summary-left' },
         h('span', { className: `status-pill ${statusClass(cat.status)}` }, cat.status),
         h('span', { className: 'cat-name' }, `${cat.id}. ${cat.title}`),
-        h('span', { className: 'cat-mode' }, cat.surveyModes.join(', ')),
       ),
-      h('span', { className: 'cat-counts' }, summaryLabel),
+      h('span', { className: 'cat-counts' }, `${summaryLabel} ▾`),
     ),
     h(
       'div',
       { className: 'cat-body' },
+      h('div', { className: 'cat-survey-ref' }, `Survey taxonomy: ${cat.surveyModes.join(', ')}`),
       cat.findings.length > 0
         ? h(
             'ul',
@@ -108,7 +180,11 @@ function renderCategoryRow(report: ScorecardReportV1, cat: CategoryVerdict): HTM
   );
 }
 
-export function renderScorecard(
+/**
+ * Renders the top-of-page Verdict Card (Tier, 1-line summary, inline Export menu,
+ * compact single-row metrics strip, evidence pills, and concise trust line).
+ */
+export function renderVerdictCard(
   report: ScorecardReportV1,
   cb: ScorecardCallbacks,
 ): HTMLElement {
@@ -125,9 +201,12 @@ export function renderScorecard(
     ? `Local archive: ${target.repo}`
     : `${target.owner}/${target.repo}@${shortSha}`;
 
-  const banner = h(
+  return h(
     'section',
-    { className: 'card scorecard-banner', ariaLabel: 'Scorecard Executive Summary' },
+    {
+      className: `card scorecard-banner ${verdictBorderClass(summary.tier)}`,
+      ariaLabel: 'Scorecard Executive Summary',
+    },
     h(
       'div',
       { className: 'banner-top' },
@@ -138,16 +217,6 @@ export function renderScorecard(
           'div',
           { className: 'banner-badges' },
           h('span', { className: `tier tier-lg ${tierClass(summary.tier)}` }, summary.badgeLabel),
-          summary.incompleteScan
-            ? h('span', { className: 'status-pill status-warn' }, `Incomplete (${summary.failedFetchCount} skipped)`)
-            : null,
-          summary.operationalCoreModel
-            ? h('span', { className: 'pill' }, 'Zero-Mathlib Core Model')
-            : null,
-        ),
-        h(
-          'div',
-          { className: 'banner-target' },
           commitUrl
             ? h(
                 'a',
@@ -161,9 +230,16 @@ export function renderScorecard(
               )
             : h('span', { className: 'target-link' }, targetTitle),
           target.subdir ? h('span', { className: 'subdir-chip' }, `subdir: ${target.subdir}`) : null,
+          summary.incompleteScan
+            ? h('span', { className: 'status-pill status-warn' }, `Incomplete (${summary.failedFetchCount} skipped)`)
+            : null,
+          summary.operationalCoreModel
+            ? h('span', { className: 'pill' }, 'Zero-Mathlib Core Model')
+            : null,
         ),
+        h('p', { className: 'verdict-headline' }, buildVerdictHeadline(report)),
       ),
-      h('span', { className: 'timestamp-label' }, `Audited ${new Date(report.generatedAt).toLocaleString()}`),
+      renderExportActions(report),
     ),
 
     target.isBehindDefaultBranchHead && target.defaultBranch
@@ -197,20 +273,20 @@ export function renderScorecard(
 
     h(
       'div',
-      { className: 'metrics-grid' },
+      { className: 'metrics-strip' },
       h(
-        'div',
-        { className: 'metric-tile' },
-        h('span', { className: 'metric-label' }, 'Toolchain'),
-        h('span', { className: 'metric-value mono' }, summary.leanToolchain ?? 'Unpinned'),
+        'span',
+        { className: 'metric-inline' },
+        h('span', { className: 'metric-label-inline' }, 'Toolchain'),
+        h('strong', { className: 'mono' }, summary.leanToolchain ?? 'Unpinned'),
       ),
       h(
-        'div',
-        { className: 'metric-tile' },
-        h('span', { className: 'metric-label' }, 'Paper-Owned LoC'),
+        'span',
+        { className: 'metric-inline' },
+        h('span', { className: 'metric-label-inline' }, 'Owned LoC'),
         h(
-          'span',
-          { className: 'metric-value' },
+          'strong',
+          null,
           summary.ownedLoc.toLocaleString(),
           summary.excludedLoc > 0
             ? h('span', { className: 'metric-sub' }, ` (+${summary.excludedLoc.toLocaleString()} excl.)`)
@@ -218,16 +294,16 @@ export function renderScorecard(
         ),
       ),
       h(
-        'div',
-        { className: 'metric-tile' },
-        h('span', { className: 'metric-label' }, 'Lean Files / Theorems'),
-        h('span', { className: 'metric-value' }, `${summary.ownedLeanFiles} / ${summary.theoremCount}`),
+        'span',
+        { className: 'metric-inline' },
+        h('span', { className: 'metric-label-inline' }, 'Files / Theorems'),
+        h('strong', null, `${summary.ownedLeanFiles} / ${summary.theoremCount}`),
       ),
       h(
-        'div',
-        { className: 'metric-tile' },
-        h('span', { className: 'metric-label' }, 'Authoring Paradigm'),
-        h('span', { className: 'metric-value mono' }, summary.authoringParadigm),
+        'span',
+        { className: 'metric-inline' },
+        h('span', { className: 'metric-label-inline' }, 'Style'),
+        h('strong', null, formatParadigmLabel(summary.authoringParadigm)),
       ),
     ),
 
@@ -235,46 +311,74 @@ export function renderScorecard(
       ? h(
           'div',
           { className: 'evidence-row' },
-          h('span', { className: 'evidence-label' }, 'Detected audit evidence:'),
+          h('span', { className: 'evidence-label' }, 'Detected evidence:'),
           ...summary.goldEvidence.map((ev) => h('span', { className: 'evidence-pill' }, ev)),
         )
       : null,
 
     h(
-      'p',
+      'div',
       { className: 'trust-line' },
-      summary.verificationScope === 'dynamic-verified'
-        ? 'Verified via clean-room kernel replay + static hygiene. Semantic equivalence with manuscript prose still requires Layer A review. '
-        : 'Static hygiene check only — does not execute lake build, check transitive dependency axioms, or verify prose equivalence. ',
       h(
-        'a',
-        {
-          className: 'trust-more-link',
-          href: '#scope-limitations',
-          onClick: (e) => {
-            e.preventDefault();
-            const panel = document.getElementById('scope-limitations') as HTMLDetailsElement | null;
-            if (panel) {
-              panel.open = true;
-              panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-            }
+        'span',
+        null,
+        summary.verificationScope === 'dynamic-verified'
+          ? 'Verified via clean-room kernel replay + static hygiene. Semantic equivalence with manuscript prose still requires Layer A review. '
+          : 'Static hygiene check only — does not execute lake build, check transitive dependency axioms, or verify prose equivalence. ',
+        h(
+          'a',
+          {
+            className: 'trust-more-link',
+            href: '#scope-limitations',
+            onClick: (e) => {
+              e.preventDefault();
+              const panel = document.getElementById('scope-limitations') as HTMLDetailsElement | null;
+              if (panel) {
+                panel.open = true;
+                panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+              }
+            },
           },
-        },
-        'Read limitations →',
+          'Read limitations →',
+        ),
       ),
+      h('span', { className: 'timestamp-label' }, `Audited ${new Date(report.generatedAt).toLocaleString()}`),
     ),
   );
+}
 
-  const matrix = h(
+/**
+ * Renders the 6-category breakdown sorted by triage urgency (Fail → Warn → Pass),
+ * keeping passing categories quiet and moving survey mode codes inside expanded details.
+ */
+export function renderCategoryMatrix(report: ScorecardReportV1): HTMLElement {
+  const rank = (s: CategoryVerdict['status']): number =>
+    s === 'Fail' ? 0 : s === 'Warn' ? 1 : 2;
+  const ordered = [...report.categories].sort((a, b) => rank(a.status) - rank(b.status) || a.id - b.id);
+
+  return h(
     'section',
     { className: 'card', ariaLabel: 'Six-Category Grading Matrix' },
-    h('h2', null, '6-Category Grading Matrix'),
+    h('h2', null, 'Category Breakdown'),
     h(
       'div',
       { className: 'cat-matrix' },
-      ...report.categories.map((cat) => renderCategoryRow(report, cat)),
+      ...ordered.map((cat) => renderCategoryRow(report, cat)),
     ),
   );
+}
 
-  return h('div', { className: 'scorecard-stack' }, banner, matrix);
+/**
+ * Renders both the Verdict Card and the Category Breakdown stacked together.
+ */
+export function renderScorecard(
+  report: ScorecardReportV1,
+  cb: ScorecardCallbacks,
+): HTMLElement {
+  return h(
+    'div',
+    { className: 'scorecard-stack' },
+    renderVerdictCard(report, cb),
+    renderCategoryMatrix(report),
+  );
 }
