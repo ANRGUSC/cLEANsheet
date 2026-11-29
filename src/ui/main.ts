@@ -120,6 +120,7 @@ const dynamicState: DynamicPanelState = {
   forkRepo: '',
   forkPat: '',
   statusMessage: undefined,
+  statusCode: undefined,
   statusKind: undefined,
   queuedActionsUrl: undefined,
   highlightFallback: undefined,
@@ -327,6 +328,7 @@ function resetDynamicTransientStatus(): void {
   dynamicState.busy = false;
   dynamicState.selectedMethod = undefined;
   dynamicState.statusMessage = undefined;
+  dynamicState.statusCode = undefined;
   dynamicState.statusKind = undefined;
   dynamicState.queuedActionsUrl = undefined;
   dynamicState.highlightFallback = undefined;
@@ -714,12 +716,20 @@ scanWorker.addEventListener('message', (event: MessageEvent<WorkerResponse>) => 
   }
 });
 
+function scrollDynamicStatusIntoView(): void {
+  const el = document.getElementById('dynamic-status-callout');
+  if (el && typeof el.scrollIntoView === 'function') {
+    el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+}
+
 async function handleDispatchPublicPool(mode: 'oauth' | 'passcode' = 'oauth'): Promise<void> {
   if (viewState.kind !== 'result' || !WORKER_URL) return;
   const { report } = viewState;
   activeTab = 'kernel';
   dynamicState.busy = true;
   dynamicState.statusMessage = 'Checking cache, static pre-gate & dispatching to clean-room runner…';
+  dynamicState.statusCode = undefined;
   dynamicState.statusKind = 'info';
   dynamicState.highlightFallback = undefined;
   renderApp();
@@ -748,6 +758,7 @@ async function handleDispatchPublicPool(mode: 'oauth' | 'passcode' = 'oauth'): P
     saveStoredOAuthSession(undefined);
   }
 
+  let shouldScrollStatus = false;
   if (outcome.kind === 'cached' && outcome.attestation) {
     stopDynamicPolling();
     clearStoredPendingJob(viewState.report);
@@ -757,6 +768,7 @@ async function handleDispatchPublicPool(mode: 'oauth' | 'passcode' = 'oauth'): P
       report: applyDynamicAttestation(viewState.report, outcome.attestation),
     };
     dynamicState.statusMessage = outcome.message;
+    dynamicState.statusCode = undefined;
     dynamicState.statusKind = 'success';
   } else if (outcome.kind === 'queued') {
     const job: InFlightDynamicJob = {
@@ -773,6 +785,7 @@ async function handleDispatchPublicPool(mode: 'oauth' | 'passcode' = 'oauth'): P
       ? ` (Quota: ${outcome.quota.userUsed}/${outcome.quota.userLimit} user, ${outcome.quota.globalUsed}/${outcome.quota.globalLimit} global today)`
       : '';
     dynamicState.statusMessage = `${outcome.message}${quotaText}`;
+    dynamicState.statusCode = undefined;
     dynamicState.statusKind = 'info';
   } else if (outcome.kind === 'fallback') {
     dynamicState.highlightFallback = outcome.fallback;
@@ -782,12 +795,17 @@ async function handleDispatchPublicPool(mode: 'oauth' | 'passcode' = 'oauth'): P
       dynamicState.selectedMethod = 'cli';
     }
     dynamicState.statusMessage = outcome.message;
+    dynamicState.statusCode = outcome.code;
     dynamicState.statusKind = 'warn';
+    shouldScrollStatus = true;
   } else {
     dynamicState.statusMessage = outcome.message;
+    dynamicState.statusCode = outcome.code;
     dynamicState.statusKind = 'error';
+    shouldScrollStatus = true;
   }
   renderApp();
+  if (shouldScrollStatus) scrollDynamicStatusIntoView();
 }
 
 async function handleDispatchReviewerFork(): Promise<void> {
@@ -796,6 +814,7 @@ async function handleDispatchReviewerFork(): Promise<void> {
   activeTab = 'kernel';
   dynamicState.busy = true;
   dynamicState.statusMessage = 'Dispatching clean-room verification on your Reviewer Fork…';
+  dynamicState.statusCode = undefined;
   dynamicState.statusKind = 'info';
   renderApp();
 
@@ -812,6 +831,7 @@ async function handleDispatchReviewerFork(): Promise<void> {
   if (viewState.kind !== 'result') return;
 
   dynamicState.statusMessage = res.message;
+  dynamicState.statusCode = res.ok ? undefined : 'FORK_DISPATCH_FAILED';
   dynamicState.statusKind = res.ok ? 'info' : 'error';
   if (res.ok) {
     const job: InFlightDynamicJob = {
@@ -827,6 +847,7 @@ async function handleDispatchReviewerFork(): Promise<void> {
     startDynamicPolling();
   }
   renderApp();
+  if (!res.ok) scrollDynamicStatusIntoView();
 }
 
 async function handleCheckGithubAttestations(attestationRepo?: string): Promise<void> {

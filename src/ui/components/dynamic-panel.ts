@@ -1,4 +1,5 @@
 import {
+  buildIssueReportUrl,
   evaluateStaticPreGate,
   isCryptographicallyVerifiedAttestation,
   TOOL_META,
@@ -36,6 +37,7 @@ export interface DynamicPanelState {
   forkRepo: string;
   forkPat: string;
   statusMessage?: string;
+  statusCode?: string;
   statusKind?: 'info' | 'warn' | 'error' | 'success';
   queuedActionsUrl?: string;
   highlightFallback?: 'reviewer-fork' | 'local-cli';
@@ -750,11 +752,109 @@ function renderComparisonCard(): HTMLElement {
   );
 }
 
+function renderStatusCallout(
+  report: ScorecardReportV1,
+  state: DynamicPanelState,
+): HTMLElement | null {
+  if (!state.statusMessage) return null;
+
+  const isError = state.statusKind === 'error';
+  const isWarn = state.statusKind === 'warn';
+  const isSuccess = state.statusKind === 'success';
+  const calloutClass = isError
+    ? 'callout-error'
+    : isWarn
+      ? 'callout-warn'
+      : isSuccess
+        ? 'callout-pass'
+        : 'callout-info';
+
+  const issueUrl =
+    isError || isWarn
+      ? buildIssueReportUrl({
+          report,
+          errorContext: {
+            sourceKind: report.target.sourceKind,
+            targetInput:
+              report.target.sourceKind === 'local-zip'
+                ? undefined
+                : `${report.target.owner}/${report.target.repo}`,
+            commitSha: report.target.commitSha,
+            subdir: report.target.subdir,
+            errorCode: state.statusCode ?? (isError ? 'DYNAMIC_VERIFY_ERROR' : 'DYNAMIC_VERIFY_WARN'),
+            errorMessage: state.statusMessage,
+          },
+        })
+      : undefined;
+
+  const headlineLabel = isError
+    ? 'Verification Error'
+    : isWarn
+      ? state.highlightFallback === 'reviewer-fork'
+        ? 'Switched to Your Own GitHub Fork'
+        : 'Verification Notice'
+      : isSuccess
+        ? 'Verification Update'
+        : 'Verification Status';
+
+  return h(
+    'div',
+    {
+      id: 'dynamic-status-callout',
+      className: `callout ${calloutClass} dynamic-status-callout`,
+      role: isError || isWarn ? 'alert' : 'status',
+    },
+    h(
+      'div',
+      { className: 'dynamic-status-content' },
+      h(
+        'div',
+        { className: 'dynamic-status-head' },
+        h('strong', null, headlineLabel),
+        state.statusCode
+          ? h('code', { className: 'status-code-chip' }, state.statusCode)
+          : null,
+      ),
+      h('div', { className: 'dynamic-status-msg' }, state.statusMessage),
+    ),
+    h(
+      'div',
+      { className: 'inline-actions' },
+      state.queuedActionsUrl && !state.inFlight
+        ? h(
+            'a',
+            {
+              className: 'btn btn-small btn-secondary',
+              href: state.queuedActionsUrl,
+              target: '_blank',
+              rel: 'noopener noreferrer',
+            },
+            'Open GitHub Actions Run ↗',
+          )
+        : null,
+      issueUrl
+        ? h(
+            'a',
+            {
+              className: 'btn btn-small btn-ghost dynamic-report-bug-btn',
+              href: issueUrl,
+              target: '_blank',
+              rel: 'noopener noreferrer',
+              title: 'Opens a pre-filled GitHub bug report with this repository, commit SHA, and diagnostic error code',
+            },
+            'Report Bug on GitHub ↗',
+          )
+        : null,
+    ),
+  );
+}
+
 function renderRunnerAccordion(
   report: ScorecardReportV1,
   state: DynamicPanelState,
   cb: DynamicPanelCallbacks,
   fileInput: HTMLElement,
+  inlineStatusCallout: HTMLElement | null = null,
 ): HTMLElement {
   const preGate = evaluateStaticPreGate(report);
   const isGithubPublic = report.target.sourceKind === 'github-public';
@@ -880,7 +980,7 @@ function renderRunnerAccordion(
                             h(
                               'span',
                               { className: 'dynamic-muted' },
-                              'Signed in for abuse mitigation (read-only identity · up to 3 runs/day)',
+                              'Signed in for abuse mitigation (read-only identity · up to 10 builds/UTC day)',
                             ),
                             cb.onSignOutGithub
                               ? h(
@@ -958,7 +1058,7 @@ function renderRunnerAccordion(
                               'p',
                               { className: 'oauth-privacy-line' },
                               h('strong', null, 'Why GitHub Sign-In? '),
-                              'Strictly for abuse mitigation & fair rate limiting on ANRG’s free shared runner (verifies your account is ≥ 30 days old · up to 3 builds/day).',
+                              'Strictly for abuse mitigation & fair rate limiting on ANRG’s free shared runner (verifies your account is ≥ 30 days old · up to 10 builds/UTC day).',
                             ),
                             h(
                               'p',
@@ -1257,6 +1357,7 @@ function renderRunnerAccordion(
           : 'Local .zip archives stay strictly offline in your browser. Run the Docker CLI locally and upload the resulting JSON.',
       ),
     ),
+    inlineStatusCallout,
     preGateCallout,
     h(
       'div',
@@ -1298,44 +1399,22 @@ export function renderDynamicPanel(
     },
   });
 
-  const statusCallout = state.statusMessage
-    ? h(
-        'div',
-        {
-          className: `callout ${
-            state.statusKind === 'error' || state.statusKind === 'warn'
-              ? 'callout-warn'
-              : 'callout-info'
-          }`,
-        },
-        h('span', null, state.statusMessage),
-        state.queuedActionsUrl && !state.inFlight
-          ? h(
-              'a',
-              {
-                className: 'btn btn-small btn-secondary',
-                href: state.queuedActionsUrl,
-                target: '_blank',
-                rel: 'noopener noreferrer',
-              },
-              'Open GitHub Actions Run ↗',
-            )
-          : null,
-      )
-    : null;
-
+  const statusCallout = renderStatusCallout(report, state);
   const sections: Array<HTMLElement | null> = [];
 
-  if (statusCallout) sections.push(statusCallout);
-
   if (att) {
+    if (statusCallout && (isVerified || state.inFlight)) {
+      sections.push(statusCallout);
+    }
     sections.push(renderAttestationSummary(report, att, cb));
   }
 
   if (state.inFlight && !isVerified) {
+    if (statusCallout && !att) sections.push(statusCallout);
     sections.push(renderInFlightCard(report, state, cb));
     sections.push(fileInput);
   } else if (isVerified) {
+    if (statusCallout && !att) sections.push(statusCallout);
     // Already cryptographically Verified Gold: tuck alternative/local CLI runner inside a quiet <details>
     sections.push(
       h(
@@ -1356,7 +1435,9 @@ export function renderDynamicPanel(
     );
   } else {
     sections.push(renderComparisonCard());
-    sections.push(renderRunnerAccordion(report, state, cb, fileInput));
+    // Place status/error/fallback callouts right inside the Runner Card above the OR accordion
+    // so the user sees them immediately without scrolling up past the comparison table.
+    sections.push(renderRunnerAccordion(report, state, cb, fileInput, statusCallout));
   }
 
   return h(

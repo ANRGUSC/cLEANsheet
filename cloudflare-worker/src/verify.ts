@@ -586,9 +586,9 @@ export async function handleVerifyDispatchEndpoint(
     );
   }
 
-  // 3. Per-user (3/day) and global (40/day) daily quota enforcement
-  const maxUserDaily = parsePositiveInt(env.MAX_USER_DAILY_BUILDS, 3);
-  const maxGlobalDaily = parsePositiveInt(env.MAX_GLOBAL_DAILY_BUILDS, 40);
+  // 3. Per-user (10/day) and global (100/day) daily quota enforcement (resets 00:00 UTC)
+  const maxUserDaily = parsePositiveInt(env.MAX_USER_DAILY_BUILDS, 10);
+  const maxGlobalDaily = parsePositiveInt(env.MAX_GLOBAL_DAILY_BUILDS, 100);
   const day = utcDayKey(now);
   const userQuotaKey = `quota:user:${day}:${auth.actorKey}`;
   const globalQuotaKey = `quota:global:${day}`;
@@ -599,7 +599,7 @@ export async function handleVerifyDispatchEndpoint(
   if (globalUsed >= maxGlobalDaily) {
     return deps.makeJsonResponse(
       {
-        error: `Shared public runner pool reached its global daily cap (${maxGlobalDaily} builds/day). Use the Reviewer Fork Runner fallback to run on your own free public Actions minutes.`,
+        error: `Shared public runner pool reached its global daily cap (${maxGlobalDaily} builds/UTC day; resets at 00:00 UTC). Use Your Own GitHub Fork below to run on your own free public Actions minutes.`,
         code: 'GLOBAL_QUOTA_EXCEEDED',
         fallback: 'reviewer-fork',
         quota: { userUsed, userLimit: maxUserDaily, globalUsed, globalLimit: maxGlobalDaily },
@@ -612,7 +612,7 @@ export async function handleVerifyDispatchEndpoint(
   if (userUsed >= maxUserDaily) {
     return deps.makeJsonResponse(
       {
-        error: `You have reached your daily shared-pool limit (${maxUserDaily} builds/day). Use the Reviewer Fork Runner fallback or local CLI.`,
+        error: `You have reached your daily shared-pool limit (${userUsed}/${maxUserDaily} builds used on UTC day ${day}; resets at 00:00 UTC). Use Your Own GitHub Fork below or Local Docker CLI.`,
         code: 'USER_QUOTA_EXCEEDED',
         fallback: 'reviewer-fork',
         quota: { userUsed, userLimit: maxUserDaily, globalUsed, globalLimit: maxGlobalDaily },

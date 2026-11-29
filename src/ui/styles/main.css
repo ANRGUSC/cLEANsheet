@@ -482,9 +482,64 @@ code,
   color: var(--warn-fg);
 }
 
+.callout-error {
+  background: var(--fail-bg);
+  color: var(--fail-fg);
+  border: 1px solid var(--fail-fg);
+  border-left-width: 4px;
+}
+
+.callout-pass {
+  background: var(--pass-bg);
+  color: var(--pass-fg);
+  border: 1px solid var(--pass-border);
+}
+
 .callout-info {
   background: var(--info-bg);
   color: var(--info-fg);
+}
+
+.dynamic-status-callout {
+  align-items: flex-start;
+  border-left: 4px solid currentColor;
+}
+
+.dynamic-status-content {
+  flex: 1 1 320px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.dynamic-status-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.status-code-chip {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 0.08rem 0.42rem;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.08);
+}
+
+.dynamic-status-msg {
+  font-size: 0.83rem;
+  line-height: 1.45;
+}
+
+.dynamic-report-bug-btn {
+  border-color: currentColor;
+  color: inherit;
+  opacity: 0.9;
+}
+
+.dynamic-report-bug-btn:hover {
+  opacity: 1;
 }
 
 /* Subdir Picker */

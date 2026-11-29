@@ -607,10 +607,15 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
     await expect(page.locator('.oauth-privacy-box')).toContainText('abuse mitigation');
     await expect(page.locator('.oauth-privacy-box')).toContainText('zero repository scopes');
 
-    // Expand quiet reviewer passcode link -> hit 429 cap -> auto-selects & highlights Reviewer Fork -> dispatch succeeds & enters live progress
+    // Expand quiet reviewer passcode link -> hit 429 cap -> surfaces visible inline notice with error code & pre-filled GitHub Bug Report link -> auto-selects & highlights Reviewer Fork
     await page.locator('#reviewer-passcode-disclosure summary').click();
     await page.locator('#verify-passcode-input').fill('CONF-2026');
     await page.locator('#dispatch-passcode-btn').click();
+    await expect(page.locator('#dynamic-status-callout')).toContainText('GLOBAL_QUOTA_EXCEEDED');
+    await expect(page.locator('#dynamic-status-callout .dynamic-report-bug-btn')).toHaveAttribute(
+      'href',
+      /github\.com\/ANRGUSC\/cLEANsheet\/issues\/new/,
+    );
     await expect(page.locator('#reviewer-fork-section')).toHaveClass(/dynamic-option-highlight/);
     await expect(page.locator('#reviewer-fork-section')).toHaveClass(/is-selected/);
 

@@ -6,8 +6,8 @@ compatibility_date = "2026-11-01"
 ALLOWED_ORIGINS = "https://anrgusc.github.io,http://localhost:5173,http://127.0.0.1:5173"
 VERIFY_DISPATCH_REPO = "ANRGUSC/cLEANsheet"
 VERIFY_WORKFLOW_REF = "main"
-MAX_USER_DAILY_BUILDS = "3"
-MAX_GLOBAL_DAILY_BUILDS = "40"
+MAX_USER_DAILY_BUILDS = "10"
+MAX_GLOBAL_DAILY_BUILDS = "100"
 MIN_GITHUB_ACCOUNT_AGE_DAYS = "30"
 
 [[kv_namespaces]]
