@@ -28,6 +28,10 @@ on:
         required: false
         type: boolean
         default: false
+    secrets:
+      VERIFY_CALLBACK_SECRET:
+        description: 'Optional shared secret for recording verified results into Cloudflare Worker KV cache'
+        required: false
     outputs:
       build_passed:
         description: 'Whether clean-room lake build succeeded'
@@ -224,19 +228,23 @@ jobs:
           fi
 
       - name: Attest clean-room dynamic report via GitHub OIDC + Sigstore
-        if: ${{ hashFiles('out/cleansheet-dynamic.v2.json') != '' }}
+        if: hashFiles('out/cleansheet-dynamic.v2.json') != ''
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: out/cleansheet-dynamic.v2.json
 
       - name: Publish result to Cloudflare Worker SHA cache (if configured)
-        if: ${{ hashFiles('out/cleansheet-dynamic.v2.json') != '' && vars.VITE_WORKER_URL != '' && secrets.VERIFY_CALLBACK_SECRET != '' }}
+        if: hashFiles('out/cleansheet-dynamic.v2.json') != ''
         env:
           WORKER_URL: ${{ vars.VITE_WORKER_URL }}
           CALLBACK_SECRET: ${{ secrets.VERIFY_CALLBACK_SECRET }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
+          if [[ -z "$WORKER_URL" || -z "$CALLBACK_SECRET" ]]; then
+            echo "Worker callback not configured; skipping cache record."
+            exit 0
+          fi
           python3 - <<'PY' | curl -fsS -X POST "${WORKER_URL%/}/verify/record" \
             -H "Content-Type: application/json" \
             -H "Authorization: Bearer ${CALLBACK_SECRET}" \
@@ -260,7 +268,7 @@ jobs:
           retention-days: 1
 
       - name: Fail job if clean-room build or axiom audit failed
-        if: ${{ steps.summary.outputs.build_passed != 'true' || steps.summary.outputs.axiom_clean != 'true' }}
+        if: steps.summary.outputs.build_passed != 'true' || steps.summary.outputs.axiom_clean != 'true'
         run: |
           echo "Clean-room verification failed (build_passed=${{ steps.summary.outputs.build_passed }}, axiom_clean=${{ steps.summary.outputs.axiom_clean }})." >&2
           exit 1
