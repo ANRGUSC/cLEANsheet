@@ -7,6 +7,8 @@ export const TOOL_META = {
   repoOwner: 'ANRGUSC',
   repoName: 'cLEANsheet',
   repoUrl: 'https://github.com/ANRGUSC/cLEANsheet',
+  orgUrl: 'https://github.com/ANRGUSC',
+  anrgUrl: 'https://anrg.usc.edu/',
   pagesUrl: 'https://anrgusc.github.io/cLEANsheet/',
   studyRepoUrl: 'https://github.com/ANRGUSC/lean-engineering-study',
   license: 'BSD-3-Clause',

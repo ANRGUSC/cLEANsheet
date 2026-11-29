@@ -4,6 +4,10 @@ export interface ElementProps {
   className?: string;
   id?: string;
   href?: string;
+  src?: string;
+  alt?: string;
+  width?: number;
+  height?: number;
   target?: string;
   rel?: string;
   type?: string;
@@ -41,6 +45,10 @@ export function h<K extends keyof HTMLElementTagNameMap>(
     if (props.className) el.className = props.className;
     if (props.id) el.id = props.id;
     if (props.href !== undefined) el.setAttribute('href', safeHref(props.href));
+    if (props.src !== undefined) el.setAttribute('src', safeHref(props.src));
+    if (props.alt !== undefined) el.setAttribute('alt', props.alt);
+    if (props.width !== undefined) el.setAttribute('width', String(props.width));
+    if (props.height !== undefined) el.setAttribute('height', String(props.height));
     if (props.target) el.setAttribute('target', props.target);
     if (props.rel) el.setAttribute('rel', props.rel);
     if (props.type) el.setAttribute('type', props.type);
