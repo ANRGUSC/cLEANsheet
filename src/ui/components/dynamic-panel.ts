@@ -6,6 +6,7 @@ import {
   type DynamicAttestationV2,
   type ScorecardReportV1,
 } from '../../core';
+import type { DynamicJobPhase } from '../../github/dynamic-bridge';
 import { copyToClipboard, flashButtonLabel, h } from '../dom';
 
 export type DynamicRunnerMethod = 'cloud' | 'fork' | 'cli';
@@ -23,6 +24,10 @@ export interface InFlightDynamicJob {
   actionsUrl?: string;
   forkRepo?: string;
   recoveredFromReload?: boolean;
+  /** Real-time phase pushed by GitHub Actions -> Cloudflare Worker KV (when available). */
+  livePhase?: DynamicJobPhase;
+  livePhaseMessage?: string;
+  livePhaseUpdatedAt?: string;
 }
 
 export interface DynamicPanelState {
@@ -77,6 +82,34 @@ export function estimateAsyncPhaseIndex(elapsedSec: number): number {
   if (elapsedSec < 65) return 1; // Cache & pinned dependency prep
   if (elapsedSec < 180) return 2; // Offline lake build (--network=none)
   return 3; // Axiom audit & Sigstore attestation
+}
+
+export function resolveAsyncPhase(
+  job: InFlightDynamicJob,
+  elapsedSec: number,
+): { index: number; isLive: boolean; detail: string } {
+  const livePhaseMap: Partial<Record<DynamicJobPhase, number>> = {
+    queued: 0,
+    cache_prep: 1,
+    offline_build: 2,
+    attesting: 3,
+  };
+  if (job.livePhase && job.livePhase in livePhaseMap) {
+    const idx = livePhaseMap[job.livePhase] ?? 0;
+    const base = ASYNC_PHASES[idx] ?? ASYNC_PHASES[0];
+    return {
+      index: idx,
+      isLive: true,
+      detail: job.livePhaseMessage?.trim() || base.detail,
+    };
+  }
+  const idx = estimateAsyncPhaseIndex(elapsedSec);
+  const base = ASYNC_PHASES[idx] ?? ASYNC_PHASES[0];
+  return {
+    index: idx,
+    isLive: false,
+    detail: base.detail,
+  };
 }
 
 const ASYNC_PHASES = [
@@ -264,7 +297,9 @@ export function renderStaticHandoffCard(
 
   if (state.inFlight) {
     const elapsedSec = Math.max(0, Math.floor((Date.now() - state.inFlight.startedAtMs) / 1000));
-    const phase = ASYNC_PHASES[estimateAsyncPhaseIndex(elapsedSec)] ?? ASYNC_PHASES[0];
+    const resolved = resolveAsyncPhase(state.inFlight, elapsedSec);
+    const phase = ASYNC_PHASES[resolved.index] ?? ASYNC_PHASES[0];
+    const stagePrefix = resolved.isLive ? 'Live stage' : 'Est. stage';
     return h(
       'section',
       { className: 'handoff-card is-running', ariaLabel: 'Kernel Verification Progress' },
@@ -283,8 +318,8 @@ export function renderStaticHandoffCard(
           'span',
           { className: 'handoff-sub' },
           state.inFlight.recoveredFromReload
-            ? `Resumed after reload · Est. stage: ${phase.label}. Safe to browse static findings while it finishes.`
-            : `Est. stage: ${phase.label}. Safe to browse static findings or reload this tab while it finishes.`,
+            ? `Resumed after reload · ${stagePrefix}: ${phase.label}. Safe to browse static findings while it finishes.`
+            : `${stagePrefix}: ${phase.label}. Safe to browse static findings or reload this tab while it finishes.`,
         ),
       ),
       h(
@@ -574,10 +609,11 @@ function renderInFlightCard(
 ): HTMLElement {
   const job = state.inFlight!;
   const elapsedSec = Math.max(0, Math.floor((Date.now() - job.startedAtMs) / 1000));
-  const activePhase = estimateAsyncPhaseIndex(elapsedSec);
-  const pct = [18, 42, 72, 92][activePhase];
+  const resolved = resolveAsyncPhase(job, elapsedSec);
+  const activePhase = resolved.index;
+  const pct = [15, 40, 72, 92][activePhase];
   const shortSha = report.target.commitSha.slice(0, 7);
-  const countdown = state.pollCountdownSec ?? 15;
+  const countdown = state.pollCountdownSec ?? 10;
 
   const progressFill = h('div', { className: 'async-bar-fill' });
   progressFill.style.width = `${pct}%`;
@@ -594,7 +630,7 @@ function renderInFlightCard(
       ? h(
           'div',
           { className: 'callout callout-info' },
-          `Session recovered after reload: Found your active clean-room verification run for commit ${shortSha} and resumed automatic status checks.`,
+          `Session recovered after reload: Found your active clean-room verification run for commit ${shortSha} and resumed automatic live status tracking.`,
         )
       : null,
     h(
@@ -612,7 +648,7 @@ function renderInFlightCard(
         'span',
         { className: 'async-meta mono' },
         h('span', { dataset: { liveElapsed: 'true' } }, formatElapsedTime(elapsedSec)),
-        ' elapsed · est. 2–5 min',
+        resolved.isLive ? ' elapsed · live runner telemetry' : ' elapsed · est. 2–5 min',
       ),
     ),
     h('div', { className: 'async-bar-track' }, progressFill),
@@ -622,11 +658,12 @@ function renderInFlightCard(
       ...ASYNC_PHASES.map((phase, idx) => {
         const cls = idx < activePhase ? 'done' : idx === activePhase ? 'active' : 'pending';
         const icon = idx < activePhase ? '✓' : idx === activePhase ? '●' : '○';
+        const detail = idx === activePhase && resolved.isLive ? resolved.detail : phase.detail;
         return h(
           'div',
           { className: `phase-box ${cls}` },
           h('div', { className: 'phase-label' }, `${icon} ${phase.label}`),
-          h('div', { className: 'phase-detail' }, phase.detail),
+          h('div', { className: 'phase-detail' }, detail),
         );
       }),
     ),
@@ -640,31 +677,19 @@ function renderInFlightCard(
         h(
           'div',
           { className: 'async-poll-line' },
-          'Checking status automatically in ',
+          'Live progress updates automatically every 10s (next refresh in ',
           h('strong', { dataset: { liveCountdown: 'true' } }, `${countdown}s`),
-          `. Reopening this permalink restores progress or upgrades to Verified Gold once commit ${shortSha} finishes.`,
+          `). Reopening this permalink restores progress or upgrades to Verified Gold once commit ${shortSha} finishes.`,
         ),
       ),
       h(
         'div',
         { className: 'inline-actions' },
-        cb.onPollNow
-          ? h(
-              'button',
-              {
-                className: 'btn btn-small btn-secondary',
-                type: 'button',
-                disabled: state.busy,
-                onClick: () => cb.onPollNow?.(),
-              },
-              state.busy ? 'Checking…' : 'Check Status Now',
-            )
-          : null,
         job.actionsUrl
           ? h(
               'a',
               {
-                className: 'btn btn-small btn-ghost',
+                className: 'btn btn-small btn-secondary',
                 href: job.actionsUrl,
                 target: '_blank',
                 rel: 'noopener noreferrer',

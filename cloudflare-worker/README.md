@@ -9,7 +9,7 @@ A zero-logging Cloudflare Worker supporting v1 read-only ingestion and v2 gated 
 
 ## v2 Gated Clean-Room Verification Endpoints
 
-- **`GET /verify/status/:owner/:repo/:sha?subdir=...`**: Checks the permanent SHA-keyed Cloudflare KV cache (`VERIFY_CACHE`) for an already-completed or in-flight verification (`status: "cached" | "queued" | "not_found"`).
+- **`GET /verify/status/:owner/:repo/:sha?subdir=...`**: Checks the permanent SHA-keyed Cloudflare KV cache (`VERIFY_CACHE`) for an already-completed, in-flight, or failed verification (`status: "cached" | "queued" | "failed" | "not_found"`), returning live runner phase telemetry (`phase`, `phaseMessage`, `phaseUpdatedAt`, exact `actionsUrl`, and `error` on failure).
 - **`GET /auth/github/start` & `GET /auth/github/callback`**: 1-click GitHub Sign-In requesting **zero repository scopes** (read-only public identity only: numeric ID, username, account creation date). Enforces the `≥ 30` day account-age abuse check, discards GitHub's token immediately on the Worker, and returns a short-lived (24h) HMAC-SHA256 signed cLEANsheet session token (`cs1.<payload>.<sig>`).
 - **`POST /verify`**: Enforces all v2 abuse & billing guardrails before dispatching `ANRGUSC/cLEANsheet/.github/workflows/verify.yml`:
   1. **Permanent SHA Dedup Cache:** Returns cached results immediately without consuming quota.
@@ -17,7 +17,8 @@ A zero-logging Cloudflare Worker supporting v1 read-only ingestion and v2 gated 
   3. **Daily Quotas:** Enforces per-user (`10`/UTC day) and global (`100`/UTC day) limits (resets at `00:00 UTC`), returning structured `429` responses with `fallback: "reviewer-fork"` when capped.
   4. **v1 Static Pre-Gate:** Reuses `src/core/` directly inside the Worker to require an official pinned `lean-toolchain`, valid `lakefile.*` with zero escaping `../` paths, zero live soundness bypasses, and `≤ 15,000` owned LoC.
   5. **Workflow Dispatch:** Dispatches `verify.yml` on standard public `ubuntu-latest` runners (`$0/min`).
-- **`POST /verify/record`**: Authenticated callback (`VERIFY_CALLBACK_SECRET`) invoked by `verify.yml` on completion to persist verified `cleansheet-dynamic.v2.json` results permanently into `VERIFY_CACHE`.
+- **`POST /verify/progress`**: Authenticated callback (`VERIFY_CALLBACK_SECRET`) invoked by the trusted host steps of `verify.yml` and `run_cleanroom.py` (never passed into the `--network=none` Phase B container) to push live phase transitions (`cache_prep` → `offline_build` → `attesting` / `failed`) and the exact live GitHub Actions run URL into `VERIFY_CACHE` for automatic 10-second progressive UI updates.
+- **`POST /verify/record`**: Authenticated callback (`VERIFY_CALLBACK_SECRET`) invoked by `verify.yml` on completion to persist verified `cleansheet-dynamic.v2.json` results permanently into `VERIFY_CACHE` (or record short-TTL `failed` diagnostics on `fail_runner`).
 
 ## Deploy & Configure (Recommended: `ANRGUSC` Org-Owned GitHub App)
 

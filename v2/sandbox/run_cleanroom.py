@@ -39,6 +39,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -68,6 +69,48 @@ STANDARD_AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
 
 def _log(msg: str) -> None:
     print(msg, file=sys.stderr, flush=True)
+
+
+def _report_progress(
+    *,
+    phase: str,
+    message: str,
+    owner: str | None,
+    repo: str | None,
+    commit_sha: str,
+    subdir: str,
+) -> None:
+    """Best-effort live phase callback from the trusted host harness (never called inside Phase B)."""
+    url = os.environ.get("CLEANSHEET_PROGRESS_URL", "").strip()
+    secret = os.environ.get("CLEANSHEET_PROGRESS_SECRET", "").strip()
+    if not url or not secret or not owner or not repo:
+        return
+    payload: dict[str, Any] = {
+        "owner": owner,
+        "repo": repo,
+        "commitSha": commit_sha,
+        "subdir": subdir,
+        "phase": phase,
+        "message": message,
+    }
+    run_url = os.environ.get("CLEANSHEET_RUN_URL", "").strip()
+    if run_url:
+        payload["actionsUrl"] = run_url
+    try:
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {secret}",
+                "User-Agent": f"cLEANsheet-Runner/{VERIFIER_VERSION}",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=5):
+            pass
+    except Exception as exc:
+        _log(f"[progress] non-fatal callback skip ({phase}): {exc}")
 
 
 def _get_git_sha(repo_dir: Path) -> str:
@@ -570,6 +613,14 @@ def main() -> None:
     mode = "lake" if has_lakefile else "lean_files"
 
     # Phase A: Install toolchain + pre-fetch dependencies (ZERO untrusted repo code mounted)
+    _report_progress(
+        phase="cache_prep",
+        message=f"Installing {toolchain} & fetching pinned dependencies…",
+        owner=args.owner or None,
+        repo=args.repo or None,
+        commit_sha=commit_sha,
+        subdir=args.subdir,
+    )
     _ensure_toolchain(toolchain, elan_cache, args.image)
 
     pkg_dir: Path | None = None
@@ -617,6 +668,14 @@ def main() -> None:
     if args.run_comparator:
         entry_args.append("--run-comparator")
 
+    _report_progress(
+        phase="offline_build",
+        message=f"Running offline lake build & Lean.collectAxioms ({mode}, --network=none)…",
+        owner=args.owner or None,
+        repo=args.repo or None,
+        commit_sha=commit_sha,
+        subdir=args.subdir,
+    )
     _log(f"[Phase B] Running --network=none isolated container ({mode}) ...")
     phase_b_res, security_flags = _run_phase_b(
         repo_dir=repo_dir,

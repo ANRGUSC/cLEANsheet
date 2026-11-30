@@ -116,6 +116,33 @@ jobs:
           echo "commit_sha=${RAW_SHA,,}" >> "$GITHUB_OUTPUT"
           echo "subdir=$RAW_SUBDIR" >> "$GITHUB_OUTPUT"
 
+      - name: Notify Worker that runner started (cache prep)
+        env:
+          WORKER_URL: ${{ vars.VITE_WORKER_URL }}
+          CALLBACK_SECRET: ${{ secrets.VERIFY_CALLBACK_SECRET }}
+          TARGET_OWNER: ${{ steps.meta.outputs.owner }}
+          TARGET_REPO_NAME: ${{ steps.meta.outputs.repo }}
+          COMMIT_SHA: ${{ steps.meta.outputs.commit_sha }}
+          SUBDIR: ${{ steps.meta.outputs.subdir }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [[ -z "$WORKER_URL" || -z "$CALLBACK_SECRET" ]]; then exit 0; fi
+          python3 - <<'PY' | curl -fsS --max-time 5 -X POST "${WORKER_URL%/}/verify/progress" \
+            -H "Content-Type: application/json" \
+            -H "Authorization: Bearer ${CALLBACK_SECRET}" \
+            --data-binary @- || true
+          import json, os
+          print(json.dumps({
+              "owner": os.environ["TARGET_OWNER"],
+              "repo": os.environ["TARGET_REPO_NAME"],
+              "commitSha": os.environ["COMMIT_SHA"],
+              "subdir": os.environ.get("SUBDIR", ""),
+              "phase": "cache_prep",
+              "message": "Runner assigned; preparing clean-room sandbox & dependencies…",
+              "actionsUrl": os.environ.get("RUN_URL", ""),
+          }))
+          PY
+
       - name: Reclaim runner disk space for Lean 4 + Mathlib cache
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost || true
@@ -176,6 +203,9 @@ jobs:
           RUN_COMPARATOR: ${{ inputs.run_comparator }}
           FORCE_BYPASS: ${{ inputs.force_bypass_pregate }}
           RUNNER_ENV: ${{ runner.environment }}
+          CLEANSHEET_PROGRESS_URL: ${{ vars.VITE_WORKER_URL != '' && format('{0}/verify/progress', vars.VITE_WORKER_URL) || '' }}
+          CLEANSHEET_PROGRESS_SECRET: ${{ secrets.VERIFY_CALLBACK_SECRET }}
+          CLEANSHEET_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           mkdir -p out
@@ -227,6 +257,34 @@ jobs:
             echo "checked_theorems=0" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Notify Worker that attestation started
+        if: hashFiles('out/cleansheet-dynamic.v2.json') != ''
+        env:
+          WORKER_URL: ${{ vars.VITE_WORKER_URL }}
+          CALLBACK_SECRET: ${{ secrets.VERIFY_CALLBACK_SECRET }}
+          TARGET_OWNER: ${{ steps.meta.outputs.owner }}
+          TARGET_REPO_NAME: ${{ steps.meta.outputs.repo }}
+          COMMIT_SHA: ${{ steps.meta.outputs.commit_sha }}
+          SUBDIR: ${{ steps.meta.outputs.subdir }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [[ -z "$WORKER_URL" || -z "$CALLBACK_SECRET" ]]; then exit 0; fi
+          python3 - <<'PY' | curl -fsS --max-time 5 -X POST "${WORKER_URL%/}/verify/progress" \
+            -H "Content-Type: application/json" \
+            -H "Authorization: Bearer ${CALLBACK_SECRET}" \
+            --data-binary @- || true
+          import json, os
+          print(json.dumps({
+              "owner": os.environ["TARGET_OWNER"],
+              "repo": os.environ["TARGET_REPO_NAME"],
+              "commitSha": os.environ["COMMIT_SHA"],
+              "subdir": os.environ.get("SUBDIR", ""),
+              "phase": "attesting",
+              "message": "Signing GitHub OIDC + Sigstore attestation & caching result…",
+              "actionsUrl": os.environ.get("RUN_URL", ""),
+          }))
+          PY
+
       - name: Attest clean-room dynamic report via GitHub OIDC + Sigstore
         if: hashFiles('out/cleansheet-dynamic.v2.json') != ''
         uses: actions/attest-build-provenance@v2
@@ -266,6 +324,35 @@ jobs:
           name: cleansheet-dynamic-${{ steps.meta.outputs.commit_sha }}
           path: out/*.json
           retention-days: 1
+
+      - name: Notify Worker if runner failed before producing a dynamic report
+        if: failure() && hashFiles('out/cleansheet-dynamic.v2.json') == ''
+        env:
+          WORKER_URL: ${{ vars.VITE_WORKER_URL }}
+          CALLBACK_SECRET: ${{ secrets.VERIFY_CALLBACK_SECRET }}
+          TARGET_OWNER: ${{ steps.meta.outputs.owner }}
+          TARGET_REPO_NAME: ${{ steps.meta.outputs.repo }}
+          COMMIT_SHA: ${{ steps.meta.outputs.commit_sha }}
+          SUBDIR: ${{ steps.meta.outputs.subdir }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [[ -z "$WORKER_URL" || -z "$CALLBACK_SECRET" ]]; then exit 0; fi
+          python3 - <<'PY' | curl -fsS --max-time 5 -X POST "${WORKER_URL%/}/verify/progress" \
+            -H "Content-Type: application/json" \
+            -H "Authorization: Bearer ${CALLBACK_SECRET}" \
+            --data-binary @- || true
+          import json, os
+          print(json.dumps({
+              "owner": os.environ["TARGET_OWNER"],
+              "repo": os.environ["TARGET_REPO_NAME"],
+              "commitSha": os.environ["COMMIT_SHA"],
+              "subdir": os.environ.get("SUBDIR", ""),
+              "phase": "failed",
+              "message": "Clean-room verification workflow failed before producing a report.",
+              "error": "Workflow step failed prior to dynamic report generation; inspect the GitHub Actions log.",
+              "actionsUrl": os.environ.get("RUN_URL", ""),
+          }))
+          PY
 
       - name: Fail job if clean-room build or axiom audit failed
         if: steps.summary.outputs.build_passed != 'true' || steps.summary.outputs.axiom_clean != 'true'

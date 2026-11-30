@@ -280,5 +280,34 @@ describe('UI components & XSS safety (happy-dom)', () => {
     expect(panelEl.querySelector('#dynamic-inflight-card')?.textContent).toContain(
       'Session recovered after reload',
     );
+    expect(panelEl.querySelector('#dynamic-inflight-card')?.textContent).not.toContain(
+      'Check Status Now',
+    );
+
+    const liveState = {
+      ...inFlightState,
+      inFlight: {
+        ...inFlightState.inFlight,
+        livePhase: 'offline_build' as const,
+        livePhaseMessage: 'Running offline lake build (lake, --network=none)…',
+      },
+    };
+    const livePanelEl = renderDynamicPanel(report, liveState, {
+      onChangeState: vi.fn(),
+      onDispatchPublicPool: vi.fn(),
+      onDispatchReviewerFork: vi.fn(),
+      onCheckGithubAttestations: vi.fn(),
+      onUploadDynamicJson: vi.fn(),
+      onClearDynamicAttestation: vi.fn(),
+    });
+    expect(livePanelEl.querySelector('#dynamic-inflight-card')?.textContent).toContain(
+      'live runner telemetry',
+    );
+    expect(livePanelEl.querySelector('#dynamic-inflight-card')?.textContent).toContain(
+      'Running offline lake build',
+    );
+    expect(livePanelEl.querySelector('.phase-box.active')?.textContent).toContain(
+      '3. Offline Build',
+    );
   });
 });

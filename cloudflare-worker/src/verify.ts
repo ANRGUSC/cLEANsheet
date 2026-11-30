@@ -65,7 +65,17 @@ const WORKER_USER_AGENT = `cLEANsheet/${TOOL_META.version} (+${TOOL_META.repoUrl
 const MAX_PREGATE_FILES = 350;
 const MAX_PREGATE_BYTES = 12 * 1024 * 1024;
 const PENDING_TTL_SECONDS = 20 * 60;
+const FAILED_PENDING_TTL_SECONDS = 15 * 60;
 const QUOTA_TTL_SECONDS = 48 * 3600;
+
+export type DynamicJobPhase = 'queued' | 'cache_prep' | 'offline_build' | 'attesting' | 'failed';
+const VALID_JOB_PHASES = new Set<DynamicJobPhase>([
+  'queued',
+  'cache_prep',
+  'offline_build',
+  'attesting',
+  'failed',
+]);
 
 interface CachedResultRecord {
   status: 'cached';
@@ -74,9 +84,13 @@ interface CachedResultRecord {
 }
 
 interface PendingJobRecord {
-  status: 'queued';
+  status: 'queued' | 'failed';
+  phase?: DynamicJobPhase;
+  phaseMessage?: string;
+  phaseUpdatedAt?: string;
   queuedAt: string;
   actionsUrl: string;
+  error?: string;
 }
 
 function timingSafeEqual(a: string, b: string): boolean {
@@ -457,13 +471,18 @@ export async function handleVerifyStatusEndpoint(
   const pendingRaw = await kv.get(`pending:${cacheKey}`);
   if (pendingRaw) {
     const pending = JSON.parse(pendingRaw) as PendingJobRecord;
+    const isFailed = pending.status === 'failed' || pending.phase === 'failed';
     return deps.makeJsonResponse(
       {
-        status: 'queued',
+        status: isFailed ? 'failed' : 'queued',
         cached: false,
         cacheKey,
         queuedAt: pending.queuedAt,
         actionsUrl: pending.actionsUrl,
+        phase: pending.phase ?? (isFailed ? 'failed' : 'queued'),
+        phaseMessage: pending.phaseMessage,
+        phaseUpdatedAt: pending.phaseUpdatedAt,
+        ...(pending.error ? { error: pending.error } : {}),
       },
       200,
       corsOrigin,
@@ -552,17 +571,22 @@ export async function handleVerifyDispatchEndpoint(
     const pendingRaw = await kv.get(`pending:${cacheKey}`);
     if (pendingRaw) {
       const pending = JSON.parse(pendingRaw) as PendingJobRecord;
-      return deps.makeJsonResponse(
-        {
-          status: 'queued',
-          cached: false,
-          cacheKey,
-          queuedAt: pending.queuedAt,
-          actionsUrl: pending.actionsUrl,
-        },
-        202,
-        corsOrigin,
-      );
+      if (pending.status !== 'failed' && pending.phase !== 'failed') {
+        return deps.makeJsonResponse(
+          {
+            status: 'queued',
+            cached: false,
+            cacheKey,
+            queuedAt: pending.queuedAt,
+            actionsUrl: pending.actionsUrl,
+            phase: pending.phase ?? 'queued',
+            phaseMessage: pending.phaseMessage,
+            phaseUpdatedAt: pending.phaseUpdatedAt,
+          },
+          202,
+          corsOrigin,
+        );
+      }
     }
   }
 
@@ -715,7 +739,14 @@ export async function handleVerifyDispatchEndpoint(
       kv.put(globalQuotaKey, String(globalUsed + 1), { expirationTtl: QUOTA_TTL_SECONDS }),
       kv.put(
         `pending:${cacheKey}`,
-        JSON.stringify({ status: 'queued', queuedAt, actionsUrl } satisfies PendingJobRecord),
+        JSON.stringify({
+          status: 'queued',
+          phase: 'queued',
+          phaseMessage: 'Workflow dispatched; waiting for isolated GitHub runner…',
+          phaseUpdatedAt: queuedAt,
+          queuedAt,
+          actionsUrl,
+        } satisfies PendingJobRecord),
         { expirationTtl: PENDING_TTL_SECONDS },
       ),
     ]);
@@ -809,11 +840,131 @@ export async function handleVerifyRecordEndpoint(
         attestation: att,
       };
       await kv.put(`result:${cacheKey}`, JSON.stringify(rec));
-    }
-    if (kv.delete) {
-      await kv.delete(`pending:${cacheKey}`);
+      if (kv.delete) {
+        await kv.delete(`pending:${cacheKey}`);
+      }
+    } else {
+      const existingRaw = await kv.get(`pending:${cacheKey}`);
+      const existing = existingRaw ? (JSON.parse(existingRaw) as Partial<PendingJobRecord>) : {};
+      const failedRecord: PendingJobRecord = {
+        status: 'failed',
+        phase: 'failed',
+        phaseMessage: 'Clean-room runner failed before completing verification.',
+        phaseUpdatedAt: now.toISOString(),
+        queuedAt: existing.queuedAt ?? now.toISOString(),
+        actionsUrl: att.checkRunUrl ?? existing.actionsUrl ?? '',
+        error:
+          att.errorSummary?.slice(0, 600) ??
+          'Clean-room runner encountered an infrastructure error.',
+      };
+      await kv.put(`pending:${cacheKey}`, JSON.stringify(failedRecord), {
+        expirationTtl: FAILED_PENDING_TTL_SECONDS,
+      });
     }
   }
 
   return deps.makeJsonResponse({ status: 'recorded', cacheKey, attestation: att }, 200, corsOrigin);
+}
+
+export async function handleVerifyProgressEndpoint(
+  request: Request,
+  env: VerifyEnv,
+  deps: VerifyDeps,
+  corsOrigin: string | null,
+): Promise<Response> {
+  if (!env.VERIFY_CALLBACK_SECRET) {
+    return deps.makeJsonResponse({ error: 'Callback recording not configured.' }, 503, corsOrigin);
+  }
+  const authHeader = request.headers.get('Authorization') ?? '';
+  const bearerMatch = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
+  if (!bearerMatch?.[1] || !timingSafeEqual(bearerMatch[1].trim(), env.VERIFY_CALLBACK_SECRET)) {
+    return deps.makeJsonResponse({ error: 'Unauthorized callback.' }, 401, corsOrigin);
+  }
+
+  let body: {
+    owner?: string;
+    repo?: string;
+    commitSha?: string;
+    subdir?: string;
+    phase?: string;
+    message?: string;
+    actionsUrl?: string;
+    error?: string;
+  };
+  try {
+    body = (await request.json()) as typeof body;
+  } catch {
+    return deps.makeJsonResponse({ error: 'Invalid JSON body.' }, 400, corsOrigin);
+  }
+
+  const owner = body.owner?.trim() ?? '';
+  const repo = body.repo?.trim() ?? '';
+  const commitSha = (body.commitSha?.trim() ?? '').toLowerCase();
+  const phase = body.phase?.trim() as DynamicJobPhase | undefined;
+
+  if (!SAFE_SEGMENT_RE.test(owner) || !SAFE_SEGMENT_RE.test(repo) || !SHA40_RE.test(commitSha)) {
+    return deps.makeJsonResponse(
+      { error: 'Invalid owner, repo, or 40-char commitSha.' },
+      400,
+      corsOrigin,
+    );
+  }
+  if (!phase || !VALID_JOB_PHASES.has(phase)) {
+    return deps.makeJsonResponse(
+      { error: 'Invalid phase. Expected queued, cache_prep, offline_build, attesting, or failed.' },
+      400,
+      corsOrigin,
+    );
+  }
+
+  let subdir = '';
+  try {
+    subdir = sanitizeSubdir(body.subdir);
+  } catch (err) {
+    return deps.makeJsonResponse(
+      { error: err instanceof Error ? err.message : 'Invalid subdir.' },
+      400,
+      corsOrigin,
+    );
+  }
+
+  const kv = deps.kv ?? env.VERIFY_CACHE;
+  const now = (deps.now ?? (() => new Date()))();
+  const updatedAt = now.toISOString();
+  const cacheKey = buildDynamicCacheKey(owner, repo, commitSha, subdir);
+
+  if (kv) {
+    // Do not overwrite an already-cached final result
+    const cachedRaw = await kv.get(`result:${cacheKey}`);
+    if (cachedRaw) {
+      return deps.makeJsonResponse({ status: 'already_cached', cacheKey }, 200, corsOrigin);
+    }
+
+    const existingRaw = await kv.get(`pending:${cacheKey}`);
+    const existing = existingRaw ? (JSON.parse(existingRaw) as Partial<PendingJobRecord>) : {};
+    const actionsUrl =
+      body.actionsUrl && body.actionsUrl.startsWith('https://github.com/')
+        ? body.actionsUrl
+        : existing.actionsUrl ?? '';
+
+    const nextRecord: PendingJobRecord = {
+      status: phase === 'failed' ? 'failed' : 'queued',
+      phase,
+      phaseMessage: body.message?.trim().slice(0, 240) || existing.phaseMessage,
+      phaseUpdatedAt: updatedAt,
+      queuedAt: existing.queuedAt ?? updatedAt,
+      actionsUrl,
+      ...(phase === 'failed' && body.error?.trim() ? { error: body.error.trim().slice(0, 600) } : {}),
+    };
+
+    await kv.put(`pending:${cacheKey}`, JSON.stringify(nextRecord), {
+      expirationTtl: phase === 'failed' ? FAILED_PENDING_TTL_SECONDS : PENDING_TTL_SECONDS,
+    });
+  }
+
+  return deps.makeJsonResponse(
+    { status: 'updated', cacheKey, phase, phaseUpdatedAt: updatedAt },
+    200,
+    corsOrigin,
+  );
 }

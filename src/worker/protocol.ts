@@ -1,5 +1,6 @@
 import type { ScorecardReportV1 } from '../core/types';
 import type { CandidateSubdir } from '../github/budget';
+import type { DynamicJobPhase } from '../github/dynamic-bridge';
 
 export interface UploadedFilePayload {
   filename: string;
@@ -50,6 +51,10 @@ export interface PendingDynamicJobInfo {
   queuedAt?: string;
   actionsUrl?: string;
   forkRepo?: string;
+  phase?: DynamicJobPhase;
+  phaseMessage?: string;
+  phaseUpdatedAt?: string;
+  failedError?: string;
 }
 
 export interface WorkerResultEvent {

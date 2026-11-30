@@ -5,13 +5,25 @@ import {
   type DynamicAttestationV2,
 } from '../core';
 
+export type DynamicJobPhase = 'queued' | 'cache_prep' | 'offline_build' | 'attesting' | 'failed';
+
+const VALID_PHASES = new Set<string>(['queued', 'cache_prep', 'offline_build', 'attesting', 'failed']);
+
+function parsePhase(raw: unknown): DynamicJobPhase | undefined {
+  return typeof raw === 'string' && VALID_PHASES.has(raw) ? (raw as DynamicJobPhase) : undefined;
+}
+
 export interface WorkerDynamicStatusResponse {
-  status: 'cached' | 'queued' | 'not_found';
+  status: 'cached' | 'queued' | 'failed' | 'not_found';
   cached: boolean;
   cacheKey?: string;
   cachedAt?: string;
   queuedAt?: string;
   actionsUrl?: string;
+  phase?: DynamicJobPhase;
+  phaseMessage?: string;
+  phaseUpdatedAt?: string;
+  error?: string;
   poolConfigured?: boolean;
   attestation?: DynamicAttestationV2;
 }
@@ -22,6 +34,9 @@ export interface WorkerDispatchOutcome {
   code?: string;
   fallback?: 'reviewer-fork' | 'local-cli';
   actionsUrl?: string;
+  phase?: DynamicJobPhase;
+  phaseMessage?: string;
+  phaseUpdatedAt?: string;
   attestation?: DynamicAttestationV2;
   quota?: {
     userUsed: number;
@@ -67,6 +82,10 @@ export async function fetchWorkerDynamicStatus(options: {
       cachedAt?: string;
       queuedAt?: string;
       actionsUrl?: string;
+      phase?: string;
+      phaseMessage?: string;
+      phaseUpdatedAt?: string;
+      error?: string;
       poolConfigured?: boolean;
       attestation?: unknown;
     };
@@ -89,6 +108,23 @@ export async function fetchWorkerDynamicStatus(options: {
         cacheKey: body.cacheKey,
         queuedAt: body.queuedAt,
         actionsUrl: body.actionsUrl,
+        phase: parsePhase(body.phase),
+        phaseMessage: typeof body.phaseMessage === 'string' ? body.phaseMessage : undefined,
+        phaseUpdatedAt: typeof body.phaseUpdatedAt === 'string' ? body.phaseUpdatedAt : undefined,
+      };
+    }
+
+    if (body.status === 'failed') {
+      return {
+        status: 'failed',
+        cached: false,
+        cacheKey: body.cacheKey,
+        queuedAt: body.queuedAt,
+        actionsUrl: body.actionsUrl,
+        phase: 'failed',
+        phaseMessage: typeof body.phaseMessage === 'string' ? body.phaseMessage : undefined,
+        phaseUpdatedAt: typeof body.phaseUpdatedAt === 'string' ? body.phaseUpdatedAt : undefined,
+        error: typeof body.error === 'string' ? body.error : undefined,
       };
     }
 
@@ -158,6 +194,9 @@ export async function dispatchWorkerVerification(options: {
     code?: string;
     fallback?: 'reviewer-fork' | 'local-cli';
     actionsUrl?: string;
+    phase?: string;
+    phaseMessage?: string;
+    phaseUpdatedAt?: string;
     attestation?: unknown;
     quota?: WorkerDispatchOutcome['quota'];
   };
@@ -175,6 +214,9 @@ export async function dispatchWorkerVerification(options: {
       kind: 'queued',
       message: 'Clean-room verification queued on public ubuntu-latest runner (~2–10 min).',
       actionsUrl: body.actionsUrl,
+      phase: parsePhase(body.phase),
+      phaseMessage: typeof body.phaseMessage === 'string' ? body.phaseMessage : undefined,
+      phaseUpdatedAt: typeof body.phaseUpdatedAt === 'string' ? body.phaseUpdatedAt : undefined,
       quota: body.quota,
     };
   }

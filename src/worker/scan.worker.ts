@@ -113,6 +113,19 @@ async function handleGithubScan(req: ScanGithubRequest, controller: AbortControl
         source: 'worker-pool',
         queuedAt: dynStatus.queuedAt,
         actionsUrl: dynStatus.actionsUrl,
+        phase: dynStatus.phase,
+        phaseMessage: dynStatus.phaseMessage,
+        phaseUpdatedAt: dynStatus.phaseUpdatedAt,
+      };
+    } else if (dynStatus.status === 'failed') {
+      pendingDynamicJob = {
+        source: 'worker-pool',
+        queuedAt: dynStatus.queuedAt,
+        actionsUrl: dynStatus.actionsUrl,
+        phase: 'failed',
+        phaseMessage: dynStatus.phaseMessage,
+        phaseUpdatedAt: dynStatus.phaseUpdatedAt,
+        failedError: dynStatus.error,
       };
     }
   }

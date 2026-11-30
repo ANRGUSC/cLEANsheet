@@ -8,6 +8,7 @@ import {
 } from './oauth';
 import {
   handleVerifyDispatchEndpoint,
+  handleVerifyProgressEndpoint,
   handleVerifyRecordEndpoint,
   handleVerifyStatusEndpoint,
   type VerifyEnv,
@@ -309,6 +310,9 @@ export async function handleWorkerRequest(
     if (path === '/verify') {
       return handleVerifyDispatchEndpoint(request, env, verifyDeps, corsOrigin);
     }
+    if (path === '/verify/progress') {
+      return handleVerifyProgressEndpoint(request, env, verifyDeps, corsOrigin);
+    }
     if (path === '/verify/record') {
       return handleVerifyRecordEndpoint(request, env, verifyDeps, corsOrigin);
     }
@@ -330,6 +334,7 @@ export async function handleWorkerRequest(
           '/gh-tree/:owner/:repo/:ref',
           '/verify/status/:owner/:repo/:sha',
           'POST /verify',
+          'POST /verify/progress',
           'POST /verify/record',
           '/auth/github/start',
           '/auth/github/callback',

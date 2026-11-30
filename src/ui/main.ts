@@ -18,6 +18,7 @@ import {
   renderDynamicPanel,
   renderStaticHandoffCard,
   renderWorkspaceTabs,
+  resolveAsyncPhase,
   type DynamicPanelState,
   type GitHubOAuthSession,
   type InFlightDynamicJob,
@@ -43,7 +44,7 @@ const WORKER_ORIGIN = (() => {
 const PENDING_JOBS_STORAGE_KEY = 'cleansheet.pendingDynamicJobs.v1';
 const OAUTH_SESSION_STORAGE_KEY = 'cleansheet.oauthSession.v1';
 const PENDING_JOB_TTL_MS = 30 * 60 * 1000;
-const POLL_INTERVAL_SEC = 15;
+const POLL_INTERVAL_SEC = 10;
 
 type ViewState =
   | { kind: 'idle' }
@@ -79,6 +80,7 @@ let viewState: ViewState = { kind: 'idle' };
 let activeRequestId = 0;
 let pollTickTimer: number | null = null;
 let pollInProgress = false;
+let lastRenderedPhaseIndex: number | null = null;
 
 function loadStoredOAuthSession(): GitHubOAuthSession | undefined {
   try {
@@ -202,11 +204,22 @@ function stopDynamicPolling(): void {
     pollTickTimer = null;
   }
   pollInProgress = false;
+  lastRenderedPhaseIndex = null;
 }
 
 function updateLiveTimersInDom(): void {
   if (!dynamicState.inFlight) return;
   const elapsedSec = Math.max(0, Math.floor((Date.now() - dynamicState.inFlight.startedAtMs) / 1000));
+  const resolved = resolveAsyncPhase(dynamicState.inFlight, elapsedSec);
+
+  // Automatically re-render when the active stage advances (e.g. estimated fallback or live phase shift)
+  if (lastRenderedPhaseIndex !== null && resolved.index !== lastRenderedPhaseIndex) {
+    lastRenderedPhaseIndex = resolved.index;
+    renderApp();
+    return;
+  }
+  lastRenderedPhaseIndex = resolved.index;
+
   const formatted = formatElapsedTime(elapsedSec);
   const countdown = `${dynamicState.pollCountdownSec ?? POLL_INTERVAL_SEC}s`;
 
@@ -226,6 +239,7 @@ async function pollInFlightDynamicJob(manual = false): Promise<void> {
   const { report } = viewState;
   const job = dynamicState.inFlight;
   const commitSha = report.target.commitSha;
+  let shouldRerender = manual;
 
   pollInProgress = true;
   if (manual) {
@@ -262,9 +276,38 @@ async function pollInFlightDynamicJob(manual = false): Promise<void> {
         return;
       }
 
-      if (status.status === 'queued' && status.actionsUrl && !job.actionsUrl) {
-        job.actionsUrl = status.actionsUrl;
-        saveStoredPendingJob(viewState.report, job);
+      if (status.status === 'failed') {
+        stopDynamicPolling();
+        clearStoredPendingJob(viewState.report);
+        dynamicState.inFlight = undefined;
+        dynamicState.busy = false;
+        dynamicState.queuedActionsUrl = status.actionsUrl ?? job.actionsUrl;
+        dynamicState.statusCode = 'RUNNER_FAILED';
+        dynamicState.statusMessage =
+          status.error ||
+          status.phaseMessage ||
+          'Clean-room verification failed on the runner. Inspect the Actions log for details.';
+        dynamicState.statusKind = 'error';
+        renderApp();
+        return;
+      }
+
+      if (status.status === 'queued') {
+        const nextActionsUrl = status.actionsUrl || job.actionsUrl;
+        const phaseChanged =
+          status.phase !== job.livePhase ||
+          status.phaseMessage !== job.livePhaseMessage ||
+          status.phaseUpdatedAt !== job.livePhaseUpdatedAt ||
+          nextActionsUrl !== job.actionsUrl;
+        if (phaseChanged) {
+          job.livePhase = status.phase ?? job.livePhase;
+          job.livePhaseMessage = status.phaseMessage ?? job.livePhaseMessage;
+          job.livePhaseUpdatedAt = status.phaseUpdatedAt ?? job.livePhaseUpdatedAt;
+          job.actionsUrl = nextActionsUrl;
+          dynamicState.queuedActionsUrl = nextActionsUrl;
+          saveStoredPendingJob(viewState.report, job);
+          shouldRerender = true;
+        }
       }
     } else if (job.method === 'fork') {
       const res = await fetchGithubDynamicAttestation({
@@ -299,6 +342,15 @@ async function pollInFlightDynamicJob(manual = false): Promise<void> {
     dynamicState.pollCountdownSec = POLL_INTERVAL_SEC;
     if (manual) {
       dynamicState.busy = false;
+    }
+    if (shouldRerender) {
+      if (dynamicState.inFlight) {
+        const elapsedSec = Math.max(
+          0,
+          Math.floor((Date.now() - dynamicState.inFlight.startedAtMs) / 1000),
+        );
+        lastRenderedPhaseIndex = resolveAsyncPhase(dynamicState.inFlight, elapsedSec).index;
+      }
       renderApp();
     } else {
       updateLiveTimersInDom();
@@ -309,6 +361,11 @@ async function pollInFlightDynamicJob(manual = false): Promise<void> {
 function startDynamicPolling(): void {
   stopDynamicPolling();
   if (!dynamicState.inFlight) return;
+  const elapsedSec = Math.max(
+    0,
+    Math.floor((Date.now() - dynamicState.inFlight.startedAtMs) / 1000),
+  );
+  lastRenderedPhaseIndex = resolveAsyncPhase(dynamicState.inFlight, elapsedSec).index;
   dynamicState.pollCountdownSec = POLL_INTERVAL_SEC;
   pollTickTimer = window.setInterval(() => {
     if (!dynamicState.inFlight || viewState.kind !== 'result') {
@@ -740,22 +797,36 @@ scanWorker.addEventListener('message', (event: MessageEvent<WorkerResponse>) => 
     if (msg.report.dynamicAttestation) {
       clearStoredPendingJob(msg.report);
     } else if (msg.pendingDynamicJob) {
-      const parsedStart = msg.pendingDynamicJob.queuedAt
-        ? Date.parse(msg.pendingDynamicJob.queuedAt)
-        : NaN;
-      const stored = loadStoredPendingJob(msg.report);
-      const job: InFlightDynamicJob = {
-        method: 'cloud',
-        startedAtMs: Number.isFinite(parsedStart)
-          ? parsedStart
-          : stored?.startedAtMs ?? Date.now(),
-        actionsUrl: msg.pendingDynamicJob.actionsUrl ?? stored?.actionsUrl,
-        recoveredFromReload: true,
-      };
-      dynamicState.inFlight = job;
-      dynamicState.queuedActionsUrl = job.actionsUrl;
-      saveStoredPendingJob(msg.report, job);
-      startDynamicPolling();
+      if (msg.pendingDynamicJob.phase === 'failed') {
+        clearStoredPendingJob(msg.report);
+        dynamicState.queuedActionsUrl = msg.pendingDynamicJob.actionsUrl;
+        dynamicState.statusCode = 'RUNNER_FAILED';
+        dynamicState.statusMessage =
+          msg.pendingDynamicJob.failedError ||
+          msg.pendingDynamicJob.phaseMessage ||
+          'Previous clean-room verification run failed on the runner. Inspect the Actions log or retry.';
+        dynamicState.statusKind = 'error';
+      } else {
+        const parsedStart = msg.pendingDynamicJob.queuedAt
+          ? Date.parse(msg.pendingDynamicJob.queuedAt)
+          : NaN;
+        const stored = loadStoredPendingJob(msg.report);
+        const job: InFlightDynamicJob = {
+          method: 'cloud',
+          startedAtMs: Number.isFinite(parsedStart)
+            ? parsedStart
+            : stored?.startedAtMs ?? Date.now(),
+          actionsUrl: msg.pendingDynamicJob.actionsUrl ?? stored?.actionsUrl,
+          recoveredFromReload: true,
+          livePhase: msg.pendingDynamicJob.phase,
+          livePhaseMessage: msg.pendingDynamicJob.phaseMessage,
+          livePhaseUpdatedAt: msg.pendingDynamicJob.phaseUpdatedAt,
+        };
+        dynamicState.inFlight = job;
+        dynamicState.queuedActionsUrl = job.actionsUrl;
+        saveStoredPendingJob(msg.report, job);
+        startDynamicPolling();
+      }
     } else {
       const stored = loadStoredPendingJob(msg.report);
       if (stored) {
@@ -851,6 +922,9 @@ async function handleDispatchPublicPool(mode: 'oauth' | 'passcode' = 'oauth'): P
       startedAtMs: Date.now(),
       actionsUrl: outcome.actionsUrl,
       recoveredFromReload: false,
+      livePhase: outcome.phase ?? 'queued',
+      livePhaseMessage: outcome.phaseMessage,
+      livePhaseUpdatedAt: outcome.phaseUpdatedAt,
     };
     dynamicState.inFlight = job;
     dynamicState.queuedActionsUrl = outcome.actionsUrl;

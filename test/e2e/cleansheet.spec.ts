@@ -673,6 +673,9 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
             cached: false,
             queuedAt: new Date(Date.now() - 40_000).toISOString(),
             actionsUrl: 'https://github.com/ANRGUSC/cLEANsheet/actions/runs/55555',
+            phase: 'offline_build',
+            phaseMessage: 'Running offline lake build (--network=none)…',
+            phaseUpdatedAt: new Date().toISOString(),
           },
         },
       },
@@ -690,6 +693,13 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
       'Session recovered after reload',
     );
     await expect(page.locator('#dynamic-inflight-card')).toContainText('Safe to switch tabs, reload');
+    await expect(page.locator('#dynamic-inflight-card')).toContainText('live runner telemetry');
+    await expect(page.locator('#dynamic-inflight-card .phase-box.active')).toContainText(
+      '3. Offline Build',
+    );
+    await expect(page.locator('#dynamic-inflight-card')).toContainText(
+      'Running offline lake build (--network=none)',
+    );
 
     expect(netQueued.unauthorizedExternalCalls).toEqual([]);
 

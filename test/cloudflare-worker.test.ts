@@ -585,4 +585,128 @@ describe('v2 Gated Clean-Room Verification Worker (/verify, /verify/status, /ver
     expect(tamperedRes.status).toBe(401);
     expect(((await tamperedRes.json()) as { code: string }).code).toBe('SESSION_EXPIRED');
   });
+
+  it('records live runner phase progress via POST /verify/progress and surfaces failures cleanly', async () => {
+    const kv = makeMemoryKv();
+    const dispatched: Array<{ url: string; body: string }> = [];
+    const env: WorkerEnv = {
+      GITHUB_DISPATCH_TOKEN: 'ghp_dispatch',
+      REVIEWER_PASSCODES: 'ICML-2026',
+      VERIFY_CALLBACK_SECRET: 'cb-secret-123',
+      MAX_USER_DAILY_BUILDS: '5',
+      MAX_GLOBAL_DAILY_BUILDS: '40',
+    };
+
+    // 1. Dispatch run -> pending starts at phase='queued'
+    const dispatchRes = await handleWorkerRequest(
+      new Request('https://worker.dev/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Reviewer-Passcode': 'ICML-2026' },
+        body: JSON.stringify({ owner: 'example-lab', repo: 'clean-paper', commitSha: SHA }),
+      }),
+      env,
+      { kv, now: () => NOW, fetchImpl: makeMockGithubFetch({ dispatched }) },
+    );
+    expect(dispatchRes.status).toBe(202);
+
+    // 2. Unauthorized progress callback rejected (401)
+    const unauth = await handleWorkerRequest(
+      new Request('https://worker.dev/verify/progress', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          owner: 'example-lab',
+          repo: 'clean-paper',
+          commitSha: SHA,
+          phase: 'cache_prep',
+        }),
+      }),
+      env,
+      { kv, now: () => NOW },
+    );
+    expect(unauth.status).toBe(401);
+
+    // 3. Signed live phase update -> GET /verify/status returns live phase, message & exact run URL
+    const progOk = await handleWorkerRequest(
+      new Request('https://worker.dev/verify/progress', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer cb-secret-123',
+        },
+        body: JSON.stringify({
+          owner: 'example-lab',
+          repo: 'clean-paper',
+          commitSha: SHA,
+          phase: 'offline_build',
+          message: 'Running offline lake build (--network=none)…',
+          actionsUrl: 'https://github.com/ANRGUSC/cLEANsheet/actions/runs/77777',
+        }),
+      }),
+      env,
+      { kv, now: () => NOW },
+    );
+    expect(progOk.status).toBe(200);
+
+    const statusRes = await handleWorkerRequest(
+      new Request(`https://worker.dev/verify/status/example-lab/clean-paper/${SHA}`),
+      env,
+      { kv, now: () => NOW },
+    );
+    const statusJson = (await statusRes.json()) as {
+      status: string;
+      phase?: string;
+      phaseMessage?: string;
+      actionsUrl?: string;
+    };
+    expect(statusJson.status).toBe('queued');
+    expect(statusJson.phase).toBe('offline_build');
+    expect(statusJson.phaseMessage).toContain('offline lake build');
+    expect(statusJson.actionsUrl).toBe('https://github.com/ANRGUSC/cLEANsheet/actions/runs/77777');
+
+    // 4. Failed progress callback surfaces status='failed' and allows subsequent re-dispatch
+    const failRes = await handleWorkerRequest(
+      new Request('https://worker.dev/verify/progress', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer cb-secret-123',
+        },
+        body: JSON.stringify({
+          owner: 'example-lab',
+          repo: 'clean-paper',
+          commitSha: SHA,
+          phase: 'failed',
+          error: 'Workflow step failed prior to report generation.',
+          actionsUrl: 'https://github.com/ANRGUSC/cLEANsheet/actions/runs/77777',
+        }),
+      }),
+      env,
+      { kv, now: () => NOW },
+    );
+    expect(failRes.status).toBe(200);
+
+    const failedStatus = (await (
+      await handleWorkerRequest(
+        new Request(`https://worker.dev/verify/status/example-lab/clean-paper/${SHA}`),
+        env,
+        { kv, now: () => NOW },
+      )
+    ).json()) as { status: string; error?: string };
+    expect(failedStatus.status).toBe('failed');
+    expect(failedStatus.error).toContain('Workflow step failed');
+
+    // Re-dispatch after failure succeeds cleanly
+    const retryRes = await handleWorkerRequest(
+      new Request('https://worker.dev/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Reviewer-Passcode': 'ICML-2026' },
+        body: JSON.stringify({ owner: 'example-lab', repo: 'clean-paper', commitSha: SHA }),
+      }),
+      env,
+      { kv, now: () => NOW, fetchImpl: makeMockGithubFetch({ dispatched }) },
+    );
+    expect(retryRes.status).toBe(202);
+    expect(dispatched).toHaveLength(2);
+  });
 });
