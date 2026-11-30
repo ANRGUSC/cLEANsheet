@@ -265,9 +265,11 @@ async function pollInFlightDynamicJob(manual = false): Promise<void> {
         dynamicState.inFlight = undefined;
         dynamicState.busy = false;
         dynamicState.queuedActionsUrl = undefined;
-        dynamicState.statusMessage =
-          'Clean-room verification complete! Cryptographic attestation loaded.';
-        dynamicState.statusKind = 'success';
+        const passed = status.attestation.buildPassed && status.attestation.axiomClean;
+        dynamicState.statusMessage = passed
+          ? 'Clean-room verification complete! Cryptographic attestation loaded.'
+          : undefined;
+        dynamicState.statusKind = passed ? 'success' : undefined;
         viewState = {
           ...viewState,
           report: applyDynamicAttestation(viewState.report, status.attestation),
@@ -298,11 +300,15 @@ async function pollInFlightDynamicJob(manual = false): Promise<void> {
           status.phase !== job.livePhase ||
           status.phaseMessage !== job.livePhaseMessage ||
           status.phaseUpdatedAt !== job.livePhaseUpdatedAt ||
+          status.buildPassed !== job.liveBuildPassed ||
           nextActionsUrl !== job.actionsUrl;
         if (phaseChanged) {
           job.livePhase = status.phase ?? job.livePhase;
           job.livePhaseMessage = status.phaseMessage ?? job.livePhaseMessage;
           job.livePhaseUpdatedAt = status.phaseUpdatedAt ?? job.livePhaseUpdatedAt;
+          if (typeof status.buildPassed === 'boolean') {
+            job.liveBuildPassed = status.buildPassed;
+          }
           job.actionsUrl = nextActionsUrl;
           dynamicState.queuedActionsUrl = nextActionsUrl;
           saveStoredPendingJob(viewState.report, job);
@@ -821,6 +827,7 @@ scanWorker.addEventListener('message', (event: MessageEvent<WorkerResponse>) => 
           livePhase: msg.pendingDynamicJob.phase,
           livePhaseMessage: msg.pendingDynamicJob.phaseMessage,
           livePhaseUpdatedAt: msg.pendingDynamicJob.phaseUpdatedAt,
+          liveBuildPassed: msg.pendingDynamicJob.buildPassed,
         };
         dynamicState.inFlight = job;
         dynamicState.queuedActionsUrl = job.actionsUrl;

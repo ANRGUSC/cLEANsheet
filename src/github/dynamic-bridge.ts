@@ -23,6 +23,7 @@ export interface WorkerDynamicStatusResponse {
   phase?: DynamicJobPhase;
   phaseMessage?: string;
   phaseUpdatedAt?: string;
+  buildPassed?: boolean;
   error?: string;
   poolConfigured?: boolean;
   attestation?: DynamicAttestationV2;
@@ -71,7 +72,7 @@ export async function fetchWorkerDynamicStatus(options: {
   const url = `${baseUrl}/verify/status/${encodeURIComponent(options.owner)}/${encodeURIComponent(options.repo)}/${encodeURIComponent(options.commitSha)}${qs}`;
 
   try {
-    const res = await fetchFn(url, { signal: options.signal });
+    const res = await fetchFn(url, { signal: options.signal, cache: 'no-store' });
     if (!res.ok) {
       return { status: 'not_found', cached: false };
     }
@@ -85,6 +86,7 @@ export async function fetchWorkerDynamicStatus(options: {
       phase?: string;
       phaseMessage?: string;
       phaseUpdatedAt?: string;
+      buildPassed?: boolean;
       error?: string;
       poolConfigured?: boolean;
       attestation?: unknown;
@@ -111,6 +113,7 @@ export async function fetchWorkerDynamicStatus(options: {
         phase: parsePhase(body.phase),
         phaseMessage: typeof body.phaseMessage === 'string' ? body.phaseMessage : undefined,
         phaseUpdatedAt: typeof body.phaseUpdatedAt === 'string' ? body.phaseUpdatedAt : undefined,
+        buildPassed: typeof body.buildPassed === 'boolean' ? body.buildPassed : undefined,
       };
     }
 

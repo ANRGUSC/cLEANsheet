@@ -2244,6 +2244,12 @@ code,
   color: var(--pass-fg);
 }
 
+.phase-box.failed {
+  border-color: var(--fail-fg);
+  background: var(--fail-bg);
+  color: var(--fail-fg);
+}
+
 .phase-box.active {
   border-color: var(--info-border);
   background: var(--info-bg);

@@ -309,6 +309,29 @@ describe('UI components & XSS safety (happy-dom)', () => {
     expect(livePanelEl.querySelector('.phase-box.active')?.textContent).toContain(
       '3. Offline Build',
     );
+
+    // When runner advances to attesting after a failed offline build, 3. Offline Build must be red (.failed), NOT green (.done)
+    const attestFailedState = {
+      ...inFlightState,
+      inFlight: {
+        ...inFlightState.inFlight,
+        livePhase: 'attesting' as const,
+        livePhaseMessage: 'Offline build reported issues; signing attestation & recording diagnostic report…',
+        liveBuildPassed: false,
+      },
+    };
+    const attestFailedEl = renderDynamicPanel(report, attestFailedState, {
+      onChangeState: vi.fn(),
+      onDispatchPublicPool: vi.fn(),
+      onDispatchReviewerFork: vi.fn(),
+      onCheckGithubAttestations: vi.fn(),
+      onUploadDynamicJson: vi.fn(),
+      onClearDynamicAttestation: vi.fn(),
+    });
+    const failedPhaseBox = attestFailedEl.querySelector('.phase-box.failed');
+    expect(failedPhaseBox).not.toBeNull();
+    expect(failedPhaseBox?.textContent).toContain('✗ 3. Offline Build');
+    expect(attestFailedEl.querySelector('.phase-box.active')?.textContent).toContain('4. Axiom & Sign');
   });
 
   it('renders Step 2 expandable Pass/Warn/Fail checklist with fallback analysis, honest provenance, and actionable fix guidance', () => {

@@ -54,6 +54,7 @@ export interface PendingDynamicJobInfo {
   phase?: DynamicJobPhase;
   phaseMessage?: string;
   phaseUpdatedAt?: string;
+  buildPassed?: boolean;
   failedError?: string;
 }
 

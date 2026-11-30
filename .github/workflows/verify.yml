@@ -266,6 +266,7 @@ jobs:
           TARGET_REPO_NAME: ${{ steps.meta.outputs.repo }}
           COMMIT_SHA: ${{ steps.meta.outputs.commit_sha }}
           SUBDIR: ${{ steps.meta.outputs.subdir }}
+          BUILD_PASSED: ${{ steps.summary.outputs.build_passed }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [[ -z "$WORKER_URL" || -z "$CALLBACK_SECRET" ]]; then exit 0; fi
@@ -274,13 +275,19 @@ jobs:
             -H "Authorization: Bearer ${CALLBACK_SECRET}" \
             --data-binary @- || true
           import json, os
+          build_passed = os.environ.get("BUILD_PASSED", "") == "true"
           print(json.dumps({
               "owner": os.environ["TARGET_OWNER"],
               "repo": os.environ["TARGET_REPO_NAME"],
               "commitSha": os.environ["COMMIT_SHA"],
               "subdir": os.environ.get("SUBDIR", ""),
               "phase": "attesting",
-              "message": "Signing GitHub OIDC + Sigstore attestation & caching result…",
+              "buildPassed": build_passed,
+              "message": (
+                  "Signing GitHub OIDC + Sigstore attestation & caching result…"
+                  if build_passed
+                  else "Offline build reported issues; signing attestation & recording diagnostic report…"
+              ),
               "actionsUrl": os.environ.get("RUN_URL", ""),
           }))
           PY

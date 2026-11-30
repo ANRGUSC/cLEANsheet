@@ -29,6 +29,7 @@ export interface InFlightDynamicJob {
   livePhase?: DynamicJobPhase;
   livePhaseMessage?: string;
   livePhaseUpdatedAt?: string;
+  liveBuildPassed?: boolean;
 }
 
 export interface DynamicPanelState {
@@ -1024,9 +1025,26 @@ function renderInFlightCard(
       'div',
       { className: 'phase-grid' },
       ...ASYNC_PHASES.map((phase, idx) => {
-        const cls = idx < activePhase ? 'done' : idx === activePhase ? 'active' : 'pending';
-        const icon = idx < activePhase ? '✓' : idx === activePhase ? '●' : '○';
-        const detail = idx === activePhase && resolved.isLive ? resolved.detail : phase.detail;
+        const buildFailedHere = idx === 2 && activePhase > 2 && job.liveBuildPassed === false;
+        const cls = buildFailedHere
+          ? 'failed'
+          : idx < activePhase
+            ? 'done'
+            : idx === activePhase
+              ? 'active'
+              : 'pending';
+        const icon = buildFailedHere
+          ? '✗'
+          : idx < activePhase
+            ? '✓'
+            : idx === activePhase
+              ? '●'
+              : '○';
+        const detail = buildFailedHere
+          ? 'Build failed — see report once signed'
+          : idx === activePhase && resolved.isLive
+            ? resolved.detail
+            : phase.detail;
         return h(
           'div',
           { className: `phase-box ${cls}` },

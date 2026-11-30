@@ -108,7 +108,7 @@ def _report_progress(
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=5):
-            pass
+            _log(f"[progress] notified worker ({phase}): {message}")
     except Exception as exc:
         _log(f"[progress] non-fatal callback skip ({phase}): {exc}")
 
@@ -677,6 +677,14 @@ def main() -> None:
             )
             _emit_report(report, args.out)
             sys.exit(1)
+        _report_progress(
+            phase="cache_prep",
+            message=f"Downloading pinned dependencies & Mathlib .olean cache ({len(manifest_pkgs)} pkgs)…",
+            owner=args.owner or None,
+            repo=args.repo or None,
+            commit_sha=commit_sha,
+            subdir=args.subdir,
+        )
         pkg_dir = _prepare_dependencies(toolchain, manifest_pkgs, elan_cache, pkgs_cache, args.image)
 
     # Phase B: Strictly isolated offline build + axiom check

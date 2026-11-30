@@ -88,6 +88,7 @@ interface PendingJobRecord {
   phase?: DynamicJobPhase;
   phaseMessage?: string;
   phaseUpdatedAt?: string;
+  buildPassed?: boolean;
   queuedAt: string;
   actionsUrl: string;
   error?: string;
@@ -514,6 +515,7 @@ export async function handleVerifyStatusEndpoint(
         phase: pending.phase ?? (isFailed ? 'failed' : 'queued'),
         phaseMessage: pending.phaseMessage,
         phaseUpdatedAt: pending.phaseUpdatedAt,
+        ...(typeof pending.buildPassed === 'boolean' ? { buildPassed: pending.buildPassed } : {}),
         ...(pending.error ? { error: pending.error } : {}),
       },
       200,
@@ -919,6 +921,7 @@ export async function handleVerifyProgressEndpoint(
     subdir?: string;
     phase?: string;
     message?: string;
+    buildPassed?: boolean;
     actionsUrl?: string;
     error?: string;
   };
@@ -983,6 +986,11 @@ export async function handleVerifyProgressEndpoint(
       phase,
       phaseMessage: body.message?.trim().slice(0, 240) || existing.phaseMessage,
       phaseUpdatedAt: updatedAt,
+      ...(typeof body.buildPassed === 'boolean'
+        ? { buildPassed: body.buildPassed }
+        : typeof existing.buildPassed === 'boolean'
+          ? { buildPassed: existing.buildPassed }
+          : {}),
       queuedAt: existing.queuedAt ?? updatedAt,
       actionsUrl,
       ...(phase === 'failed' && body.error?.trim() ? { error: body.error.trim().slice(0, 600) } : {}),

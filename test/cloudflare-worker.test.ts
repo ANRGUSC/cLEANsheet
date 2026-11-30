@@ -664,6 +664,38 @@ describe('v2 Gated Clean-Room Verification Worker (/verify, /verify/status, /ver
     expect(statusJson.phaseMessage).toContain('offline lake build');
     expect(statusJson.actionsUrl).toBe('https://github.com/ANRGUSC/cLEANsheet/actions/runs/77777');
 
+    // 3b. Attesting progress callback preserves buildPassed=false so UI marks 3. Offline Build red
+    const attestProg = await handleWorkerRequest(
+      new Request('https://worker.dev/verify/progress', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer cb-secret-123',
+        },
+        body: JSON.stringify({
+          owner: 'example-lab',
+          repo: 'clean-paper',
+          commitSha: SHA,
+          phase: 'attesting',
+          buildPassed: false,
+          message: 'Offline build reported issues; signing attestation…',
+          actionsUrl: 'https://github.com/ANRGUSC/cLEANsheet/actions/runs/77777',
+        }),
+      }),
+      env,
+      { kv, now: () => NOW },
+    );
+    expect(attestProg.status).toBe(200);
+    const attestStatusJson = (await (
+      await handleWorkerRequest(
+        new Request(`https://worker.dev/verify/status/example-lab/clean-paper/${SHA}`),
+        env,
+        { kv, now: () => NOW },
+      )
+    ).json()) as { phase?: string; buildPassed?: boolean };
+    expect(attestStatusJson.phase).toBe('attesting');
+    expect(attestStatusJson.buildPassed).toBe(false);
+
     // 4. Failed progress callback surfaces status='failed' and allows subsequent re-dispatch
     const failRes = await handleWorkerRequest(
       new Request('https://worker.dev/verify/progress', {
