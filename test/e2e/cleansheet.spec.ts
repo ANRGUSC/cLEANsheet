@@ -220,7 +220,7 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
 
     await page.goto('./');
     await page.locator('#repo-url-input').fill('https://github.com/big-lab/lean-monorepo');
-    await page.getByRole('button', { name: 'Grade Repository' }).click();
+    await page.getByRole('button', { name: 'Audit Repository' }).click();
 
     // Budget guardrail fires before downloading any raw file blobs
     await expect(
@@ -259,7 +259,7 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
 
     await page.goto('./');
     await page.locator('#repo-url-input').fill('example-lab/gold-paper');
-    await page.getByRole('button', { name: 'Grade Repository' }).click();
+    await page.getByRole('button', { name: 'Audit Repository' }).click();
 
     await expect(page.locator('.error-title')).toHaveText('Audit Failed (RATE_LIMITED)');
     await expect(page.locator('.error-msg')).toContainText('Quota resets at');
@@ -322,7 +322,7 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
     await page.locator('#repo-url-input').fill('example-lab/gold-paper');
     await page.locator('#options-toggle-btn').click();
     await page.locator('#arxiv-input').fill('2611.18455');
-    await page.getByRole('button', { name: 'Grade Repository' }).click();
+    await page.getByRole('button', { name: 'Audit Repository' }).click();
 
     await expect(page.locator('.tier-gold')).toHaveText('cLEANsheet Static Gold');
     await expect(page.locator('.callout-info')).toContainText('arXiv:2611.18455');
@@ -728,6 +728,52 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
     expect(netBronze.unauthorizedExternalCalls).toEqual([]);
     expect(bronzeErrors).toEqual([]);
     await bronzeCtx.close();
+    expect(errors).toEqual([]);
+  });
+
+  test('12. Switching repositories after a pinned permalink clears stale ref and subdir options', async ({
+    context,
+    page,
+  }) => {
+    const secondSha = '9'.repeat(40);
+    const secondRepo: MockRepoSpec = {
+      owner: 'alice-lab',
+      repo: 'second-paper',
+      defaultBranch: 'main',
+      refs: { main: secondSha },
+      commits: {
+        [secondSha]: {
+          'lean-toolchain': 'leanprover/lean4:v4.14.0\n',
+          'lakefile.toml': 'name = "second"\n',
+          'Main.lean': 'theorem second_ok : True := trivial\n',
+        },
+      },
+    };
+    const net = await installMockNetwork(context, { repos: [GOLD_REPO, secondRepo] });
+    const errors = attachPageErrorGuard(page);
+
+    // 1. Open pinned permalink for GOLD_REPO (populates formValues.ref = GOLD_SHA)
+    await page.goto(`./?repo=example-lab/gold-paper&ref=${GOLD_REPO.refs.main}`);
+    await expect(page.locator('.tier-gold')).toHaveText('cLEANsheet Static Gold');
+    await expect(page.locator('#options-toggle-btn')).toHaveText('Options (1)');
+
+    // 2. Switch to a different repository; stale ref must clear immediately
+    await page.locator('#repo-url-input').fill('alice-lab/second-paper');
+    await expect(page.locator('#options-toggle-btn')).toHaveText('Options');
+    await page.getByRole('button', { name: 'Audit Repository' }).click();
+
+    await expect(page.getByRole('link', { name: 'alice-lab/second-paper@9999999' })).toBeVisible();
+    await expect.poll(() => new URL(page.url()).searchParams.get('repo')).toBe('alice-lab/second-paper');
+    await expect.poll(() => new URL(page.url()).searchParams.get('ref')).toBe(secondSha);
+
+    // 3. Returning home clears repo input and repo-scoped options
+    await page.locator('#options-toggle-btn').click();
+    await page.locator('#ref-input').fill('main');
+    await page.getByRole('button', { name: 'cLEANsheet' }).click();
+    await expect(page.locator('#repo-url-input')).toHaveValue('');
+    await expect(page.locator('#options-toggle-btn')).toHaveText('Options');
+
+    expect(net.unauthorizedExternalCalls).toEqual([]);
     expect(errors).toEqual([]);
   });
 });

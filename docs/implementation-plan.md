@@ -1,9 +1,9 @@
 # cLEANsheet — Implementation Plan
 
-> **Status:** `v2.1.0` Live in Production — M0–M5 Complete + Two-Tab Guided Certification UX, 1-Click GitHub OAuth, Async Reload Recovery, AI Fix Prompts & Expandable Paper Glossary  
+> **Status:** `v2.2.0` Live in Production — M0–M5 Complete + Two-Tab Guided Certification UX, 1-Click GitHub OAuth, Async Reload Recovery, AI Fix Prompts, Expandable Paper Glossary & Auditor Copy/Target-Reset Hardening  
 > **Companion Docs:** [Product Description](./product-description.md) · [Implementation Architecture](./architecture.md) · [Engineering Premortem](./premortem.md)  
 > **Reference Study Repo:** [`ANRGUSC/lean-engineering-study`](https://github.com/ANRGUSC/lean-engineering-study)  
-> **Live Deployment (`v2.1.0`):** `https://anrgusc.github.io/cLEANsheet/` · **Edge Worker:** `https://cleansheet-worker.northernlightssoftware.workers.dev`
+> **Live Deployment (`v2.2.0`):** `https://anrgusc.github.io/cLEANsheet/` · **Edge Worker:** `https://cleansheet-worker.northernlightssoftware.workers.dev`
 
 ### Milestone Progress
 
@@ -221,6 +221,7 @@ These lightweight setup items don't block starting M0/M1, and can be knocked out
 - [x] **M4 (Interim):** Replaced placeholder `arXiv:XXXX.XXXXX` in `src/core/metadata.ts` and `README.md` with direct links to the rolling CI PDF build (`lean-adoption-2026.pdf`) for *"Lean Adoption in Engineering Research"* *(swap to arXiv ID once posted)*.
 - [x] **M5 (v2.0.0):** Register `ANRGUSC` org-owned GitHub App (`cLEANsheet Verifier`, installed on `ANRGUSC/cLEANsheet` with `Actions: Read & write` + `Metadata: Read-only`) and upload `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, and `GITHUB_APP_PRIVATE_KEY` to Cloudflare Worker secrets (`poolConfigured: true` verified live; `VERIFY_CALLBACK_SECRET` and `VERIFY_CACHE` KV synced).
 - [x] **v2.1.0 (UX & OAuth):** Register zero-scope `ANRGUSC` OAuth App (`cLEANsheet Sign-In`), upload `GITHUB_OAUTH_CLIENT_ID` & `GITHUB_OAUTH_CLIENT_SECRET`, deploy Worker (`oauthConfigured: true`, quotas bumped to `10`/user & `100`/global per UTC day), and ship Two-Tab Certification UX, async progress/reload recovery, AI-agent fix prompt copy, inline error escalation, and expandable paper glossary.
+- [x] **v2.2.0 (Auditor Terminology & Repo-Switch Fix):** Renamed `"hygiene grader"` / `"Grade Repository"` copy to `"auditor"` / `"Audit Repository"` across web app, metadata, and docs; fixed stale `ref`/`subdir`/companion-paper persistence when switching to a new repository after a pinned permalink or returning home.
 
 ---
 

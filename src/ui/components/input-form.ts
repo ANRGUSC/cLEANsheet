@@ -18,7 +18,7 @@ export interface InputFormCallbacks {
   onToggleAdvanced: () => void;
 }
 
-function countActiveOptions(values: FormValues): number {
+export function countActiveOptions(values: FormValues): number {
   let count = 0;
   if (values.ref.trim()) count++;
   if (values.subdir.trim()) count++;
@@ -263,14 +263,14 @@ export function renderInputForm(
           type: 'submit',
           disabled: options.busy,
         },
-        options.busy ? 'Scanning…' : 'Grade Repository',
+        options.busy ? 'Scanning…' : 'Audit Repository',
       ),
       h(
         'label',
         {
           className: `btn btn-secondary${options.busy ? ' is-disabled' : ''}`,
           htmlFor: 'local-zip-input',
-          title: 'Grade a local or double-blind OpenReview .zip archive strictly in your browser (zero uploads)',
+          title: 'Audit a local or double-blind OpenReview .zip archive strictly in your browser (zero uploads)',
         },
         'Audit Local .zip',
       ),

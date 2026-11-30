@@ -10,6 +10,7 @@ import {
   fetchGithubDynamicAttestation,
   fetchWorkerDynamicStatus,
 } from '../github/dynamic-bridge';
+import { parseGithubInput } from '../github/url-parser';
 import type { WorkerRequest, WorkerResponse } from '../worker/protocol';
 import { renderActionPlan } from './components/action-plan';
 import {
@@ -22,7 +23,7 @@ import {
   type InFlightDynamicJob,
   type WorkspaceTab,
 } from './components/dynamic-panel';
-import { renderInputForm, type FormValues } from './components/input-form';
+import { countActiveOptions, renderInputForm, type FormValues } from './components/input-form';
 import { openGlossaryPanel, renderGlossaryPanel } from './components/glossary';
 import { renderLimitationsPanel } from './components/limitations';
 import { renderCategoryMatrix, renderVerdictCard } from './components/scorecard';
@@ -69,6 +70,7 @@ const formValues: FormValues = {
 };
 
 let companionTexFile: File | null = null;
+let activeRepoKey: string | null = null;
 let lastSourceKind: 'github-public' | 'github-private' | 'local-zip' = 'github-public';
 let advancedOpen = false;
 let activeTab: WorkspaceTab = 'static';
@@ -475,6 +477,69 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
+function canonicalRepoKey(input: string): string | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = parseGithubInput(trimmed);
+    return `${parsed.owner.toLowerCase()}/${parsed.repo.toLowerCase()}`;
+  } catch {
+    return null;
+  }
+}
+
+function clearRepoScopedFormValues(): void {
+  formValues.ref = '';
+  formValues.subdir = '';
+  formValues.companionTexPath = '';
+  formValues.arxivId = '';
+  formValues.companionTexFileName = undefined;
+  companionTexFile = null;
+}
+
+function syncRepoScopedInputsInDom(): void {
+  const syncInput = (id: string, value: string): void => {
+    const el = document.getElementById(id) as HTMLInputElement | null;
+    if (el && el.value !== value) el.value = value;
+  };
+  syncInput('ref-input', formValues.ref);
+  syncInput('subdir-input', formValues.subdir);
+  syncInput('tex-path-input', formValues.companionTexPath);
+  syncInput('arxiv-input', formValues.arxivId);
+  const optBtn = document.getElementById('options-toggle-btn');
+  if (optBtn) {
+    const activeCount = countActiveOptions(formValues);
+    optBtn.textContent = activeCount > 0 ? `Options (${activeCount})` : 'Options';
+  }
+}
+
+function reconcileRepoTargetChange(nextRepoInput: string): boolean {
+  const nextKey = canonicalRepoKey(nextRepoInput);
+  if (!nextKey) return false;
+  let cleared = false;
+  if (activeRepoKey && nextKey !== activeRepoKey) {
+    clearRepoScopedFormValues();
+    cleared = true;
+  } else {
+    // If user pastes a full /tree/<ref>/<subdir> URL for the same repo, let URL ref/subdir win
+    try {
+      const parsed = parseGithubInput(nextRepoInput);
+      if (parsed.ref && formValues.ref.trim() && parsed.ref !== formValues.ref.trim()) {
+        formValues.ref = '';
+        cleared = true;
+      }
+      if (parsed.subdir && formValues.subdir.trim() && parsed.subdir !== formValues.subdir.trim()) {
+        formValues.subdir = '';
+        cleared = true;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  activeRepoKey = nextKey;
+  return cleared;
+}
+
 function readUrlParams(): boolean {
   const params = new URLSearchParams(window.location.search);
   const repo = params.get('repo')?.trim();
@@ -483,7 +548,10 @@ function readUrlParams(): boolean {
   const tex = params.get('tex')?.trim();
   const arxiv = params.get('arxiv')?.trim();
 
-  if (repo) formValues.repoInput = repo;
+  if (repo) {
+    formValues.repoInput = repo;
+    activeRepoKey = canonicalRepoKey(repo);
+  }
   if (ref) formValues.ref = ref;
   if (subdir) formValues.subdir = subdir;
   if (tex) formValues.companionTexPath = tex;
@@ -496,6 +564,7 @@ function syncCanonicalUrl(report: ScorecardReportV1): void {
   if (report.target.sourceKind === 'local-zip' || !report.target.owner || !report.target.repo) {
     return;
   }
+  activeRepoKey = `${report.target.owner.toLowerCase()}/${report.target.repo.toLowerCase()}`;
   const params = new URLSearchParams();
   params.set('repo', `${report.target.owner}/${report.target.repo}`);
   params.set('ref', report.target.commitSha);
@@ -514,6 +583,9 @@ function resetToHome(): void {
   }
   stopDynamicPolling();
   activeRequestId++;
+  formValues.repoInput = '';
+  clearRepoScopedFormValues();
+  activeRepoKey = null;
   viewState = { kind: 'idle' };
   activeTab = 'static';
   advancedOpen = false;
@@ -532,6 +604,8 @@ async function startGithubScan(allowOverSoftBudget = false): Promise<void> {
     renderApp();
     return;
   }
+
+  reconcileRepoTargetChange(repoInput);
 
   stopDynamicPolling();
   const requestId = ++activeRequestId;
@@ -1288,6 +1362,19 @@ function renderApp(): void {
     {
       onChangeValues: (patch) => {
         Object.assign(formValues, patch);
+        if ('repoInput' in patch) {
+          const hadCompanionFile = Boolean(companionTexFile);
+          const cleared = reconcileRepoTargetChange(formValues.repoInput);
+          if (cleared) {
+            if (hadCompanionFile && advancedOpen) {
+              renderApp();
+              return;
+            }
+            syncRepoScopedInputsInDom();
+          }
+        } else {
+          syncRepoScopedInputsInDom();
+        }
         if ('pat' in patch && patch.pat === '') {
           renderApp();
         }
