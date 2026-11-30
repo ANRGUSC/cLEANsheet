@@ -29,6 +29,19 @@ from typing import Any
 CHECK_AXIOMS_LIB = Path("/opt/sandbox/check_axioms.lean")
 
 
+def _strip_mirror_warnings(text: str) -> str:
+    """Drop Lake git-status warnings caused by read-only symlinked .lake/packages mirrors."""
+    cleaned_lines = [
+        line
+        for line in text.splitlines()
+        if not re.match(
+            r"^\s*warning:\s+[^:]+:\s+repository\s+'/work/repo/\.lake/packages/[^']+'\s+has local changes\s*$",
+            line,
+        )
+    ]
+    return "\n".join(cleaned_lines).strip()
+
+
 def _tail(text: str, max_chars: int = 2500) -> str:
     text = text.strip()
     if len(text) <= max_chars:
@@ -240,19 +253,21 @@ def run_lake_mode(args: argparse.Namespace, work_repo: Path, env: dict[str, str]
         lake_cmd.extend(args.lake_targets)
 
     rc, out, err, elapsed, timed_out = _run_cmd(lake_cmd, proj_dir, args.timeout, env)
+    clean_err = _strip_mirror_warnings(err)
+    clean_out = _strip_mirror_warnings(out)
 
     result: dict[str, Any] = {
         "exit_code": rc,
         "build_status": "timeout" if timed_out else ("pass" if rc == 0 else "fail_build"),
         "wall_time_sec": round(elapsed, 2),
-        "build_stdout_tail": _tail(out, 1500),
-        "build_stderr_tail": _tail(err, 2000),
-        "error_summary": "" if rc == 0 else _tail((err + "\n" + out).strip(), 1200),
+        "build_stdout_tail": _tail(clean_out, 1500),
+        "build_stderr_tail": _tail(clean_err, 2000),
+        "error_summary": "" if rc == 0 else _tail((clean_err + "\n" + clean_out).strip(), 1200),
         "axioms_audit": None,
     }
 
     if rc != 0:
-        combined = (err + "\n" + out).lower()
+        combined = (clean_err + "\n" + clean_out).lower()
         if timed_out:
             result["build_status"] = "timeout"
         elif "package directory not found" in combined or (
@@ -269,8 +284,61 @@ def run_lake_mode(args: argparse.Namespace, work_repo: Path, env: dict[str, str]
     if not built_mods:
         # Fallback: scan all built .olean modules in the project build dir
         built_mods = _discover_built_modules(proj_dir, [])
-    if not built_mods and prefixes:
-        built_mods = list(prefixes)
+
+    result["built_modules_count"] = len(built_mods)
+    if declared_libs:
+        result["declared_libs"] = declared_libs
+
+    audited_via_fallback = False
+
+    # Strict default-target enforcement + permissive fallback analysis:
+    # If bare `lake build` exited 0 without producing any .olean modules, the package is missing
+    # `@[default_target]` (lakefile.lean) or `defaultTargets` (lakefile.toml). Strictly fail the
+    # default build check, then run a fallback `lake build <declared_libs>` so the author still
+    # receives full build + transitive axiom analysis.
+    if not built_mods and not args.lake_targets:
+        result["exit_code"] = 2
+        result["build_status"] = "fail_no_default_target"
+        if declared_libs:
+            libs_label = ", ".join(declared_libs)
+            result["error_summary"] = (
+                f"Bare `lake build` exited 0 without compiling any .olean modules. "
+                f"Declared lean_lib target(s) ({libs_label}) are missing `@[default_target]` "
+                f"(lakefile.lean) or `defaultTargets` (lakefile.toml)."
+            )
+            fb_timeout = max(60, int(args.timeout - elapsed))
+            fb_rc, fb_out, fb_err, fb_elapsed, fb_timed_out = _run_cmd(
+                ["lake", "build", *declared_libs], proj_dir, fb_timeout, env
+            )
+            fb_clean_err = _strip_mirror_warnings(fb_err)
+            fb_clean_out = _strip_mirror_warnings(fb_out)
+            fb_mods = _discover_built_modules(proj_dir, prefixes)
+            if not fb_mods:
+                fb_mods = _discover_built_modules(proj_dir, [])
+            fb_passed = (fb_rc == 0) and (not fb_timed_out) and (len(fb_mods) > 0)
+            fb_entry: dict[str, Any] = {
+                "targets": declared_libs,
+                "passed": fb_passed,
+                "exit_code": fb_rc,
+                "wall_time_sec": round(fb_elapsed, 2),
+                "built_modules_count": len(fb_mods),
+            }
+            if not fb_passed:
+                fb_detail = _tail((fb_clean_err + "\n" + fb_clean_out).strip(), 1200)
+                if not fb_detail:
+                    fb_detail = (
+                        f"Fallback `lake build {' '.join(declared_libs)}` produced 0 .olean modules."
+                    )
+                fb_entry["error_summary"] = fb_detail
+            result["fallback_build"] = fb_entry
+            if fb_passed:
+                built_mods = fb_mods
+                audited_via_fallback = True
+        else:
+            result["error_summary"] = (
+                "Bare `lake build` exited 0 without compiling any .olean modules, "
+                "and no `lean_lib` targets were found in lakefile.lean / lakefile.toml."
+            )
 
     built_mods = _filter_p4_challenge_modules(built_mods)
 
@@ -294,10 +362,14 @@ def run_lake_mode(args: argparse.Namespace, work_repo: Path, env: dict[str, str]
         parsed = _parse_axioms_json(aout)
         result["axiom_check_wall_time_sec"] = round(aelapsed, 2)
         result["axiom_check_exit_code"] = arc
+        if audited_via_fallback:
+            result["audited_via_fallback"] = True
         if parsed is not None:
             result["axioms_audit"] = parsed
         else:
-            result["axiom_check_error"] = _tail((aerr + "\n" + aout).strip(), 1200)
+            clean_aerr = _strip_mirror_warnings(aerr)
+            clean_aout = _strip_mirror_warnings(aout)
+            result["axiom_check_error"] = _tail((clean_aerr + "\n" + clean_aout).strip(), 1200)
 
     # Optional comparator check if explicitly requested and comparator.json is present
     if args.run_comparator:

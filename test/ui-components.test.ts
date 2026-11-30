@@ -310,4 +310,145 @@ describe('UI components & XSS safety (happy-dom)', () => {
       '3. Offline Build',
     );
   });
+
+  it('renders Step 2 expandable Pass/Warn/Fail checklist with fallback analysis, honest provenance, and actionable fix guidance', () => {
+    const snap: RepoSnapshot = {
+      sourceKind: 'github-public',
+      owner: 'SZabolotnii',
+      repo: 'Ku-PATP-code-supplement',
+      commitSha: SHA_A,
+      defaultBranch: 'main',
+      defaultBranchHeadSha: SHA_A,
+      allPaths: [
+        'lean-toolchain',
+        'lakefile.lean',
+        'Lean/PATP.lean',
+        '.github/workflows/ci.yml',
+        'README.md',
+        'LICENSE',
+      ],
+      files: {
+        'lean-toolchain': 'leanprover/lean4:v4.26.0\n',
+        'lakefile.lean': 'import Lake\nopen Lake DSL\npackage PATP where\n  srcDir := "Lean"\nlean_lib PATP where\n  roots := #[`PATP]\n',
+        'Lean/PATP.lean': 'theorem ok : True := trivial\n#print axioms ok\n',
+        '.github/workflows/ci.yml': 'steps:\n  - run: lake build\n',
+        'README.md': '# PATP\n| Paper | Lean |\n| :--- | :--- |\n| Thm 1 | `ok` |\n',
+        LICENSE: 'MIT\n',
+      },
+    };
+    const staticReport = analyzeSnapshot(snap);
+    const baseState = {
+      busy: false,
+      workerConfigured: true,
+      passcode: '',
+      oauthToken: '',
+      forkRepo: '',
+      forkPat: '',
+    };
+    const noopCb = {
+      onChangeState: vi.fn(),
+      onDispatchPublicPool: vi.fn(),
+      onDispatchReviewerFork: vi.fn(),
+      onCheckGithubAttestations: vi.fn(),
+      onUploadDynamicJson: vi.fn(),
+      onClearDynamicAttestation: vi.fn(),
+    };
+
+    // Case 1: Strict fail_no_default_target + permissive fallback passing + trusted GitHub-hosted runner
+    const fallbackReport = applyDynamicAttestation(staticReport, {
+      source: 'worker-verified-cache',
+      schemaVersion: 'cleansheet-dynamic.v2',
+      verifierVersion: '2.1.0',
+      commitSha: SHA_A,
+      buildStatus: 'fail_no_default_target',
+      buildPassed: false,
+      builtModulesCount: 0,
+      declaredLibs: ['PATP'],
+      fallbackBuild: {
+        targets: ['PATP'],
+        passed: true,
+        exitCode: 0,
+        wallTimeSec: 14.2,
+        builtModulesCount: 7,
+      },
+      axiomClean: true,
+      auditedViaFallback: true,
+      checkedTheorems: 25,
+      targetModulesCount: 7,
+      standardAxiomsUsed: ['propext', 'Classical.choice', 'Quot.sound'],
+      unexpectedAxioms: [],
+      wallTimeSec: 3.4,
+      leanToolchain: 'leanprover/lean4:v4.26.0',
+      runnerEnvironment: 'github-hosted',
+      verifiedWorkflowRef: 'ANRGUSC/cLEANsheet/.github/workflows/verify.yml@refs/heads/main',
+      errorSummary: 'Bare `lake build` exited 0 without compiling any .olean modules.',
+    });
+
+    const fbEl = renderDynamicPanel(fallbackReport, baseState, noopCb);
+    const fbSummary = fbEl.querySelector('#dynamic-result-summary')!;
+    expect(fbSummary.textContent).toContain('Missing Default Target');
+    expect(fbSummary.textContent).not.toContain('Non-Standard Axioms Detected');
+    expect(fbSummary.textContent).not.toContain('Self-Reported');
+
+    const buildRow = fbSummary.querySelector<HTMLDetailsElement>('[data-dynamic-check="offline-build"]')!;
+    const axiomRow = fbSummary.querySelector<HTMLDetailsElement>('[data-dynamic-check="axiom-audit"]')!;
+    const provRow = fbSummary.querySelector<HTMLDetailsElement>('[data-dynamic-check="runner-provenance"]')!;
+    expect(buildRow.open).toBe(true);
+    expect(buildRow.textContent).toContain('lake build PATP');
+    expect(buildRow.textContent).toContain('@[default_target]');
+    expect(axiomRow.open).toBe(false);
+    expect(axiomRow.textContent).toContain('Clean (25 theorems) · via fallback');
+    expect(provRow.open).toBe(false);
+    expect(provRow.textContent).toContain('GitHub-hosted');
+    expect(fbSummary.querySelector<HTMLDetailsElement>('.dynamic-raw-log')?.open).toBe(false);
+
+    // Case 2: Legacy axiom audit error (unknown module prefix, 0 non-standard axioms) -> NOT mislabeled as Non-Standard Axioms Detected
+    const legacyAuditErr = applyDynamicAttestation(staticReport, {
+      source: 'worker-verified-cache',
+      schemaVersion: 'cleansheet-dynamic.v2',
+      verifierVersion: '2.0.0',
+      commitSha: SHA_A,
+      buildStatus: 'pass',
+      buildPassed: true,
+      axiomClean: false,
+      checkedTheorems: 0,
+      unexpectedAxioms: [],
+      runnerEnvironment: 'github-hosted',
+      verifiedWorkflowRef: 'ANRGUSC/cLEANsheet/.github/workflows/verify.yml@refs/heads/main',
+      errorSummary: "_CleanSheetAxiomAudit.lean:1:0: error: unknown module prefix 'PATP'",
+    });
+    const legEl = renderDynamicPanel(legacyAuditErr, baseState, noopCb);
+    const legSummary = legEl.querySelector('#dynamic-result-summary')!;
+    expect(legSummary.textContent).toContain('Axiom Audit Error');
+    expect(legSummary.textContent).not.toContain('Non-Standard Axioms Detected');
+    expect(legSummary.querySelector<HTMLDetailsElement>('[data-dynamic-check="axiom-audit"]')?.open).toBe(true);
+    expect(legSummary.textContent).toContain('@[default_target]');
+
+    // Case 3: Verified Gold passing run -> all 3 rows Pass and collapsed by default
+    const verifiedGold = applyDynamicAttestation(staticReport, {
+      source: 'worker-verified-cache',
+      schemaVersion: 'cleansheet-dynamic.v2',
+      verifierVersion: '2.1.0',
+      commitSha: SHA_A,
+      buildStatus: 'pass',
+      buildPassed: true,
+      builtModulesCount: 7,
+      axiomClean: true,
+      checkedTheorems: 25,
+      standardAxiomsUsed: ['propext', 'Classical.choice', 'Quot.sound'],
+      unexpectedAxioms: [],
+      wallTimeSec: 18.2,
+      runnerEnvironment: 'github-hosted',
+      verifiedWorkflowRef: 'ANRGUSC/cLEANsheet/.github/workflows/verify.yml@refs/heads/main',
+    });
+    const goldEl = renderDynamicPanel(verifiedGold, baseState, noopCb);
+    const goldRows = Array.from(
+      goldEl.querySelectorAll<HTMLDetailsElement>('#dynamic-result-summary .dynamic-check-row'),
+    );
+    expect(goldRows).toHaveLength(3);
+    expect(goldRows.every((r) => !r.open)).toBe(true);
+    expect(goldEl.querySelector('#dynamic-result-summary')?.textContent).toContain(
+      'Verified Gold (Sigstore OIDC)',
+    );
+  });
 });

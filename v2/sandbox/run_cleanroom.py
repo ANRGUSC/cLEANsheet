@@ -44,7 +44,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-VERIFIER_VERSION = "2.0.0"
+VERIFIER_VERSION = "2.1.0"
 DEFAULT_IMAGE = "ghcr.io/anrgusc/cleansheet-sandbox:v2"
 TOOLCHAIN_RE = re.compile(r"^leanprover/lean4:v4\.\d+\.\d+(?:-rc\d+)?$")
 SHA_RE = re.compile(r"^[0-9a-f]{7,40}$", re.IGNORECASE)
@@ -456,13 +456,28 @@ def _format_v2_report(
 
     build_status = str(phase_b_res.get("build_status") or "fail_runner")
     build_passed = build_status == "pass" and int(phase_b_res.get("exit_code", 1)) == 0
+    raw_fallback = phase_b_res.get("fallback_build")
+    fallback_block: dict[str, Any] | None = None
+    fallback_passed = False
+    if isinstance(raw_fallback, dict):
+        fallback_passed = bool(raw_fallback.get("passed"))
+        fallback_block = {
+            "targets": list(raw_fallback.get("targets") or []),
+            "passed": fallback_passed,
+            "exitCode": int(raw_fallback.get("exit_code", 1)),
+            "wallTimeSec": float(raw_fallback.get("wall_time_sec", 0.0)),
+            "builtModulesCount": int(raw_fallback.get("built_modules_count", 0)),
+            **({"errorSummary": raw_fallback["error_summary"]} if raw_fallback.get("error_summary") else {}),
+        }
+
     nonstd_detected = list(ax.get("nonstandard_axioms_detected") or [])
     sorry_det = bool(ax.get("sorry_ax_detected", False))
     of_reduce_det = bool(ax.get("of_reduce_bool_detected", False))
     trust_comp_det = bool(ax.get("trust_compiler_detected", False))
     ax_error = phase_b_res.get("axiom_check_error")
+    audited_via_fallback = bool(phase_b_res.get("audited_via_fallback", False))
     axiom_clean = (
-        build_passed
+        (build_passed or fallback_passed)
         and ax is not None
         and bool(ax)
         and not ax_error
@@ -496,6 +511,17 @@ def _format_v2_report(
             "exitCode": int(phase_b_res.get("exit_code", 1)),
             "passed": build_passed,
             "wallTimeSec": float(phase_b_res.get("wall_time_sec", 0.0)),
+            **(
+                {"builtModulesCount": int(phase_b_res["built_modules_count"])}
+                if phase_b_res.get("built_modules_count") is not None
+                else {}
+            ),
+            **(
+                {"declaredLibs": list(phase_b_res["declared_libs"])}
+                if phase_b_res.get("declared_libs")
+                else {}
+            ),
+            **({"fallback": fallback_block} if fallback_block is not None else {}),
             **({"errorSummary": phase_b_res["error_summary"]} if phase_b_res.get("error_summary") else {}),
         },
         "axioms": {
@@ -508,6 +534,7 @@ def _format_v2_report(
             "ofReduceBoolDetected": of_reduce_det,
             "trustCompilerDetected": trust_comp_det,
             "unexpectedAxioms": unexpected_axioms,
+            **({"auditedViaFallback": True} if audited_via_fallback else {}),
             **(
                 {"wallTimeSec": float(phase_b_res["axiom_check_wall_time_sec"])}
                 if phase_b_res.get("axiom_check_wall_time_sec") is not None

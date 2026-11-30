@@ -1,11 +1,11 @@
 export const TOOL_META = {
   name: 'cLEANsheet',
   tagline: 'Deterministic, zero-LLM auditor for Lean 4 GitHub repositories',
-  version: '2.3.0',
+  version: '2.4.0',
   schemaVersion: 'cleansheet-report.v1' as const,
   dynamicSchemaVersion: 'cleansheet-dynamic.v2' as const,
   rubricVersion: '1.0.0' as const,
-  verifierVersion: '2.0.0',
+  verifierVersion: '2.1.0',
   sandboxImage: 'ghcr.io/anrgusc/cleansheet-sandbox:v2',
   verifyWorkflowPath: 'ANRGUSC/cLEANsheet/.github/workflows/verify.yml',
   verifyWorkflowRef: 'ANRGUSC/cLEANsheet/.github/workflows/verify.yml@v2',

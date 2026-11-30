@@ -341,6 +341,19 @@ export function evaluateRubric(
     });
   }
 
+  if (packaging.hasLakefile && packaging.declaredLibRoots.length > 0 && !packaging.hasDefaultTarget) {
+    const primaryLib = packaging.declaredLibRoots[0]!;
+    const fixHint =
+      packaging.lakefileKind === 'toml'
+        ? `Add \`defaultTargets = ["${primaryLib}"]\` to \`lakefile.toml\``
+        : `Add \`@[default_target]\` above \`lean_lib ${primaryLib}\` in \`lakefile.lean\``;
+    cat3Findings.push({
+      ruleId: 'missing_default_target',
+      severity: 'info',
+      message: `No default Lake target declared — bare \`lake build\` compiles 0 modules and blocks Stage 2 Verified Gold. ${fixHint}.`,
+    });
+  }
+
   for (const dep of packaging.escapingOrMissingRelativeDeps) {
     cat3Findings.push({
       ruleId: 'escaping_relative_dep',
@@ -394,6 +407,7 @@ export function evaluateRubric(
       hasLeanToolchain: packaging.hasLeanToolchain,
       leanToolchain: packaging.leanToolchainRaw ?? null,
       hasLakefile: packaging.hasLakefile,
+      hasDefaultTarget: packaging.hasDefaultTarget,
       hasLakeManifest: packaging.hasLakeManifest,
       lakeManifestWaivedZeroDep: packaging.lakeManifestWaivedZeroDep,
       escapingRelativeDepCount: packaging.escapingOrMissingRelativeDeps.length,

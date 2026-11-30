@@ -709,4 +709,80 @@ describe('v2 Gated Clean-Room Verification Worker (/verify, /verify/status, /ver
     expect(retryRes.status).toBe(202);
     expect(dispatched).toHaveLength(2);
   });
+
+  it('keeps legacy 2.0.0 passing Verified Gold cache warm while missing stale 2.0.0 failures for re-verification', async () => {
+    const kv = makeMemoryKv();
+    const env: WorkerEnv = {
+      ALLOWED_ORIGINS: 'https://anrgusc.github.io',
+      GITHUB_DISPATCH_TOKEN: 'ghp_dispatch',
+    };
+    const SHA_PASS = 'd'.repeat(40);
+    const SHA_FAIL = 'e'.repeat(40);
+
+    // Seed legacy 2.0.0 passing result
+    await kv.put(
+      `result:v2:2.0.0:example-lab/clean-paper@${SHA_PASS}:.`,
+      JSON.stringify({
+        status: 'cached',
+        cachedAt: NOW.toISOString(),
+        attestation: {
+          source: 'worker-verified-cache',
+          schemaVersion: 'cleansheet-dynamic.v2',
+          verifierVersion: '2.0.0',
+          commitSha: SHA_PASS,
+          buildStatus: 'pass',
+          buildPassed: true,
+          axiomClean: true,
+          checkedTheorems: 12,
+          unexpectedAxioms: [],
+          runnerEnvironment: 'github-hosted',
+          verifiedWorkflowRef: 'ANRGUSC/cLEANsheet/.github/workflows/verify.yml@refs/heads/main',
+        },
+      }),
+    );
+
+    // Seed legacy 2.0.0 failed result (e.g., old unknown module prefix error)
+    await kv.put(
+      `result:v2:2.0.0:example-lab/clean-paper@${SHA_FAIL}:.`,
+      JSON.stringify({
+        status: 'cached',
+        cachedAt: NOW.toISOString(),
+        attestation: {
+          source: 'worker-verified-cache',
+          schemaVersion: 'cleansheet-dynamic.v2',
+          verifierVersion: '2.0.0',
+          commitSha: SHA_FAIL,
+          buildStatus: 'pass',
+          buildPassed: true,
+          axiomClean: false,
+          checkedTheorems: 0,
+          unexpectedAxioms: [],
+          runnerEnvironment: 'github-hosted',
+          verifiedWorkflowRef: 'ANRGUSC/cLEANsheet/.github/workflows/verify.yml@refs/heads/main',
+          errorSummary: "_CleanSheetAxiomAudit.lean:1:0: error: unknown module prefix 'PATP'",
+        },
+      }),
+    );
+
+    const passRes = (await (
+      await handleWorkerRequest(
+        new Request(`https://worker.dev/verify/status/example-lab/clean-paper/${SHA_PASS}`),
+        env,
+        { kv, now: () => NOW },
+      )
+    ).json()) as { status: string; cached: boolean; attestation?: { checkedTheorems: number } };
+    expect(passRes.status).toBe('cached');
+    expect(passRes.cached).toBe(true);
+    expect(passRes.attestation?.checkedTheorems).toBe(12);
+
+    const failRes = (await (
+      await handleWorkerRequest(
+        new Request(`https://worker.dev/verify/status/example-lab/clean-paper/${SHA_FAIL}`),
+        env,
+        { kv, now: () => NOW },
+      )
+    ).json()) as { status: string; cached: boolean };
+    expect(failRes.status).toBe('not_found');
+    expect(failRes.cached).toBe(false);
+  });
 });

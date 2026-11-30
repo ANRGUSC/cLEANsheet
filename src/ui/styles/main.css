@@ -1792,6 +1792,105 @@ code,
   font-size: 1rem;
 }
 
+.dynamic-result-headline {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.dynamic-check-matrix {
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.dynamic-check-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.dynamic-check-note {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--text);
+  line-height: 1.45;
+}
+
+.dynamic-fallback-callout {
+  margin: 0;
+  font-size: 0.82rem;
+}
+
+.dynamic-fix-box {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.65rem 0.8rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.dynamic-fix-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.83rem;
+}
+
+.dynamic-fix-desc {
+  margin: 0;
+  font-size: 0.81rem;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.dynamic-fix-pre {
+  margin: 0;
+  font-size: 0.78rem;
+}
+
+.dynamic-prov-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 1rem;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.dynamic-prov-meta code {
+  font-size: 0.78rem;
+  color: var(--text);
+}
+
+.dynamic-raw-log {
+  border-top: 1px solid var(--border);
+  padding-top: 0.55rem;
+}
+
+.dynamic-raw-log-summary {
+  cursor: pointer;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  list-style: none;
+}
+
+.dynamic-raw-log-summary::-webkit-details-marker {
+  display: none;
+}
+
+.dynamic-raw-log-summary:hover {
+  color: var(--accent);
+}
+
+.dynamic-raw-log .dynamic-error-pre {
+  margin-top: 0.5rem;
+}
+
 /* Comparison Table */
 .diff-table-wrap {
   overflow-x: auto;

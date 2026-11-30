@@ -105,17 +105,24 @@ function parseLakefileToml(
   allPaths: string[],
 ): {
   declaredLibRoots: string[];
+  hasDefaultTarget: boolean;
   hasExternalRequires: boolean;
   hasMathlibDep: boolean;
   relDeps: RelativeDepHit[];
 } {
   const declaredLibRoots: string[] = [];
+  let hasDefaultTarget = false;
   let hasExternalRequires = false;
   let hasMathlibDep = false;
   const relDeps: RelativeDepHit[] = [];
 
   try {
     const doc = parseToml(content) as Record<string, unknown>;
+
+    const defaultTargets = doc['defaultTargets'];
+    if (Array.isArray(defaultTargets) && defaultTargets.some((t) => typeof t === 'string' && t.trim())) {
+      hasDefaultTarget = true;
+    }
 
     // Extract [[lean_lib]] declarations
     const libs = doc['lean_lib'];
@@ -159,6 +166,9 @@ function parseLakefileToml(
     }
   } catch {
     // Fallback regex scan if lakefile.toml has syntax errors
+    if (/^\s*defaultTargets\s*=\s*\[[^\]]*["']/m.test(content)) {
+      hasDefaultTarget = true;
+    }
     if (/\[\[require\]\]/.test(content)) {
       hasExternalRequires = true;
     }
@@ -178,6 +188,7 @@ function parseLakefileToml(
 
   return {
     declaredLibRoots: Array.from(new Set(declaredLibRoots)),
+    hasDefaultTarget,
     hasExternalRequires,
     hasMathlibDep,
     relDeps,
@@ -190,6 +201,7 @@ function parseLakefileLean(
   allPaths: string[],
 ): {
   declaredLibRoots: string[];
+  hasDefaultTarget: boolean;
   hasExternalRequires: boolean;
   hasMathlibDep: boolean;
   relDeps: RelativeDepHit[];
@@ -197,6 +209,10 @@ function parseLakefileLean(
   // Keep strings intact so we can inspect `from "..."` paths while stripping comments
   const noComments = stripLeanComments(content, { stripStrings: false });
   const lineStarts = buildLineIndex(noComments);
+
+  const hasDefaultTarget =
+    /@\[[^\]]*\bdefault_target\b[^\]]*\]/.test(noComments) ||
+    /\bdefaultTargets\s*:=/.test(noComments);
 
   const declaredLibRoots: string[] = [];
   const libRe = /\blean_lib\s+«?([A-Za-z0-9_.-]+)»?/g;
@@ -248,6 +264,7 @@ function parseLakefileLean(
 
   return {
     declaredLibRoots: Array.from(new Set(declaredLibRoots)),
+    hasDefaultTarget,
     hasExternalRequires,
     hasMathlibDep,
     relDeps,
@@ -293,6 +310,7 @@ export function scanPackaging(
       : workspace.subdirPrefix.replace(/\/$/, '');
 
   let declaredLibRoots: string[] = [];
+  let hasDefaultTarget = false;
   let hasExternalRequires = false;
   let hasMathlibDep = false;
   const allRelDeps: RelativeDepHit[] = [];
@@ -304,6 +322,7 @@ export function scanPackaging(
         ? parseLakefileToml(lakeContent, workspace.lakefilePath, allPaths)
         : parseLakefileLean(lakeContent, workspace.lakefilePath, allPaths);
     declaredLibRoots = parsed.declaredLibRoots;
+    hasDefaultTarget = parsed.hasDefaultTarget;
     hasExternalRequires = parsed.hasExternalRequires;
     hasMathlibDep = parsed.hasMathlibDep;
     allRelDeps.push(...parsed.relDeps);
@@ -433,6 +452,7 @@ export function scanPackaging(
     lakefileKind,
     packageDir: packageDir || undefined,
     declaredLibRoots,
+    hasDefaultTarget,
     hasExternalRequires,
     hasMathlibDep,
     hasLakeManifest,

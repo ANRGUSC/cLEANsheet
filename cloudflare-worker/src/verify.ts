@@ -410,6 +410,39 @@ async function runWorkerStaticPreGate(
   return { ok: true, preGate };
 }
 
+const LEGACY_PASSING_VERIFIER_VERSIONS: readonly string[] = ['2.0.0'];
+
+async function lookupCachedResult(
+  kv: WorkerKvStore,
+  owner: string,
+  repo: string,
+  commitSha: string,
+  subdir: string,
+): Promise<{ cacheKey: string; record: CachedResultRecord } | null> {
+  const currentKey = buildDynamicCacheKey(owner, repo, commitSha, subdir);
+  const currentRaw = await kv.get(`result:${currentKey}`);
+  if (currentRaw) {
+    return {
+      cacheKey: currentKey,
+      record: JSON.parse(currentRaw) as CachedResultRecord,
+    };
+  }
+  // Keep previously cached Verified Gold / passing results warm across verifier bumps,
+  // while letting older failed runs miss so they can be re-verified with improved diagnostics.
+  for (const legacyVer of LEGACY_PASSING_VERIFIER_VERSIONS) {
+    if (legacyVer === TOOL_META.verifierVersion) continue;
+    const legacyKey = buildDynamicCacheKey(owner, repo, commitSha, subdir, legacyVer);
+    const legacyRaw = await kv.get(`result:${legacyKey}`);
+    if (legacyRaw) {
+      const parsed = JSON.parse(legacyRaw) as CachedResultRecord;
+      if (parsed.attestation?.buildPassed && parsed.attestation?.axiomClean) {
+        return { cacheKey: legacyKey, record: parsed };
+      }
+    }
+  }
+  return null;
+}
+
 export async function handleVerifyStatusEndpoint(
   owner: string,
   repo: string,
@@ -451,16 +484,15 @@ export async function handleVerifyStatusEndpoint(
     );
   }
 
-  const cachedRaw = await kv.get(`result:${cacheKey}`);
-  if (cachedRaw) {
-    const parsed = JSON.parse(cachedRaw) as CachedResultRecord;
+  const cachedHit = await lookupCachedResult(kv, owner, repo, commitSha, subdir);
+  if (cachedHit) {
     return deps.makeJsonResponse(
       {
         status: 'cached',
         cached: true,
-        cacheKey,
-        cachedAt: parsed.cachedAt,
-        attestation: parsed.attestation,
+        cacheKey: cachedHit.cacheKey,
+        cachedAt: cachedHit.record.cachedAt,
+        attestation: cachedHit.record.attestation,
       },
       200,
       corsOrigin,
@@ -552,16 +584,15 @@ export async function handleVerifyDispatchEndpoint(
 
   // 1. Permanent SHA dedup cache — return immediately without consuming quota or auth
   if (kv) {
-    const cachedRaw = await kv.get(`result:${cacheKey}`);
-    if (cachedRaw) {
-      const parsed = JSON.parse(cachedRaw) as CachedResultRecord;
+    const cachedHit = await lookupCachedResult(kv, owner, repo, commitSha, subdir);
+    if (cachedHit) {
       return deps.makeJsonResponse(
         {
           status: 'cached',
           cached: true,
-          cacheKey,
-          cachedAt: parsed.cachedAt,
-          attestation: parsed.attestation,
+          cacheKey: cachedHit.cacheKey,
+          cachedAt: cachedHit.record.cachedAt,
+          attestation: cachedHit.record.attestation,
         },
         200,
         corsOrigin,

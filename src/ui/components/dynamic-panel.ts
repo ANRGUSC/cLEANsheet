@@ -2,6 +2,7 @@ import {
   buildIssueReportUrl,
   evaluateStaticPreGate,
   isCryptographicallyVerifiedAttestation,
+  isTrustedRunnerProvenance,
   TOOL_META,
   type DynamicAttestationV2,
   type ScorecardReportV1,
@@ -452,37 +453,461 @@ export function renderStaticHandoffCard(
   );
 }
 
+type DynamicCheckStatus = 'Pass' | 'Warn' | 'Fail' | 'Skipped';
+
+interface DynamicCheckRow {
+  id: string;
+  title: string;
+  status: DynamicCheckStatus;
+  summary: string;
+  defaultOpen: boolean;
+  body: Array<HTMLElement | string | null>;
+}
+
+function dynamicStatusClass(status: DynamicCheckStatus): string {
+  if (status === 'Pass') return 'status-pass';
+  if (status === 'Warn') return 'status-warn';
+  if (status === 'Fail') return 'status-fail';
+  return 'status-muted';
+}
+
+function hasNonStandardAxiomFindings(att: DynamicAttestationV2): boolean {
+  return Boolean(
+    att.unexpectedAxioms.length > 0 ||
+      att.sorryAxDetected ||
+      att.ofReduceBoolDetected ||
+      att.trustCompilerDetected,
+  );
+}
+
+function inferPrimaryLibName(report: ScorecardReportV1, att: DynamicAttestationV2): string {
+  const fromAtt = att.declaredLibs?.[0] ?? att.fallbackBuild?.targets?.[0];
+  if (fromAtt) return fromAtt;
+  const errText = att.axiomCheckError ?? att.errorSummary ?? '';
+  const m = /unknown module prefix '([^']+)'/.exec(errText);
+  if (m?.[1]) return m[1];
+  return report.target.repo.replace(/[^A-Za-z0-9_]/g, '') || 'Main';
+}
+
+function buildDefaultTargetFixSnippet(primaryLib: string): string {
+  return `-- In lakefile.lean:\n@[default_target]\nlean_lib ${primaryLib}\n\n# Or in lakefile.toml:\ndefaultTargets = ["${primaryLib}"]`;
+}
+
+function renderFixBox(title: string, explanation: string, snippet?: string): HTMLElement {
+  let copyBtn: HTMLButtonElement | null = null;
+  if (snippet) {
+    copyBtn = h(
+      'button',
+      {
+        className: 'btn btn-small btn-secondary',
+        type: 'button',
+        onClick: async () => {
+          if (copyBtn && (await copyToClipboard(snippet))) {
+            flashButtonLabel(copyBtn, 'Copied!');
+          }
+        },
+      },
+      'Copy fix',
+    );
+  }
+  return h(
+    'div',
+    { className: 'dynamic-fix-box' },
+    h(
+      'div',
+      { className: 'dynamic-fix-head' },
+      h('strong', null, `How to improve: ${title}`),
+      copyBtn,
+    ),
+    h('p', { className: 'dynamic-fix-desc' }, explanation),
+    snippet ? h('pre', { className: 'template-code dynamic-fix-pre' }, snippet) : null,
+  );
+}
+
+function buildDynamicHeadline(
+  report: ScorecardReportV1,
+  att: DynamicAttestationV2,
+  upgradedGold: boolean,
+  trustedProvenance: boolean,
+): string {
+  const shortSha = report.target.commitSha.slice(0, 7);
+  if (upgradedGold) {
+    return `Offline lake build passed and ${att.checkedTheorems} theorem${att.checkedTheorems === 1 ? '' : 's'} verified with standard axioms only — permanently cached for ${shortSha}.`;
+  }
+  if (att.buildStatus === 'fail_no_default_target') {
+    const fb = att.fallbackBuild;
+    if (fb?.passed && att.axiomClean) {
+      return `Bare lake build compiled 0 modules (missing default target), blocking Verified Gold — however, fallback build (${fb.targets.join(', ')}) succeeded offline and verified ${att.checkedTheorems} theorem${att.checkedTheorems === 1 ? '' : 's'} with standard axioms only.`;
+    }
+    if (fb && !fb.passed) {
+      return `Bare lake build compiled 0 modules (missing default target), and fallback build (${fb.targets.join(', ')}) also failed.`;
+    }
+    return 'Bare lake build exited 0 without compiling any .olean modules (missing @[default_target] or defaultTargets).';
+  }
+  if (!att.buildPassed) {
+    return `Clean-room offline build failed (${att.buildStatus ?? 'error'}) — expand the failing check below for diagnosis and fix steps.`;
+  }
+  if (!att.axiomClean) {
+    if (hasNonStandardAxiomFindings(att)) {
+      return `Offline build passed, but Lean.collectAxioms detected non-standard or soundness-bypass axioms.`;
+    }
+    return `Offline build exited 0, but the axiom audit could not run (0 theorems audited — likely missing default build target).`;
+  }
+  if (trustedProvenance && report.summary.tier !== 'Gold') {
+    return `Clean-room build and axiom audit passed (${att.checkedTheorems} theorems), but Verified Gold also requires Stage 1 Static Gold.`;
+  }
+  return `Build and axiom audit passed (${att.checkedTheorems} theorems) from a self-reported result — run via Shared Cloud or Your Own Fork for Sigstore-attested Verified Gold.`;
+}
+
+function renderDynamicCheckRow(row: DynamicCheckRow): HTMLElement {
+  return h(
+    'details',
+    {
+      className: 'cat-row dynamic-check-row',
+      open: row.defaultOpen,
+      dataset: { dynamicCheck: row.id },
+    },
+    h(
+      'summary',
+      { className: 'cat-summary' },
+      h(
+        'div',
+        { className: 'cat-summary-left' },
+        h('span', { className: `status-pill ${dynamicStatusClass(row.status)}` }, row.status),
+        h('span', { className: 'cat-name' }, row.title),
+      ),
+      h('span', { className: 'cat-counts' }, `${row.summary} ▾`),
+    ),
+    h('div', { className: 'cat-body dynamic-check-body' }, ...row.body),
+  );
+}
+
 function renderAttestationSummary(
   report: ScorecardReportV1,
   att: DynamicAttestationV2,
   cb: DynamicPanelCallbacks,
 ): HTMLElement {
   const shaMatches = att.commitSha.toLowerCase() === report.target.commitSha.toLowerCase();
+  const trustedProvenance = isTrustedRunnerProvenance(att, report.target.commitSha);
   const cryptoVerified = isCryptographicallyVerifiedAttestation(att, report.target.commitSha);
   const upgradedGold = report.summary.verificationScope === 'dynamic-verified';
+  const nonStdAxioms = hasNonStandardAxiomFindings(att);
+  const primaryLib = inferPrimaryLibName(report, att);
 
   let badgeText = 'Self-Reported Dynamic Result';
   let badgeClass = 'status-warn';
   if (upgradedGold) {
     badgeText = 'Verified Gold (Sigstore OIDC)';
     badgeClass = 'status-pass';
-  } else if (!att.buildPassed || !att.axiomClean) {
-    badgeText = att.buildPassed ? 'Non-Standard Axioms Detected' : 'Clean-Room Build Failed';
+  } else if (att.buildStatus === 'fail_no_default_target') {
+    badgeText = 'Missing Default Target';
+    badgeClass = 'status-fail';
+  } else if (!att.buildPassed) {
+    badgeText = 'Clean-Room Build Failed';
+    badgeClass = 'status-fail';
+  } else if (!att.axiomClean) {
+    badgeText = nonStdAxioms ? 'Non-Standard Axioms Detected' : 'Axiom Audit Error';
     badgeClass = 'status-fail';
   } else if (cryptoVerified) {
     badgeText = 'Verified Kernel Replay (Static < Gold)';
     badgeClass = 'status-pass';
   }
 
-  const provenanceText = cryptoVerified
-    ? `${att.verifiedWorkflowRef ?? TOOL_META.verifyWorkflowRef} (${att.runnerEnvironment ?? 'github-hosted'})`
-    : att.source === 'uploaded-file'
-      ? 'Uploaded local cleansheet-dynamic.v2.json (Self-Reported — not Sigstore-attested)'
-      : att.source === 'github-check-run'
-        ? 'GitHub Check Run (unattested — verify via Sigstore digest for Verified Gold)'
-        : `Self-Reported (${att.runnerEnvironment ?? 'unverified runner'})`;
-
   const actionLinkUrl = att.attestationUrl || att.checkRunUrl;
+  const wallStr = att.wallTimeSec !== undefined ? `${att.wallTimeSec.toFixed(1)}s` : undefined;
+
+  // --- Row 1: Offline Build (--network=none) ---
+  const buildBody: Array<HTMLElement | string | null> = [];
+  let buildSummary = att.buildPassed
+    ? `Pass${wallStr ? ` · ${wallStr}` : ''}${att.builtModulesCount ? ` · ${att.builtModulesCount} modules` : ''}`
+    : `Fail (${att.buildStatus ?? 'error'}${wallStr ? ` · ${wallStr}` : ''})`;
+
+  if (att.buildPassed) {
+    buildBody.push(
+      h(
+        'p',
+        { className: 'clean-note' },
+        `\`lake build\` succeeded from scratch inside an isolated --network=none container${wallStr ? ` in ${wallStr}` : ''}${att.builtModulesCount ? ` (${att.builtModulesCount} compiled .olean module${att.builtModulesCount === 1 ? '' : 's'})` : ''}.`,
+      ),
+    );
+  } else if (att.buildStatus === 'fail_no_default_target') {
+    buildSummary = '0 modules built (missing default target)';
+    buildBody.push(
+      h(
+        'p',
+        { className: 'dynamic-check-note' },
+        'Bare `lake build` exited 0 without compiling any `.olean` modules. Reviewers following standard `lake build` instructions compile nothing unless a default target is declared.',
+      ),
+    );
+    if (att.fallbackBuild) {
+      const fb = att.fallbackBuild;
+      const fbTargets = fb.targets.join(' ');
+      const fbTime = fb.wallTimeSec !== undefined ? ` in ${fb.wallTimeSec.toFixed(1)}s` : '';
+      buildBody.push(
+        h(
+          'div',
+          { className: `callout ${fb.passed ? 'callout-pass' : 'callout-error'} dynamic-fallback-callout` },
+          fb.passed
+            ? `Permissive fallback analysis: \`lake build ${fbTargets}\` succeeded offline${fbTime} (${fb.builtModulesCount ?? 0} module${fb.builtModulesCount === 1 ? '' : 's'} compiled) — your Lean proofs compile cleanly once targeted.`
+            : `Permissive fallback analysis: \`lake build ${fbTargets}\` also failed (exit ${fb.exitCode ?? 1}${fbTime}). Fix both the missing default target and the compilation error.`,
+        ),
+      );
+    }
+    buildBody.push(
+      renderFixBox(
+        `Declare \`${primaryLib}\` as a default Lake target`,
+        'Mark your main library with `@[default_target]` (in `lakefile.lean`) or `defaultTargets` (in `lakefile.toml`), commit, and re-run Stage 2 to unlock Verified Gold.',
+        buildDefaultTargetFixSnippet(primaryLib),
+      ),
+    );
+  } else if (att.buildStatus === 'fail_missing_local_dep') {
+    buildSummary = 'Missing or escaping local dependency';
+    buildBody.push(
+      renderFixBox(
+        'Bundle or pin local path dependencies',
+        'Replace `../` path dependencies in `lakefile.*` / `lake-manifest.json` with pinned Git dependencies or move the package inside this repository.',
+      ),
+    );
+  } else if (att.buildStatus === 'fail_network_dep') {
+    buildSummary = 'Unpinned network dependency';
+    buildBody.push(
+      renderFixBox(
+        'Commit a complete `lake-manifest.json`',
+        'Run `lake update` locally and commit `lake-manifest.json` so all dependencies can be pre-fetched before the offline `--network=none` build.',
+      ),
+    );
+  } else if (att.buildStatus === 'timeout') {
+    buildSummary = `Timed out${wallStr ? ` (${wallStr})` : ''}`;
+    buildBody.push(
+      renderFixBox(
+        'Stay within the 12-minute shared runner budget',
+        'Ensure `lake-manifest.json` matches an official Mathlib release so `.olean` caches hit, or run via Your Own GitHub Fork / Local Docker CLI.',
+      ),
+    );
+  } else {
+    buildBody.push(
+      renderFixBox(
+        'Reproduce and fix the compilation error locally',
+        `Run \`lake build\` locally on toolchain \`${att.leanToolchain ?? report.summary.leanToolchain ?? 'lean-toolchain'}\` and inspect the raw verifier output below for the exact Lean error.`,
+      ),
+    );
+  }
+
+  // --- Row 2: Transitive Axiom Audit (Lean.collectAxioms) ---
+  const buildRanAxioms =
+    att.buildPassed ||
+    Boolean(att.fallbackBuild?.passed) ||
+    att.checkedTheorems > 0 ||
+    nonStdAxioms ||
+    Boolean(att.axiomCheckError);
+  let axiomStatus: DynamicCheckStatus;
+  let axiomSummary: string;
+  const axiomBody: Array<HTMLElement | string | null> = [];
+
+  if (att.axiomClean) {
+    axiomStatus = 'Pass';
+    axiomSummary = `Clean (${att.checkedTheorems} theorems)${att.auditedViaFallback ? ' · via fallback' : ''}`;
+    const stdList =
+      att.standardAxiomsUsed && att.standardAxiomsUsed.length > 0
+        ? att.standardAxiomsUsed.join(', ')
+        : 'none (pure constructive)';
+    axiomBody.push(
+      h(
+        'p',
+        { className: 'clean-note' },
+        `Audited ${att.checkedTheorems} theorem${att.checkedTheorems === 1 ? '' : 's'}${att.targetModulesCount ? ` across ${att.targetModulesCount} module${att.targetModulesCount === 1 ? '' : 's'}` : ''}${att.auditedViaFallback ? ' (via fallback build targets)' : ''}. Standard axioms used: ${stdList}.`,
+      ),
+    );
+  } else if (!buildRanAxioms) {
+    axiomStatus = 'Skipped';
+    axiomSummary = 'Skipped (build did not produce modules)';
+    axiomBody.push(
+      h(
+        'p',
+        { className: 'dynamic-check-note' },
+        'Transitive axiom collection (`Lean.collectAxioms`) runs after `.olean` modules compile. Fix the build check above first.',
+      ),
+    );
+  } else if (nonStdAxioms) {
+    axiomStatus = 'Fail';
+    const flags: string[] = [];
+    if (att.sorryAxDetected) flags.push('sorryAx');
+    if (att.ofReduceBoolDetected) flags.push('Lean.ofReduceBool (native_decide)');
+    if (att.trustCompilerDetected) flags.push('Lean.trustCompiler');
+    axiomSummary =
+      att.unexpectedAxioms.length > 0
+        ? `${att.unexpectedAxioms.length} theorem${att.unexpectedAxioms.length === 1 ? '' : 's'} with non-standard axioms`
+        : `Non-standard axioms (${flags.join(', ')})`;
+
+    if (flags.length > 0) {
+      axiomBody.push(
+        h(
+          'p',
+          { className: 'dynamic-check-note' },
+          `Soundness flags triggered: ${flags.join(', ')}.`,
+        ),
+      );
+    }
+    if (att.unexpectedAxioms.length > 0) {
+      axiomBody.push(
+        h(
+          'ul',
+          { className: 'findings-list' },
+          ...att.unexpectedAxioms.slice(0, 15).map((entry) =>
+            h(
+              'li',
+              { className: 'finding-item finding-fail' },
+              h('code', { className: 'snippet-code' }, `${entry.theorem}: ${entry.axioms.join(', ')}`),
+            ),
+          ),
+        ),
+      );
+    }
+    axiomBody.push(
+      renderFixBox(
+        'Eliminate non-standard transitive axioms',
+        'Replace `sorry` / `native_decide` or custom axioms referenced by the theorems above so every theorem depends only on `propext`, `Classical.choice`, and `Quot.sound`.',
+      ),
+    );
+  } else {
+    axiomStatus = 'Fail';
+    axiomSummary = 'Audit error (0 theorems checked)';
+    const errText = att.axiomCheckError ?? att.errorSummary ?? '';
+    const unknownPrefixMatch = /unknown module prefix '([^']+)'/.exec(errText);
+    axiomBody.push(
+      h(
+        'p',
+        { className: 'dynamic-check-note' },
+        unknownPrefixMatch
+          ? `The axiom audit could not import module \`${unknownPrefixMatch[1]}\` because no compiled \`${unknownPrefixMatch[1]}.olean\` file existed after \`lake build\`.`
+          : 'The axiom audit harness exited without producing theorem results (0 theorems checked).',
+      ),
+    );
+    if (unknownPrefixMatch) {
+      axiomBody.push(
+        renderFixBox(
+          `Add \`@[default_target]\` for \`${unknownPrefixMatch[1]}\``,
+          `Without a default target, bare \`lake build\` compiles 0 modules so \`import ${unknownPrefixMatch[1]}\` fails. Declare \`${unknownPrefixMatch[1]}\` as the default target and re-run.`,
+          buildDefaultTargetFixSnippet(unknownPrefixMatch[1]!),
+        ),
+      );
+    } else {
+      axiomBody.push(
+        renderFixBox(
+          'Inspect the axiom audit error log',
+          'Expand the raw verifier output below to see why `lake env lean _CleanSheetAxiomAudit.lean` failed.',
+        ),
+      );
+    }
+  }
+
+  // --- Row 3: Runner Provenance & Commit Pinning ---
+  const provStatus: DynamicCheckStatus = !shaMatches
+    ? 'Fail'
+    : trustedProvenance
+      ? 'Pass'
+      : 'Warn';
+  const provSummary = !shaMatches
+    ? `SHA mismatch (${att.commitSha.slice(0, 7)} ≠ ${report.target.commitSha.slice(0, 7)})`
+    : trustedProvenance
+      ? `GitHub-hosted · ${att.source === 'github-sigstore-attestation' ? 'Sigstore OIDC' : 'ANRG verify.yml'}`
+      : att.source === 'uploaded-file'
+        ? 'Self-Reported (local upload)'
+        : `Self-Reported (${att.runnerEnvironment ?? 'unverified'})`;
+
+  const provBody: Array<HTMLElement | string | null> = [
+    h(
+      'div',
+      { className: 'dynamic-prov-meta' },
+      h('span', null, 'Workflow: ', h('code', null, att.verifiedWorkflowRef ?? 'none (unattested)')),
+      h('span', null, 'Runner: ', h('code', null, att.runnerEnvironment ?? 'unknown')),
+      att.leanToolchain ? h('span', null, 'Toolchain: ', h('code', null, att.leanToolchain)) : null,
+      h('span', null, 'Commit: ', h('code', null, att.commitSha.slice(0, 12))),
+    ),
+  ];
+  if (!shaMatches) {
+    provBody.push(
+      renderFixBox(
+        'Re-run verification on this exact commit SHA',
+        `This result was generated for ${att.commitSha.slice(0, 7)}, while the scorecard audits ${report.target.commitSha.slice(0, 7)}. Verified Gold requires an exact commit SHA match.`,
+      ),
+    );
+  } else if (!trustedProvenance) {
+    provBody.push(
+      renderFixBox(
+        'Use Shared Cloud or Your Own GitHub Fork for Verified Gold',
+        'Uploaded local JSON files and unattested check runs are honestly labeled Self-Reported. Run via ANRG Shared Cloud or Your Own GitHub Fork to mint a Sigstore-attested Verified Gold badge.',
+      ),
+    );
+  }
+
+  const rows: DynamicCheckRow[] = [
+    {
+      id: 'offline-build',
+      title: '1. Offline Build (lake build --network=none)',
+      status: att.buildPassed ? 'Pass' : 'Fail',
+      summary: buildSummary,
+      defaultOpen: !att.buildPassed,
+      body: buildBody,
+    },
+    {
+      id: 'axiom-audit',
+      title: '2. Transitive Axiom Audit (Lean.collectAxioms)',
+      status: axiomStatus,
+      summary: axiomSummary,
+      defaultOpen: axiomStatus === 'Fail',
+      body: axiomBody,
+    },
+    {
+      id: 'runner-provenance',
+      title: '3. Runner Provenance & Commit Pinning',
+      status: provStatus,
+      summary: provSummary,
+      defaultOpen: provStatus === 'Fail',
+      body: provBody,
+    },
+  ];
+
+  // Optional 4th row only when dynamic passed on a trusted runner, but Static < Gold blocks Verified Gold
+  if (att.buildPassed && att.axiomClean && report.summary.tier !== 'Gold') {
+    rows.push({
+      id: 'static-gold-gate',
+      title: '4. Stage 1 Static Hygiene Gate',
+      status: 'Warn',
+      summary: `Static ${report.summary.tier} (Gold required)`,
+      defaultOpen: true,
+      body: [
+        h(
+          'p',
+          { className: 'dynamic-check-note' },
+          `Clean-room kernel verification passed, but Verified Gold also requires Stage 1 Static Gold (currently Static ${report.summary.tier}).`,
+        ),
+        cb.onSwitchToStaticTab
+          ? h(
+              'button',
+              {
+                className: 'btn btn-small btn-secondary',
+                type: 'button',
+                onClick: () => cb.onSwitchToStaticTab?.(),
+              },
+              '← View Stage 1 Items to Fix',
+            )
+          : null,
+      ],
+    });
+  }
+
+  const rawLogs: string[] = [];
+  if (att.errorSummary) rawLogs.push(att.errorSummary);
+  if (att.axiomCheckError && att.axiomCheckError !== att.errorSummary) {
+    rawLogs.push(`[Axiom Audit Error]\n${att.axiomCheckError}`);
+  }
+  if (att.fallbackBuild?.errorSummary) {
+    rawLogs.push(
+      `[Fallback Build (${att.fallbackBuild.targets.join(' ')})]\n${att.fallbackBuild.errorSummary}`,
+    );
+  }
+  const combinedRawLog = rawLogs.join('\n\n').trim();
 
   return h(
     'section',
@@ -528,76 +953,19 @@ function renderAttestationSummary(
           : null,
       ),
     ),
-    !shaMatches
-      ? h(
-          'div',
-          { className: 'callout callout-warn' },
-          `Commit SHA mismatch: dynamic result is for ${att.commitSha.slice(0, 7)}, while this scorecard audits ${report.target.commitSha.slice(0, 7)}. Verified Gold requires an exact SHA match.`,
-        )
-      : null,
     h(
-      'div',
-      { className: 'metrics-strip' },
-      h(
-        'span',
-        { className: 'metric-inline' },
-        h('span', { className: 'metric-label-inline' }, 'Build'),
-        h('strong', null, att.buildPassed ? 'Pass (--network=none)' : `Fail (${att.buildStatus ?? 'error'})`),
-      ),
-      h(
-        'span',
-        { className: 'metric-inline' },
-        h('span', { className: 'metric-label-inline' }, 'Axioms'),
-        h(
-          'strong',
-          null,
-          att.axiomClean
-            ? `Clean (${att.checkedTheorems} theorems)`
-            : `${att.unexpectedAxioms.length} non-standard`,
-        ),
-      ),
-      att.wallTimeSec !== undefined
-        ? h(
-            'span',
-            { className: 'metric-inline' },
-            h('span', { className: 'metric-label-inline' }, 'Wall Time'),
-            h('strong', null, `${att.wallTimeSec.toFixed(1)}s`),
-          )
-        : null,
-      h(
-        'span',
-        { className: 'metric-inline' },
-        h('span', { className: 'metric-label-inline' }, 'Provenance'),
-        h('strong', { className: 'mono' }, provenanceText),
-      ),
+      'p',
+      { className: 'dynamic-result-headline' },
+      buildDynamicHeadline(report, att, upgradedGold, trustedProvenance),
     ),
-    upgradedGold
+    h('div', { className: 'cat-matrix dynamic-check-matrix' }, ...rows.map(renderDynamicCheckRow)),
+    combinedRawLog
       ? h(
-          'p',
-          { className: 'dynamic-muted' },
-          `Permanently cached for commit ${report.target.commitSha.slice(0, 7)} — future visitors opening this permalink receive Verified Gold automatically without re-running the build.`,
+          'details',
+          { className: 'dynamic-raw-log' },
+          h('summary', { className: 'dynamic-raw-log-summary' }, 'Show raw verifier output ▾'),
+          h('pre', { className: 'template-code dynamic-error-pre' }, combinedRawLog),
         )
-      : null,
-    att.unexpectedAxioms.length > 0
-      ? h(
-          'div',
-          { className: 'dynamic-axioms-list' },
-          h('strong', null, 'Unexpected transitive axioms detected by Lean.collectAxioms:'),
-          h(
-            'ul',
-            { className: 'findings-list' },
-            ...att.unexpectedAxioms.slice(0, 15).map((entry) =>
-              h(
-                'li',
-                { className: 'finding-item finding-fail' },
-                h('code', { className: 'snippet-code' }, `${entry.theorem}: ${entry.axioms.join(', ')}`),
-              ),
-            ),
-          ),
-        )
-      : null,
-    att.errorSummary
-      ? h('pre', { className: 'template-code dynamic-error-pre' }, att.errorSummary)
       : null,
   );
 }

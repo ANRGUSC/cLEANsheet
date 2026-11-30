@@ -47,11 +47,21 @@ export interface RepoSnapshot {
 export type DynamicBuildStatus =
   | 'pass'
   | 'fail_build'
+  | 'fail_no_default_target'
   | 'fail_packaging'
   | 'fail_missing_local_dep'
   | 'fail_network_dep'
   | 'timeout'
   | 'fail_runner';
+
+export interface DynamicFallbackBuildInfo {
+  targets: string[];
+  passed: boolean;
+  exitCode?: number;
+  wallTimeSec?: number;
+  builtModulesCount?: number;
+  errorSummary?: string;
+}
 
 export type DynamicAttestationSource =
   | 'github-sigstore-attestation'
@@ -70,7 +80,12 @@ export interface DynamicAttestationV2 {
   subdir?: string;
   buildStatus?: DynamicBuildStatus;
   buildPassed: boolean;
+  builtModulesCount?: number;
+  declaredLibs?: string[];
+  fallbackBuild?: DynamicFallbackBuildInfo;
   axiomClean: boolean;
+  auditedViaFallback?: boolean;
+  axiomCheckError?: string;
   checkedTheorems: number;
   targetModulesCount?: number;
   standardAxiomsUsed?: string[];
@@ -119,6 +134,9 @@ export interface DynamicVerificationReportV2 {
     exitCode: number;
     passed: boolean;
     wallTimeSec: number;
+    builtModulesCount?: number;
+    declaredLibs?: string[];
+    fallback?: DynamicFallbackBuildInfo;
     errorSummary?: string;
   };
   axioms: {
@@ -131,6 +149,7 @@ export interface DynamicVerificationReportV2 {
     ofReduceBoolDetected: boolean;
     trustCompilerDetected: boolean;
     unexpectedAxioms: Array<{ theorem: string; axioms: string[] }>;
+    auditedViaFallback?: boolean;
     wallTimeSec?: number;
     error?: string;
   };
@@ -255,6 +274,7 @@ export interface PackagingSignals {
   /** Directory containing the resolved Lake package (`""` if repo root). */
   packageDir?: string;
   declaredLibRoots: string[];
+  hasDefaultTarget: boolean;
   hasExternalRequires: boolean;
   hasMathlibDep: boolean;
   hasLakeManifest: boolean;

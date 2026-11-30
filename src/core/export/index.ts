@@ -1,3 +1,4 @@
+import { isTrustedRunnerProvenance } from '../dynamic';
 import { TOOL_META } from '../metadata';
 import type { HygieneTier, RepoSnapshot, ScorecardReportV1 } from '../types';
 
@@ -74,12 +75,31 @@ export function formatReportMarkdown(report: ScorecardReportV1): string {
   }
   if (report.dynamicAttestation) {
     const att = report.dynamicAttestation;
-    const provenanceLabel =
-      report.summary.verificationScope === 'dynamic-verified'
-        ? `Verified via \`${att.verifiedWorkflowRef ?? 'ANRGUSC/cLEANsheet'}\` (${att.runnerEnvironment ?? 'github-hosted'})`
-        : 'Self-Reported Dynamic Result (unattested / local run)';
+    const trustedRunner = isTrustedRunnerProvenance(att, report.target.commitSha);
+    const provenanceLabel = trustedRunner
+      ? `Verified runner \`${att.verifiedWorkflowRef ?? 'ANRGUSC/cLEANsheet'}\` (${att.runnerEnvironment ?? 'github-hosted'})`
+      : 'Self-Reported Dynamic Result (unattested / local run)';
+    const buildLabel = att.buildPassed
+      ? 'Build Passed'
+      : att.buildStatus === 'fail_no_default_target'
+        ? att.fallbackBuild?.passed
+          ? `Missing Default Target (fallback \`${att.fallbackBuild.targets.join(' ')}\` passed)`
+          : 'Missing Default Target'
+        : `Build Failed (${att.buildStatus ?? 'error'})`;
+    const hasNonStd =
+      att.unexpectedAxioms.length > 0 ||
+      Boolean(att.sorryAxDetected) ||
+      Boolean(att.ofReduceBoolDetected) ||
+      Boolean(att.trustCompilerDetected);
+    const axiomLabel = att.axiomClean
+      ? `Axiom-Clean (${att.checkedTheorems} theorems${att.auditedViaFallback ? ', via fallback' : ''})`
+      : hasNonStd
+        ? `Non-standard axioms detected (${att.unexpectedAxioms.length})`
+        : !att.buildPassed && !att.fallbackBuild?.passed
+          ? 'Axiom Audit Skipped'
+          : 'Axiom Audit Error (0 theorems checked)';
     lines.push(
-      `- **Dynamic Clean-Room Kernel Replay:** ${att.buildPassed ? 'Build Passed' : 'Build Failed'} · ${att.axiomClean ? `Axiom-Clean (${att.checkedTheorems} theorems)` : `Non-standard axioms detected (${att.unexpectedAxioms.length})`} · ${provenanceLabel}`,
+      `- **Dynamic Clean-Room Kernel Replay:** ${buildLabel} · ${axiomLabel} · ${provenanceLabel}`,
     );
   }
   if (report.target.permalink) {

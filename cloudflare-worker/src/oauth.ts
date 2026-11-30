@@ -42,7 +42,7 @@ const DEFAULT_ORIGINS = [
 
 const OAUTH_STATE_TTL_SEC = 10 * 60;
 const SESSION_TTL_SEC = 24 * 60 * 60;
-const WORKER_USER_AGENT = 'cLEANsheet/2.3.0 (+https://github.com/ANRGUSC/cLEANsheet)';
+const WORKER_USER_AGENT = 'cLEANsheet/2.4.0 (+https://github.com/ANRGUSC/cLEANsheet)';
 
 export function isGitHubOAuthConfigured(env: GitHubOAuthEnv): boolean {
   return Boolean(env.GITHUB_OAUTH_CLIENT_ID?.trim() && env.GITHUB_OAUTH_CLIENT_SECRET?.trim());

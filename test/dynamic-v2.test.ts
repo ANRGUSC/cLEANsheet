@@ -7,6 +7,8 @@ import {
   applyDynamicAttestation,
   buildDynamicBadgeEndpointJson,
   evaluateStaticPreGate,
+  isCryptographicallyVerifiedAttestation,
+  isTrustedRunnerProvenance,
   parseDynamicReportV2,
   verifyGitHubAttestationBundle,
   type DynamicVerificationReportV2,
@@ -256,6 +258,76 @@ describe('v2 Dynamic Clean-Room Core (pre-gate, Sigstore provenance, attestation
     const withDirty = applyDynamicAttestation(staticGold, dirtyAtt);
     expect(withDirty.summary.verificationScope).toBe('static');
     expect(buildDynamicBadgeEndpointJson(withDirty, dirtyDyn).message).toBe('Axiom Check Failed');
+
+    // 4. Missing default build target (strict build fail + permissive fallback axiom analysis)
+    const noDefaultDyn = makeSampleDynamicV2({
+      verifierVersion: '2.1.0',
+      build: {
+        status: 'fail_no_default_target',
+        exitCode: 2,
+        passed: false,
+        wallTimeSec: 3.2,
+        builtModulesCount: 0,
+        declaredLibs: ['PATP'],
+        fallback: {
+          targets: ['PATP'],
+          passed: true,
+          exitCode: 0,
+          wallTimeSec: 16.5,
+          builtModulesCount: 7,
+        },
+        errorSummary: 'Bare `lake build` exited 0 without compiling any .olean modules.',
+      },
+      axioms: {
+        clean: true,
+        targetModulesCount: 7,
+        checkedTheorems: 25,
+        standardAxiomsUsed: ['propext', 'Classical.choice', 'Quot.sound'],
+        nonstandardAxiomsDetected: [],
+        sorryAxDetected: false,
+        ofReduceBoolDetected: false,
+        trustCompilerDetected: false,
+        unexpectedAxioms: [],
+        auditedViaFallback: true,
+      },
+    });
+    const noDefaultAtt = parseDynamicReportV2(noDefaultDyn, 'worker-verified-cache');
+    expect(noDefaultAtt.buildPassed).toBe(false);
+    expect(noDefaultAtt.buildStatus).toBe('fail_no_default_target');
+    expect(noDefaultAtt.fallbackBuild?.passed).toBe(true);
+    expect(noDefaultAtt.fallbackBuild?.targets).toEqual(['PATP']);
+    expect(noDefaultAtt.axiomClean).toBe(true);
+    expect(noDefaultAtt.auditedViaFallback).toBe(true);
+    expect(noDefaultAtt.checkedTheorems).toBe(25);
+    // Runner provenance is still verified GitHub-hosted, while Verified Gold strictly stays false!
+    expect(isTrustedRunnerProvenance(noDefaultAtt, SHA_1)).toBe(true);
+    expect(isCryptographicallyVerifiedAttestation(noDefaultAtt, SHA_1)).toBe(false);
+    const withNoDefault = applyDynamicAttestation(staticGold, noDefaultAtt);
+    expect(withNoDefault.summary.verificationScope).toBe('static');
+    expect(buildDynamicBadgeEndpointJson(withNoDefault, noDefaultDyn).message).toBe(
+      'Missing Default Target',
+    );
+  });
+
+  it('emits an informational default-target note in Stage 1 Category 3 without blocking Static Gold', () => {
+    const missingDefault = analyzeSnapshot(makeGoldSnapshot());
+    expect(missingDefault.summary.tier).toBe('Gold');
+    const cat3Missing = missingDefault.categories.find((c) => c.id === 3)!;
+    expect(cat3Missing.status).toBe('Pass');
+    expect(cat3Missing.metrics['hasDefaultTarget']).toBe(false);
+    expect(cat3Missing.findings.some((f) => f.ruleId === 'missing_default_target' && f.severity === 'info')).toBe(true);
+
+    const withDefault = analyzeSnapshot(
+      makeGoldSnapshot({
+        files: {
+          ...makeGoldSnapshot().files,
+          'lakefile.toml': 'name = "clean_paper"\ndefaultTargets = ["Main"]\n[[lean_lib]]\nname = "Main"\n',
+        },
+      }),
+    );
+    const cat3With = withDefault.categories.find((c) => c.id === 3)!;
+    expect(cat3With.metrics['hasDefaultTarget']).toBe(true);
+    expect(cat3With.findings.some((f) => f.ruleId === 'missing_default_target')).toBe(false);
   });
 });
 

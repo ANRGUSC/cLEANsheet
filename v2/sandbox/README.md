@@ -20,7 +20,8 @@ Untrusted Lean 4 repositories can execute arbitrary code during `lake build` (vi
      - `--tmpfs /work:rw,size=4g,mode=1777` and `--tmpfs /tmp:rw,size=2g,mode=1777`
      - `--cpus=2`, `--memory=8g`, `--pids-limit=256`
      - Read-only mounts: `/opt/elan:ro`, `/src/repo:ro`, `/src/packages:ro`
-   - Copies `/src/repo` into ephemeral `/work/repo`, stages read-only `.olean` caches via symlinks (avoiding multi-GB copies into tmpfs), executes `lake build`, and runs `check_axioms.lean` (`Lean.collectAxioms`) across 100% of built project theorems.
+   - Copies `/src/repo` into ephemeral `/work/repo`, stages read-only `.olean` caches via symlinks (avoiding multi-GB copies into tmpfs), strips read-only symlink mirror warnings from logs, executes `lake build`, and runs `check_axioms.lean` (`Lean.collectAxioms`) across 100% of built project theorems.
+   - **Strict Default-Target Check + Permissive Fallback (`verifierVersion 2.1.0`):** If bare `lake build` exits `0` without producing any `.olean` modules (missing `@[default_target]` in `lakefile.lean` or `defaultTargets` in `lakefile.toml`), the container strictly marks the default build as `fail_no_default_target` (withholding Verified Gold) and then runs a permissive fallback `lake build <declared_libs>` + `Lean.collectAxioms` audit so authors still get full compilation and theorem/axiom feedback alongside the exact `lakefile` fix.
 
 ## Quick Usage
 
