@@ -27,8 +27,9 @@ Isolated Cloudflare Worker for polite daily monitoring of arXiv preprints with L
    wrangler secret put GITHUB_APP_ID
    wrangler secret put GITHUB_APP_INSTALLATION_ID
    wrangler secret put GITHUB_APP_PRIVATE_KEY < path/to/cleansheet-verifier.private-key.pem
-   wrangler secret put OPERATOR_EMAIL
    wrangler secret put ADMIN_TOKEN
+   # Optional override (defaults in wrangler.toml to electronjoe@gmail.com,bkrishna@usc.edu):
+   # wrangler secret put OPERATOR_EMAIL
    # Optional non-blocking 4-way role tagger (defaults to 'unclassified' if omitted):
    wrangler secret put ROLE_TAGGER_API_KEY
    ```

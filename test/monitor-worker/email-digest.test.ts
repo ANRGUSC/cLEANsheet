@@ -139,7 +139,6 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     const sentPayloads: MonitorEmailPayload[] = [];
     const outcome = await sendOperatorDigest(
       {
-        OPERATOR_EMAIL: 'scott@scotthmoeller.com',
         DIGEST_FROM: 'cLEANsheet Monitor <cleansheet@scotthmoeller.com>',
         EMAIL: {
           async send(msg) {
@@ -157,6 +156,6 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     expect(outcome.sent).toBe(true);
     expect(sentPayloads).toHaveLength(1);
     expect(sentPayloads[0]?.from).toBe('cLEANsheet Monitor <cleansheet@scotthmoeller.com>');
-    expect(sentPayloads[0]?.to).toBe('scott@scotthmoeller.com');
+    expect(sentPayloads[0]?.to).toEqual(['electronjoe@gmail.com', 'bkrishna@usc.edu']);
   });
 });

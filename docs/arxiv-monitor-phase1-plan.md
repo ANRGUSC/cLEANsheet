@@ -1,6 +1,6 @@
 # cLEANsheet — arXiv Monitor Phase 1 Implementation Plan (Phase 2–Ready)
 
-> **Status:** `Ready for Execution` (Design Decisions Locked — `P1-M0` through `P1-M6`)  
+> **Status:** `Implemented & Verified (P1-M0 – P1-M6 Complete; Ready for Cloudflare Provisioning & Deploy)`  
 > **Parent Proposal:** [arXiv Monitoring Bot & Live Feed Proposal](./arxiv-monitor-proposal.md)  
 > **Companion Docs:** [Product Description](./product-description.md) · [Implementation Architecture](./architecture.md) · [Implementation Plan](./implementation-plan.md) · [Engineering Premortem](./premortem.md)  
 > **Reused Infrastructure:** [Cloudflare Worker README](../cloudflare-worker/README.md) · [Verify Gatekeeper](../cloudflare-worker/src/verify.ts) · [`src/core/`](../src/core/index.ts) · [`src/core/dynamic/`](../src/core/dynamic/index.ts) · [`verify.yml`](../.github/workflows/verify.yml) · [`ANRGUSC/lean-engineering-study`](https://github.com/ANRGUSC/lean-engineering-study)
@@ -13,7 +13,7 @@ The following choices anchor Phase 1 and pre-wire Phase 2 (live public feed) and
 
 | # | Decision Area | Locked Choice |
 | :-: | :--- | :--- |
-| **D1** | **Email Domain & Transport** | **Cloudflare Email Service (`[[send_email]]`)** on existing Cloudflare DNS domain **`scotthmoeller.com`** (e.g., `From: cLEANsheet Monitor <cleansheet@scotthmoeller.com>`, delivering daily operator digests to configured `OPERATOR_EMAIL`). |
+| **D1** | **Email Domain & Transport** | **Cloudflare Email Service (`[[send_email]]`)** on existing Cloudflare DNS domain **`scotthmoeller.com`** (`From: cLEANsheet Monitor <cleansheet@scotthmoeller.com>`, delivering daily operator digests to both `electronjoe@gmail.com` and `bkrishna@usc.edu` via `OPERATOR_EMAIL`). |
 | **D2** | **Storage Stack (Phase 2 Ready)** | **Cloudflare D1 (SQLite) + Cloudflare R2** snapshots (`cleansheet-snapshot.v1.json`) with strictly separated public-safe (`feed_entries`) and operator-private (`operator_triage`) tables, plus shared read access to the existing `VERIFY_CACHE` KV namespace (`a7b28012e57442979a7cd6e0a93689d4`). |
 | **D3** | **Clean-Room Build Policy (`>15k` LoC)** | **Bot-only `≤ 50,000` owned LoC ceiling** via `force_bypass_pregate: true` on `.github/workflows/verify.yml` `workflow_dispatch` (preserving `15 min` runner timeout, `max-parallel: 2`, and a dedicated daily bot quota of `15`/UTC day). Public `POST /verify` stays strictly at `≤ 15,000` owned LoC. Repos `> 50,000` LoC are cleanly labeled `static_only_over_cap`. |
 | **D4** | **Category Scope & Role Tagging** | **All 15 study categories** (`eess.SY`, `eess.SP`, `eess.IV`, `eess.AS`, `math.OC`, `math.DS`, `physics.flu-dyn`, `cs.CE`, `cs.IT`, `cs.NI`, `cs.DC`, `cs.CR`, `cs.RO`, `cs.GT`, `cs.PF`). Discovery, repo verification, static grading, and clean-room builds are **100% deterministic / zero-LLM**. An **optional, non-blocking LLM `role_4way` tagger** tags `eng_algorithmic_proof` / `operational_system_fv` / `pure_math_or_tcs` / `meta_formalization_system` (gracefully falling back to `unclassified` if unconfigured or timed out). |

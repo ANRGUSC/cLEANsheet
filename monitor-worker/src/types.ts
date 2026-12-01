@@ -25,6 +25,10 @@ export const DEFAULT_BOT_MAX_DAILY_BUILDS = 15;
 export const DEFAULT_BOT_MAX_DAILY_FULLTEXT_FETCHES = 15;
 export const DEFAULT_CLEANSHEET_WEB_URL = 'https://anrgusc.github.io/cLEANsheet/';
 export const DEFAULT_DIGEST_FROM = 'cLEANsheet Monitor <cleansheet@scotthmoeller.com>';
+export const DEFAULT_OPERATOR_EMAILS = [
+  'electronjoe@gmail.com',
+  'bkrishna@usc.edu',
+] as const;
 
 export type Role4Way =
   | 'eng_algorithmic_proof'
@@ -220,4 +224,14 @@ export function parsePositiveInt(raw: string | undefined, fallback: number): num
   if (!raw) return fallback;
   const n = Number.parseInt(raw, 10);
   return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+export function parseOperatorEmails(raw?: string): string[] {
+  if (!raw || !raw.trim()) return [...DEFAULT_OPERATOR_EMAILS];
+  const list = raw
+    .split(/[;,]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const unique = Array.from(new Set(list));
+  return unique.length > 0 ? unique : [...DEFAULT_OPERATOR_EMAILS];
 }

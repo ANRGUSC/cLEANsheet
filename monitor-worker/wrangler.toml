@@ -1,5 +1,5 @@
 name = "cleansheet-monitor"
-main = "src/index.ts"
+main = "src/cf-entry.ts"
 compatibility_date = "2026-11-01"
 
 [triggers]
@@ -15,13 +15,13 @@ BOT_MAX_OWNED_LOC = "50000"
 BOT_MAX_DAILY_BUILDS = "15"
 BOT_MAX_DAILY_FULLTEXT_FETCHES = "15"
 DIGEST_FROM = "cLEANsheet Monitor <cleansheet@scotthmoeller.com>"
+OPERATOR_EMAIL = "electronjoe@gmail.com,bkrishna@usc.edu"
 ROLE_TAGGER_ENABLED = "true"
 
-# Uncomment once DailyArxivMonitorWorkflow is wired in P1-M6:
-# [[workflows]]
-# name = "daily-arxiv-monitor"
-# binding = "MONITOR_WORKFLOW"
-# class_name = "DailyArxivMonitorWorkflow"
+[[workflows]]
+name = "daily-arxiv-monitor"
+binding = "MONITOR_WORKFLOW"
+class_name = "DailyArxivMonitorWorkflow"
 
 [[kv_namespaces]]
 binding = "VERIFY_CACHE"

@@ -1,5 +1,6 @@
 import {
   DEFAULT_DIGEST_FROM,
+  parseOperatorEmails,
   type FeedEntryRow,
   type MonitorEnv,
   type MonitorRunRow,
@@ -287,11 +288,11 @@ export async function sendOperatorDigest(
     return { sent: false, reason: 'Dry-run mode: email send skipped.', rendered };
   }
 
-  const to = env.OPERATOR_EMAIL?.trim();
-  if (!to || !env.EMAIL) {
+  const recipients = parseOperatorEmails(env.OPERATOR_EMAIL);
+  if (recipients.length === 0 || !env.EMAIL) {
     return {
       sent: false,
-      reason: 'Missing EMAIL binding or OPERATOR_EMAIL secret.',
+      reason: 'Missing EMAIL binding or operator digest recipients.',
       rendered,
     };
   }
@@ -299,7 +300,7 @@ export async function sendOperatorDigest(
   const from = env.DIGEST_FROM?.trim() || DEFAULT_DIGEST_FROM;
   await env.EMAIL.send({
     from,
-    to,
+    to: recipients.length === 1 ? recipients[0]! : recipients,
     subject: rendered.subject,
     text: rendered.text,
     html: rendered.html,
