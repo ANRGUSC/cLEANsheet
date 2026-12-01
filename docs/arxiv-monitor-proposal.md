@@ -1,7 +1,7 @@
 # cLEANsheet — arXiv Lean 4 Monitoring Bot & Live Feed Proposal
 
 > **Status:** Planning Proposal (Pre-Phase 1)  
-> **Companion Docs:** [Product Description](./product-description.md) · [Implementation Architecture](./architecture.md) · [Implementation Plan](./implementation-plan.md) · [Engineering Premortem](./premortem.md)  
+> **Companion Docs:** [Product Description](./product-description.md) · [Implementation Architecture](./architecture.md) · [Implementation Plan](./implementation-plan.md) · [Engineering Premortem](./premortem.md) · [Phase 1 Plan](./arxiv-monitor-phase1-plan.md)  
 > **Existing Edge & Verifier Infrastructure:** [Cloudflare Worker README](../cloudflare-worker/README.md) · [Worker Entrypoint](../cloudflare-worker/src/index.ts) · [Verify Gatekeeper](../cloudflare-worker/src/verify.ts) · [Wrangler Config](../cloudflare-worker/wrangler.toml) · [Clean-Room Workflow](../.github/workflows/verify.yml)  
 > **Reference Study Repo:** [`ANRGUSC/lean-engineering-study`](https://github.com/ANRGUSC/lean-engineering-study) ([15-Category Manifest](https://github.com/ANRGUSC/lean-engineering-study/blob/main/artifacts/slices/manifest.json) · [Phase C1 15-Cat Longitudinal Report](https://github.com/ANRGUSC/lean-engineering-study/blob/main/reports/phase_c1_15cat_longitudinal.md) · [OAI-PMH Ingest](https://github.com/ANRGUSC/lean-engineering-study/blob/main/src/ingest_arxiv.py) · [Full-Text Pre-Screen](https://github.com/ANRGUSC/lean-engineering-study/blob/main/src/fetch_and_screen.py) · [Stage-4 Classifier](https://github.com/ANRGUSC/lean-engineering-study/blob/main/workflows/classify_candidates.py))
 
@@ -100,6 +100,6 @@ Because **Phase 2 (the public live feed)** is a committed goal, **Phase 1 must b
 
 | Phase | Goal | Key Deliverables |
 | :---: | :--- | :--- |
-| **Phase 1** | **Zero-Risk Internal Bot & Phase 2–Ready Data Foundation** | Daily Cloudflare Cron + Workflow OAI-PMH harvester → metadata + GitHub `lean-toolchain` gate → Worker static audit → internal `verify.yml` dispatch → **Phase 2–ready structured public/private storage (D1/KV + R2 snapshots)** → daily operator digest email via Cloudflare Email Service with pinned permalinks & draft outreach text. |
+| **Phase 1** | **Zero-Risk Internal Bot & Phase 2–Ready Data Foundation** | Daily Cloudflare Cron + Workflow OAI-PMH harvester → metadata + GitHub `lean-toolchain` gate → Worker static audit → internal `verify.yml` dispatch → **Phase 2–ready structured public/private storage (D1 + R2 snapshots)** → daily operator digest email via Cloudflare Email Service (`scotthmoeller.com`) with pinned permalinks & draft outreach text. See [Phase 1 Implementation Plan](./arxiv-monitor-phase1-plan.md). |
 | **Phase 2** | **Public "Engineering Lean on arXiv" Live Feed & Opt-In** | Read-only public API (`GET /feed`, `GET /feed.xml` RSS, `GET /snapshot/:id`) reading directly from Phase 1's public-safe schema + static GitHub Pages feed view on `anrgusc.github.io/cLEANsheet/` (category/role/verdict filters, longitudinal trend counter, Verified Gold badge copy, author opt-in re-audit button). |
 | **Phase 3** | **Assisted Author Outreach (Optional)** | After 2–4 weeks of Phase 1 tuning, add signed 1-click "Approve & Send" links to the operator digest, backed by a permanent KV opt-out suppression list and positive-first email templates. |

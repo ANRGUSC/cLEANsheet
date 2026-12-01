@@ -1,0 +1,382 @@
+# cLEANsheet — arXiv Monitor Phase 1 Implementation Plan (Phase 2–Ready)
+
+> **Status:** `Ready for Execution` (Design Decisions Locked — `P1-M0` through `P1-M6`)  
+> **Parent Proposal:** [arXiv Monitoring Bot & Live Feed Proposal](./arxiv-monitor-proposal.md)  
+> **Companion Docs:** [Product Description](./product-description.md) · [Implementation Architecture](./architecture.md) · [Implementation Plan](./implementation-plan.md) · [Engineering Premortem](./premortem.md)  
+> **Reused Infrastructure:** [Cloudflare Worker README](../cloudflare-worker/README.md) · [Verify Gatekeeper](../cloudflare-worker/src/verify.ts) · [`src/core/`](../src/core/index.ts) · [`src/core/dynamic/`](../src/core/dynamic/index.ts) · [`verify.yml`](../.github/workflows/verify.yml) · [`ANRGUSC/lean-engineering-study`](https://github.com/ANRGUSC/lean-engineering-study)
+
+---
+
+## 1. Locked-In Design Decisions
+
+The following choices anchor Phase 1 and pre-wire Phase 2 (live public feed) and Phase 3 (optional assisted outreach) with **zero future schema migrations**:
+
+| # | Decision Area | Locked Choice |
+| :-: | :--- | :--- |
+| **D1** | **Email Domain & Transport** | **Cloudflare Email Service (`[[send_email]]`)** on existing Cloudflare DNS domain **`scotthmoeller.com`** (e.g., `From: cLEANsheet Monitor <cleansheet@scotthmoeller.com>`, delivering daily operator digests to configured `OPERATOR_EMAIL`). |
+| **D2** | **Storage Stack (Phase 2 Ready)** | **Cloudflare D1 (SQLite) + Cloudflare R2** snapshots (`cleansheet-snapshot.v1.json`) with strictly separated public-safe (`feed_entries`) and operator-private (`operator_triage`) tables, plus shared read access to the existing `VERIFY_CACHE` KV namespace (`a7b28012e57442979a7cd6e0a93689d4`). |
+| **D3** | **Clean-Room Build Policy (`>15k` LoC)** | **Bot-only `≤ 50,000` owned LoC ceiling** via `force_bypass_pregate: true` on `.github/workflows/verify.yml` `workflow_dispatch` (preserving `15 min` runner timeout, `max-parallel: 2`, and a dedicated daily bot quota of `15`/UTC day). Public `POST /verify` stays strictly at `≤ 15,000` owned LoC. Repos `> 50,000` LoC are cleanly labeled `static_only_over_cap`. |
+| **D4** | **Category Scope & Role Tagging** | **All 15 study categories** (`eess.SY`, `eess.SP`, `eess.IV`, `eess.AS`, `math.OC`, `math.DS`, `physics.flu-dyn`, `cs.CE`, `cs.IT`, `cs.NI`, `cs.DC`, `cs.CR`, `cs.RO`, `cs.GT`, `cs.PF`). Discovery, repo verification, static grading, and clean-room builds are **100% deterministic / zero-LLM**. An **optional, non-blocking LLM `role_4way` tagger** tags `eng_algorithmic_proof` / `operational_system_fv` / `pure_math_or_tcs` / `meta_formalization_system` (gracefully falling back to `unclassified` if unconfigured or timed out). |
+| **D5** | **Worker Deployment Topology** | **Separate Cloudflare Worker** in `monitor-worker/` (`name = "cleansheet-monitor"`), importing [`src/core/`](../src/core/index.ts) and sharing `VERIFY_CACHE` KV + `ANRGUSC` GitHub App secrets. Leaves live user-facing [`cloudflare-worker/`](../cloudflare-worker/) (`cleansheet-worker`) isolated and untouched during bot iteration. |
+
+---
+
+## 2. End-to-End Architecture & Phase 2 Plug-In Boundary
+
+```mermaid
+flowchart TD
+    Cron["CF Cron Trigger<br/>0 3 * * 1-5 (Mon–Fri 03:00 UTC)"] --> WF["CF Workflow:<br/>DailyArxivMonitorWorkflow"]
+    WF --> S1["Step 1: OAI-PMH Harvest<br/>(oaipmh.arxiv.org, ≥4s step.sleep)"]
+    S1 --> S2["Step 2: Deterministic Screen<br/>(Title/Abstract/Comments + Bounded e-print)"]
+    S2 --> S3["Step 3: GitHub Repo Gate & SHA Pin<br/>(lean-toolchain check, blocklist, attribution)"]
+    S3 --> S4["Step 4: Worker Static Audit<br/>(src/core/ analyzeSnapshot + .tex)"]
+    S4 --> S5["Step 5: Optional Role Tagger<br/>(Non-blocking 4-way LLM tag)"]
+    S5 --> S6["Step 6: Clean-Room Dispatch<br/>(verify.yml, ≤50k LoC, max 15/day)"]
+    S6 --> GHA["GitHub Actions verify.yml<br/>($0/min Docker + Sigstore)"]
+    GHA -->|"POST /verify/record"| KV["Shared VERIFY_CACHE KV"]
+    KV --> S7["Step 7: Bounded Reconciliation<br/>(step.sleep poll + R2 snapshot merge)"]
+    S7 --> D1["Cloudflare D1<br/>(feed_entries | operator_triage)"]
+    S7 --> R2["Cloudflare R2<br/>(Immutable cleansheet-snapshot.v1.json)"]
+    D1 --> S8["Step 8: Daily Operator Digest<br/>(CF Email Service: scotthmoeller.com)"]
+
+    D1 -.->|"Phase 2 (Zero Migration)"| P2API["Read-Only Public API<br/>GET /feed.json · /feed.xml · /feed/stats.json"]
+    R2 -.->|"Phase 2 (Zero Migration)"| P2Snap["GET /snapshot/:key"]
+    P2API -.-> P2UI["GitHub Pages Live Feed UI<br/>anrgusc.github.io/cLEANsheet/"]
+```
+
+### Why Clean-Room Integration Requires Zero Changes to `cleansheet-worker`
+1. `verify.yml` already POSTs completed Sigstore-attested reports to `${VITE_WORKER_URL}/verify/record`, which writes permanently into **`VERIFY_CACHE` KV** (`result:<owner>/<repo>@<sha>[::subdir]`).
+2. Because `monitor-worker` binds to the **same `VERIFY_CACHE` KV namespace**, its Workflow simply checks `VERIFY_CACHE` via `buildDynamicCacheKey(...)` after bounded `step.sleep('3 minutes')` intervals, merges the verified dynamic result into D1 + R2, and **simultaneously warms the live web app cache** so every permalink in the digest and Phase 2 feed displays **`cLEANsheet Verified Gold`** instantaneously.
+
+---
+
+## 3. Phase 2–Ready Data Contracts (Built in Phase 1)
+
+### 3.1 Cloudflare D1 Schema (`monitor-worker/migrations/0001_init.sql`)
+
+Strict separation ensures Phase 2 public endpoints **only ever query `feed_entries` and `monitor_runs`**, never touching `operator_triage` or `outreach_suppressions`:
+
+```sql
+-- 1. Operational run telemetry & polite OAI-PMH high-water cursor
+CREATE TABLE monitor_runs (
+  run_id                TEXT PRIMARY KEY,
+  started_at            TEXT NOT NULL,
+  finished_at           TEXT,
+  status                TEXT NOT NULL, -- 'running' | 'completed' | 'partial' | 'failed'
+  oai_from_date         TEXT NOT NULL,
+  oai_until_date        TEXT NOT NULL,
+  records_scanned       INTEGER NOT NULL DEFAULT 0,
+  candidates_screened   INTEGER NOT NULL DEFAULT 0,
+  fulltext_fetches      INTEGER NOT NULL DEFAULT 0,
+  repos_audited         INTEGER NOT NULL DEFAULT 0,
+  builds_dispatched     INTEGER NOT NULL DEFAULT 0,
+  builds_reconciled     INTEGER NOT NULL DEFAULT 0,
+  digest_sent_at        TEXT,
+  error_summary         TEXT
+);
+
+-- 2. PUBLIC-SAFE TABLE (sole source for Phase 2 GET /feed.json, /feed.xml, /feed/stats.json)
+CREATE TABLE feed_entries (
+  id                        TEXT PRIMARY KEY, -- sha256(arxiv_id|version|owner/repo|sha|subdir)
+  arxiv_id                  TEXT NOT NULL,    -- base ID without version, e.g. '2612.01234'
+  arxiv_version             INTEGER NOT NULL, -- 1, 2, 3...
+  is_retroactive_addition   INTEGER NOT NULL DEFAULT 0, -- 1 if v2+ first introducing Lean repo
+  submitted_at              TEXT NOT NULL,    -- ISO-8601 v1 submission date
+  updated_at                TEXT NOT NULL,    -- ISO-8601 latest version date
+  discovered_at             TEXT NOT NULL,    -- ISO-8601 UTC when bot discovered this artifact
+  primary_category          TEXT NOT NULL,
+  categories_json           TEXT NOT NULL,    -- JSON string[]
+  title                     TEXT NOT NULL,
+  authors_json              TEXT NOT NULL,    -- JSON string[] (CC0 arXiv metadata only, NO emails)
+  repo_owner                TEXT NOT NULL,
+  repo_name                 TEXT NOT NULL,
+  commit_sha                TEXT NOT NULL,    -- pinned 40-char hex SHA
+  subdir                    TEXT NOT NULL DEFAULT '',
+  lean_toolchain            TEXT,
+  owned_loc                 INTEGER NOT NULL DEFAULT 0,
+  owned_lean_files          INTEGER NOT NULL DEFAULT 0,
+  paradigm                  TEXT,             -- P0..P4 from src/core
+  static_tier               TEXT NOT NULL,    -- 'Gold' | 'Silver' | 'Bronze' | 'Incomplete'
+  static_summary_json       TEXT NOT NULL,    -- compact category pass/warn/fail + counts
+  dynamic_status            TEXT NOT NULL,    -- 'verified_gold' | 'build_failed' | 'axiom_failed' | 'queued' | 'skipped_pregate' | 'static_only_over_cap' | 'runner_failed'
+  dynamic_verifier_version  TEXT,
+  checked_theorems          INTEGER,
+  axiom_clean               INTEGER,          -- 0 | 1 | NULL
+  attestation_url           TEXT,             -- GitHub Actions / Sigstore run URL
+  permalink_url             TEXT NOT NULL,    -- https://anrgusc.github.io/cLEANsheet/?repo=...&ref=...&arxiv=...
+  snapshot_r2_key           TEXT NOT NULL,    -- snapshots/{arxiv_id}/v{ver}/{sha12}-{subdirHash8}.v1.json
+  role_4way                 TEXT NOT NULL DEFAULT 'unclassified',
+  role_confidence           REAL,
+  role_model                TEXT,
+  visibility                TEXT NOT NULL DEFAULT 'public', -- 'public' | 'hidden'
+  UNIQUE(arxiv_id, arxiv_version, repo_owner, repo_name, commit_sha, subdir)
+);
+
+CREATE INDEX idx_feed_discovered ON feed_entries(visibility, discovered_at DESC);
+CREATE INDEX idx_feed_category   ON feed_entries(visibility, primary_category, submitted_at DESC);
+CREATE INDEX idx_feed_role       ON feed_entries(visibility, role_4way, dynamic_status);
+CREATE INDEX idx_feed_arxiv      ON feed_entries(arxiv_id, arxiv_version);
+
+-- 3. OPERATOR-PRIVATE TABLE (NEVER exposed by Phase 2 public endpoints)
+CREATE TABLE operator_triage (
+  entry_id              TEXT PRIMARY KEY REFERENCES feed_entries(id) ON DELETE CASCADE,
+  first_digest_run_id   TEXT,
+  digest_emailed_at     TEXT,
+  attribution_score     REAL NOT NULL DEFAULT 0,
+  attribution_signals   TEXT NOT NULL DEFAULT '{}', -- JSON explanation of why repo matched paper
+  draft_outreach_kind   TEXT, -- 'celebrate_verified_gold' | 'surgical_packaging_tip' | 'review_manually' | 'skip'
+  draft_email_subject   TEXT,
+  draft_email_body      TEXT,
+  operator_status       TEXT NOT NULL DEFAULT 'pending', -- 'pending' | 'approved' | 'sent' | 'dismissed'
+  debug_notes           TEXT
+);
+
+-- 4. PHASE 3–READY OPT-OUT SUPPRESSION TABLE
+CREATE TABLE outreach_suppressions (
+  target_hash           TEXT PRIMARY KEY, -- sha256(lowercase email or 'repo:owner/repo')
+  target_type           TEXT NOT NULL,    -- 'email' | 'repo'
+  created_at            TEXT NOT NULL,
+  reason                TEXT
+);
+```
+
+### 3.2 Immutable R2 Snapshot Contract (`cleansheet-snapshot.v1.json`)
+
+Stored at `snapshots/<arxiv_id>/v<version>/<sha12>-<subdirHash8>.v1.json`:
+```json
+{
+  "schemaVersion": "cleansheet-snapshot.v1",
+  "capturedAt": "2026-12-02T03:42:10Z",
+  "arxiv": {
+    "id": "2612.01234",
+    "version": 1,
+    "title": "...",
+    "authors": ["..."],
+    "primaryCategory": "math.OC",
+    "categories": ["math.OC", "eess.SY"],
+    "submittedAt": "2026-12-01T18:22:00Z",
+    "updatedAt": "2026-12-01T18:22:00Z",
+    "isRetroactiveAddition": false
+  },
+  "target": {
+    "owner": "author",
+    "repo": "repo-name",
+    "commitSha": "0123456789abcdef0123456789abcdef01234567",
+    "subdir": ""
+  },
+  "role4way": {
+    "label": "eng_algorithmic_proof",
+    "confidence": 0.94,
+    "model": "gemini-2.5-flash"
+  },
+  "staticReport": { "...": "Full cleansheet-report.v1.json from src/core" },
+  "dynamicAttestation": null
+}
+```
+*(When the GitHub Actions clean-room build completes, Step 7 updates `dynamicAttestation` in-place once and freezes the snapshot.)*
+
+### 3.3 Phase 2 Plug-In Surface (Zero Re-Work Needed Later)
+Once Phase 1 is running for 1–2 weeks and data quality looks great, Phase 2 only needs to add:
+1. Read-only CORS-enabled endpoints on `monitor-worker` (cached at Cloudflare edge for 5–15 min):
+   - `GET /feed.json?category=...&role=...&status=...&limit=50&cursor=...`
+   - `GET /feed.xml` (Atom/RSS 2.0 feed of new verified/audited Lean engineering preprints)
+   - `GET /feed/stats.json` (monthly longitudinal counts by category, role, tier, and verified rate)
+   - `GET /snapshot/:id` (streams public-safe R2 JSON snapshot)
+2. A lightweight GitHub Pages tab/view on `anrgusc.github.io/cLEANsheet/` rendering the feed with neutral non-shaming status pills and 1-click "Open Full Scorecard" + "Copy Verified Gold Badge" buttons.
+
+---
+
+## 4. Wrangler Configuration Blueprint (`monitor-worker/wrangler.toml`)
+
+```toml
+name = "cleansheet-monitor"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+
+[triggers]
+# Mon-Fri 03:00 UTC (~2h after arXiv's Sun-Thu evening US Eastern daily announcement)
+crons = ["0 3 * * 1-5"]
+
+[vars]
+ARXIV_CATEGORIES = "eess.SY,eess.SP,eess.IV,eess.AS,math.OC,math.DS,physics.flu-dyn,cs.CE,cs.IT,cs.NI,cs.DC,cs.CR,cs.RO,cs.GT,cs.PF"
+VERIFY_DISPATCH_REPO = "ANRGUSC/cLEANsheet"
+VERIFY_WORKFLOW_REF = "main"
+CLEANSHEET_WEB_URL = "https://anrgusc.github.io/cLEANsheet/"
+BOT_MAX_OWNED_LOC = "50000"
+BOT_MAX_DAILY_BUILDS = "15"
+BOT_MAX_DAILY_FULLTEXT_FETCHES = "15"
+DIGEST_FROM = "cLEANsheet Monitor <cleansheet@scotthmoeller.com>"
+ROLE_TAGGER_ENABLED = "true"
+
+[[workflows]]
+name = "daily-arxiv-monitor"
+binding = "MONITOR_WORKFLOW"
+class_name = "DailyArxivMonitorWorkflow"
+
+[[kv_namespaces]]
+binding = "VERIFY_CACHE"
+id = "a7b28012e57442979a7cd6e0a93689d4"
+
+[[d1_databases]]
+binding = "MONITOR_DB"
+database_name = "cleansheet-monitor-db"
+database_id = "<provisioned-in-P1-M0>"
+
+[[r2_buckets]]
+binding = "SNAPSHOT_BUCKET"
+bucket_name = "cleansheet-monitor-snapshots"
+
+[[send_email]]
+name = "EMAIL"
+```
+
+**Secrets (`wrangler secret put` in `monitor-worker/`):**
+- `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY` *(reusing existing `ANRGUSC` GitHub App)*
+- `OPERATOR_EMAIL` *(recipient address for the daily digest)*
+- `ADMIN_TOKEN` *(protects manual `POST /admin/run` and `GET /admin/runs` debugging routes)*
+- `ROLE_TAGGER_API_KEY` *(optional; if omitted, role tagger gracefully records `unclassified`)*
+
+---
+
+## 5. Step-by-Step Phase 1 Execution Plan (`P1-M0` – `P1-M6`)
+
+### `P1-M0` — Minimal Core/Workflow Hooks & Worker Scaffold
+**Goal:** Prepare the two tiny, backwards-compatible hooks in existing code and bootstrap `monitor-worker/` with D1 migrations and tests.
+
+**Deliverables:**
+1. **Parameterized LoC ceiling in [`src/core/dynamic/index.ts`](../src/core/dynamic/index.ts):**
+   - Extend `evaluateStaticPreGate(report, options?: { maxOwnedLoc?: number })` defaulting to `COMPACT_AUDIT_CEILING_LOC` (`15_000`). Existing callers (`cloudflare-worker/`, CLI, tests) remain 100% unchanged.
+2. **Trusted `workflow_dispatch` pre-gate override in [`.github/workflows/verify.yml`](../.github/workflows/verify.yml):**
+   - Add optional `force_bypass_pregate` (`type: boolean`, `default: false`) input to `workflow_dispatch.inputs` (matching `workflow_call.inputs` on line 26). Public `POST /verify` in `cloudflare-worker/` continues to never pass it; only the `ANRGUSC`-authenticated `monitor-worker` passes `force_bypass_pregate: true` when `15_000 < ownedLoc <= 50_000` and all soundness/packaging gates pass.
+3. **Scaffold `monitor-worker/`:**
+   - `monitor-worker/wrangler.toml`, `monitor-worker/tsconfig.json`, `monitor-worker/migrations/0001_init.sql`, `monitor-worker/README.md`, and Vitest test wiring (`test/monitor-worker/`).
+4. **Cloudflare provisioning checklist (one-time manual setup):**
+   - Onboard **`scotthmoeller.com`** in Cloudflare Dashboard → **Compute → Email Service → Email Sending** (auto-provisions `cf-bounce` MX, SPF, DKIM, DMARC).
+   - Run `wrangler d1 create cleansheet-monitor-db`, `wrangler r2 bucket create cleansheet-monitor-snapshots`, and apply `0001_init.sql`.
+
+**Verification:** `npm run check` passes with zero regressions to existing 73+ unit tests, web build, and CLI build; new unit tests verify `evaluateStaticPreGate(report, { maxOwnedLoc: 50_000 })` allows `35k` LoC while rejecting `55k` LoC and still rejecting `sorry`/missing toolchain.
+
+---
+
+### `P1-M1` — Polite OAI-PMH Harvester & Deterministic Candidate Screener
+**Goal:** Port the study's battle-tested arXiv OAI-PMH harvesting and deterministic Lean screening logic into pure, testable TypeScript modules under `monitor-worker/src/arxiv/`.
+
+**Deliverables:**
+1. **`monitor-worker/src/arxiv/oai.ts`:**
+   - Queries `https://oaipmh.arxiv.org/oai?verb=ListRecords&metadataPrefix=arXivRaw&set=...&from=...&until=...` with compliant `User-Agent: cLEANsheet-Monitor/1.0 (+https://github.com/ANRGUSC/cLEANsheet; mailto:cleansheet@scotthmoeller.com)`.
+   - Handles `resumptionToken` pagination, `503 Retry-After` / `429` exponential backoff, and lightweight XML parsing (no heavy DOM dependency; clean regex/streaming XML tag extractor tested against real `arXivRaw` XML fixtures).
+   - Parses `id`, `categories`, `title`, `authors`, `abstract`, `comments`, and `<version version="vN"><date>...</date></version>` so we reliably detect **v1 vs. retroactive `v2`/`v3` revisions**.
+   - Filters strictly to the 15 target categories and deduplicates papers cross-listed across multiple target sets in the same run.
+2. **`monitor-worker/src/arxiv/screen.ts`:**
+   - Ports the high-precision deterministic regexes from [`ANRGUSC/lean-engineering-study/src/patterns.py`](https://github.com/ANRGUSC/lean-engineering-study/blob/main/src/patterns.py) (distinguishing `Lean 4`, `Mathlib`, `formalized in Lean`, `lake build`, etc. from false positives like "lean manufacturing" / "lean startup" / "lean on").
+   - Extracts candidate GitHub repository URLs (`github.com/owner/repo` and `/tree/<ref>/<subdir>`) from `abstract` and `comments`.
+   - **Bounded polite full-text fallback:** Only when metadata has a *strong* Lean 4 signal (`lean4_strong_match`) **and** zero GitHub URLs in abstract/comments, fetches `/e-print/:id` (or `/html/:id`)—capped at `BOT_MAX_DAILY_FULLTEXT_FETCHES = 15`/day with `≥ 4s` pacing—to recover repository links from the paper body.
+
+**Verification:** Unit tests using real `arXivRaw` XML fixtures (including multi-version retroactive `v2` papers, cross-listed papers, "lean manufacturing" negatives, and `/tree/main/lean` URL extraction).
+
+---
+
+### `P1-M2` — GitHub Repo Verification, Attribution Guard & Worker Static Audit
+**Goal:** Achieve near-100% precision with zero LLM tokens by validating candidate GitHub repos live and running `src/core/` static grading inside `monitor-worker`.
+
+**Deliverables:**
+1. **`monitor-worker/src/github/discover.ts`:**
+   - Reuses [`cloudflare-worker/src/github-app.ts`](../cloudflare-worker/src/github-app.ts) (shared utility or thin copy) for `5,000 req/hr` read-only GitHub App auth.
+   - **Upstream / baseline blocklist:** Drops known shared libraries & tooling (`leanprover-community/*`, `leanprover/*`, `lean-dojo/*`, `google-deepmind/*`, `openai/*`, etc.) unless the repo name clearly matches paper-specific keywords.
+   - **SHA pinning & tree inspection:** Resolves repo default branch → immutable **40-char `commit_sha`**, fetches recursive Git tree, and confirms presence of `lean-toolchain` or `lakefile.{toml,lean}` plus `≥ 1` `.lean` file.
+   - **Subdirectory auto-detection:** If the paper links a monorepo root without a top-level `lakefile.*`, locates single-project nested subdirs (e.g., `lean/`, `formalization/`, `proofs/`), mirroring `v2/cli/`.
+   - **Attribution scoring (`0.0–1.0`):** Checks README/description for arXiv ID, paper title token overlap, or author last-name overlap, plus plausible creation/push dates; records `attribution_score` + `attribution_signals` in `operator_triage` and skips obvious unrelated baseline repos (`score < threshold`).
+2. **`monitor-worker/src/audit/static.ts`:**
+   - Checks D1 `feed_entries` composite unique key `(arxiv_id, arxiv_version, repo_owner, repo_name, commit_sha, subdir)` before fetching blobs.
+   - Fetches repo files with a bot-safe budget (`MAX_BOT_FILES = 800`, `MAX_BOT_BYTES = 16 MiB` — well within Worker's 128 MB RAM limit while covering `50k` LoC repos) and companion `.tex` (if already fetched or via `/e-print/:id`), then calls `analyzeSnapshot(...)` from [`src/core/`](../src/core/index.ts).
+   - Detects `is_retroactive_addition = 1` when `arxiv_version >= 2` and no prior `v1` Lean entry existed for `arxiv_id` (or `v1` date is `> 7 days` before `updated_at`).
+   - Writes frozen `cleansheet-snapshot.v1.json` to **R2** and inserts into D1 `feed_entries` + `operator_triage`.
+
+**Verification:** Unit tests with mocked GitHub API covering monorepo subdir auto-detection, Mathlib blocklist rejection, unrelated baseline rejection, SHA pinning, and retroactive `v2` detection.
+
+---
+
+### `P1-M3` — Optional Non-Blocking 4-Way Role Tagger
+**Goal:** Add lightweight `role_4way` classification for digest grouping and Phase 2 filtering without making the deterministic audit pipeline depend on an LLM.
+
+**Deliverables:**
+1. **`monitor-worker/src/audit/role-tagger.ts`:**
+   - Adapts the 4-way rubric prompt & strict JSON schema from [`ANRGUSC/lean-engineering-study/workflows/classify_candidates.py`](https://github.com/ANRGUSC/lean-engineering-study/blob/main/workflows/classify_candidates.py) (`eng_algorithmic_proof`, `operational_system_fv`, `pure_math_or_tcs`, `meta_formalization_system` + `confidence` + 1-sentence rationale).
+   - Input is tiny (~500 tokens: title, abstract, primary/secondary categories, README excerpt, top `.lean` file paths) — costs fractions of a cent per day at ~3–5 papers/day.
+   - Wrapped in a strict timeout (`10s`) and `try/catch`: if `ROLE_TAGGER_ENABLED !== "true"`, `ROLE_TAGGER_API_KEY` is unset, or the API fails/returns invalid JSON, cleanly records `role_4way = 'unclassified'` and proceeds without error.
+
+**Verification:** Unit tests verifying schema validation, timeout fallback to `unclassified`, and exact enum enforcement.
+
+---
+
+### `P1-M4` — Clean-Room Dispatch & Shared `VERIFY_CACHE` Reconciliation
+**Goal:** Trigger clean-room Docker builds up to `50,000` owned LoC and reconcile Sigstore-attested results back into D1 and R2.
+
+**Deliverables:**
+1. **`monitor-worker/src/audit/dynamic.ts`:**
+   - Evaluates `evaluateStaticPreGate(staticReport, { maxOwnedLoc: 50_000 })`:
+     - If fails strictly due to `ownedLoc > 50_000`: sets `dynamic_status = 'static_only_over_cap'`.
+     - If fails soundness/packaging pre-gate (e.g., `sorry` in library, missing `lean-toolchain`): sets `dynamic_status = 'skipped_pregate'`.
+     - If passes:
+       1. Checks shared `VERIFY_CACHE` KV (`buildDynamicCacheKey(owner, repo, sha, subdir)`). If already cached, immediately reconciles into D1 + R2 (zero runner cost!).
+       2. Checks daily bot dispatch counter (`BOT_MAX_DAILY_BUILDS = 15` in D1 `monitor_runs`).
+       3. Dispatches `ANRGUSC/cLEANsheet/.github/workflows/verify.yml` via GitHub App (`Actions: Read and write`), setting `force_bypass_pregate: true` **only** when `ownedLoc > 15_000`, and sets `dynamic_status = 'queued'`.
+2. **`monitor-worker/src/audit/reconcile.ts`:**
+   - Polls `VERIFY_CACHE` KV for all `queued` entries (both from the current Workflow run and any carry-over runs from the previous 24 hours).
+   - On `status === 'cached'`: updates D1 `feed_entries` (`dynamic_status = 'verified_gold' | 'build_failed' | 'axiom_failed'`, `checked_theorems`, `axiom_clean`, `attestation_url`, `dynamic_verifier_version`) and merges `dynamicAttestation` into the R2 snapshot JSON.
+   - On terminal `status === 'failed'` or `> 45 min` elapsed: marks `dynamic_status = 'runner_failed'` with diagnostic message in `operator_triage.debug_notes`.
+
+**Verification:** Unit tests verifying pre-gate branching (`≤ 15k` normal dispatch, `15k–50k` `force_bypass_pregate: true`, `> 50k` `static_only_over_cap`, `sorry` `skipped_pregate`, cache-hit short-circuit, and KV-to-D1/R2 reconciliation).
+
+---
+
+### `P1-M5` — Daily Operator Digest Email (`scotthmoeller.com`) & Draft Outreach Generator
+**Goal:** Compose and send a concise, actionable daily HTML + plain-text digest to the operator via Cloudflare Email Service.
+
+**Deliverables:**
+1. **`monitor-worker/src/email/drafts.ts`:**
+   - Classifies each new entry into an operator-triage recommendation (`draft_outreach_kind`) and generates a brief, respectful, positive-first email draft stored in `operator_triage`:
+     - **`celebrate_verified_gold`:** Clean-room verified! Offers the permanent Sigstore-attested `cLEANsheet Verified Gold` permalink and README badge snippet.
+     - **`surgical_packaging_tip`:** Static hygiene is sound (`0 sorry`), but clean-room build hit a single easy fix (e.g., `fail_no_default_target` → add `@[default_target]`, or missing `lake-manifest.json`). Gives the exact 2-line fix + permalink.
+     - **`review_manually`:** Large repo (`>50k` LoC), build failure with unclear root cause, or `Bronze` static issues — flags for human inspection without suggesting cold outreach.
+2. **`monitor-worker/src/email/digest.ts`:**
+   - Builds clean multipart HTML + plain-text email (`From: cLEANsheet Monitor <cleansheet@scotthmoeller.com>`, `To: env.OPERATOR_EMAIL`) summarizing:
+     - Daily harvest telemetry (date range, papers scanned across 15 cats, Lean repos found, builds passed/failed/queued, retroactive `v2+` flags).
+     - Entries grouped by `role_4way` (`eng_algorithmic_proof` first, then `operational_system_fv`, `meta_formalization_system`, `pure_math_or_tcs`, `unclassified`).
+     - Per-entry card: arXiv link, pinned `cLEANsheet` permalink, static tier + dynamic badge + theorem count, LoC & toolchain, attribution score, and copy-pasteable outreach draft.
+   - Sends via Cloudflare native `env.EMAIL.send(...)` binding (with dry-run preview mode returning the rendered HTML over `GET /admin/preview-digest` for local/staging verification).
+   - Quiet-day behavior: sends a compact 1-line digest only when `new_entries > 0 || newly_reconciled > 0` (plus a Friday weekly heartbeat summary even if quiet, so you always know the cron is alive).
+
+**Verification:** Unit tests for HTML escaping (zero raw injection from untrusted paper titles/READMEs!), quiet-day vs. active-day logic, outreach template selection, and mocked `env.EMAIL.send` delivery.
+
+---
+
+### `P1-M6` — Durable Cloudflare Workflow Orchestration, Dry-Run Replay & Production Rollout
+**Goal:** Wire Steps 1–8 into a fault-tolerant Cloudflare Workflow, validate end-to-end against a real historical `T2` date slice in dry-run mode, and deploy live.
+
+**Deliverables:**
+1. **`monitor-worker/src/workflow.ts` & `monitor-worker/src/index.ts`:**
+   - `DailyArxivMonitorWorkflow` orchestrating Steps 1–8 with durable `step.do(...)` checkpoints and `step.sleep(...)` pacing (`4s` between arXiv HTTP calls; `3 min` × up to 8 reconciliation checks for dispatched builds).
+   - `scheduled(controller, env, ctx)` handler launching the Workflow daily at `03:00 UTC` Mon–Fri.
+   - Authenticated admin HTTP endpoints (`Authorization: Bearer <ADMIN_TOKEN>`):
+     - `POST /admin/run` *(trigger on-demand run with optional `{ fromDate, untilDate, dryRun, skipDispatch, skipEmail }` — invaluable for testing against a known `T2` Nov 2026 day!)*
+     - `GET /admin/runs` *(inspect recent run telemetry & cursor)*
+     - `GET /admin/preview-digest/:runId` *(inspect rendered digest HTML)*
+2. **Historical Smoke Test (Dry Run on Known `T2` Day):**
+   - Trigger `POST /admin/run` on a 1–2 day window from `2026-11` where ground-truth Lean papers from `ANRGUSC/lean-engineering-study` are already known; verify recall, zero false-positive Mathlib attributions, D1 rows, R2 snapshots, and digest rendering before enabling live `verify.yml` dispatch and daily cron.
+3. **Production Go-Live & Guardrails:**
+   - Deploy `monitor-worker` via `wrangler deploy`.
+   - Confirm Cloudflare Spend Management alert/cap on the Paid account.
+   - Observe 1–2 weeks of real daily digests (`scotthmoeller.com` delivery, false-positive tuning, `50k` LoC build timings) → then immediately turn on **Phase 2** (`GET /feed.json`, `GET /feed.xml`, `GET /feed/stats.json`, and GitHub Pages Live Feed UI) with zero data migration.
+
+---
+
+## 6. Verification & Testing Matrix
+
+| Layer | Check | Command / Mechanism |
+| :--- | :--- | :--- |
+| **Core & Existing Regression** | Typecheck, ESLint, existing unit tests, web & CLI builds | `npm run check` |
+| **Monitor Unit Suite** | OAI-PMH parser, Lean screen, repo attribution, pre-gate `50k` LoC, role tagger fallback, D1/R2 persistence, digest XSS escaping | `npm run test` (extended `test/monitor-worker/*.test.ts`) |
+| **Local D1/R2/Workflow Sim** | Local Wrangler dev + dry-run replay against fixture/historical 1-day window | `cd monitor-worker && npx wrangler dev` + `POST /admin/run { dryRun: true }` |
+| **Live Email Deliverability** | SPF/DKIM/DMARC check on `scotthmoeller.com` + inbox render test | Cloudflare Email Service onboarding + manual dry-run digest to `OPERATOR_EMAIL` |
+| **Live Clean-Room E2E** | Single known repo (`15k–50k` LoC) dispatched via `monitor-worker` → `verify.yml` → `VERIFY_CACHE` → D1 + R2 snapshot merge | Manual `POST /admin/run` on a single known `T2` arXiv ID |
