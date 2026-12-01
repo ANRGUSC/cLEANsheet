@@ -1,6 +1,6 @@
 # cLEANsheet — arXiv Monitor Phase 1 Implementation Plan (Phase 2–Ready)
 
-> **Status:** `Implemented & Verified (P1-M0 – P1-M6 Complete; Ready for Cloudflare Provisioning & Deploy)`  
+> **Status:** `Live in Production (P1-M0 – P1-M6 Complete & E2E Verified on 2026-12-01)`  
 > **Parent Proposal:** [arXiv Monitoring Bot & Live Feed Proposal](./arxiv-monitor-proposal.md)  
 > **Companion Docs:** [Product Description](./product-description.md) · [Implementation Architecture](./architecture.md) · [Implementation Plan](./implementation-plan.md) · [Engineering Premortem](./premortem.md)  
 > **Reused Infrastructure:** [Cloudflare Worker README](../cloudflare-worker/README.md) · [Verify Gatekeeper](../cloudflare-worker/src/verify.ts) · [`src/core/`](../src/core/index.ts) · [`src/core/dynamic/`](../src/core/dynamic/index.ts) · [`verify.yml`](../.github/workflows/verify.yml) · [`ANRGUSC/lean-engineering-study`](https://github.com/ANRGUSC/lean-engineering-study)
@@ -380,3 +380,28 @@ name = "EMAIL"
 | **Local D1/R2/Workflow Sim** | Local Wrangler dev + dry-run replay against fixture/historical 1-day window | `cd monitor-worker && npx wrangler dev` + `POST /admin/run { dryRun: true }` |
 | **Live Email Deliverability** | SPF/DKIM/DMARC check on `scotthmoeller.com` + inbox render test | Cloudflare Email Service onboarding + manual dry-run digest to `OPERATOR_EMAIL` |
 | **Live Clean-Room E2E** | Single known repo (`15k–50k` LoC) dispatched via `monitor-worker` → `verify.yml` → `VERIFY_CACHE` → D1 + R2 snapshot merge | Manual `POST /admin/run` on a single known `T2` arXiv ID |
+
+---
+
+## 7. Live Deployment & First E2E Verification Log (`2026-12-01`)
+
+- **Worker URL:** `https://cleansheet-monitor.northernlightssoftware.workers.dev` (`DailyArxivMonitorWorkflow`, cron `0 3 * * 1-5` UTC)
+- **Provisioned Cloudflare Resources:**
+  - **D1:** `cleansheet-monitor-db` (`73079056-e45e-4d03-8035-bfdaf8cf643a`, region `WNAM`, `0001_init.sql` applied)
+  - **R2:** `cleansheet-monitor-snapshots`
+  - **KV (shared):** `VERIFY_CACHE` (`a7b28012e57442979a7cd6e0a93689d4`)
+  - **Email Sending:** `scotthmoeller.com` enabled (`cf-bounce` MX, SPF, DKIM, `_dmarc.scotthmoeller.com` active); digest sender `cleansheet@scotthmoeller.com` → `electronjoe@gmail.com,bkrishna@usc.edu`
+- **Hardening Landed During Live Verification:**
+  - Wrapped every OAI-PMH fetch, full-text fallback, repo audit, reconciliation check, and digest send in durable `step.do(...)` checkpoints and switched digest assembly to query all unemailed D1 rows (`operator_triage.digest_emailed_at IS NULL`) so Cloudflare Workflow replays never drop audited entries (`509f220`).
+  - Added per-card **cLEANsheet Findings TL;DR** (with explicit disclaimer that additional findings, line refs, and fix guidance may exist at the scorecard link) and operator-only **Public GitHub Profile Contact Hints** (`/users/:owner`, never stored in public `feed_entries`) (`016342d`).
+- **First Live 2-Day Production Run (`2026-11-30` → `2026-12-01`):**
+  - **OAI-PMH Harvest:** `2,193` arXiv records scanned across all 15 categories (`20` metadata candidates, `13` bounded full-text fetches).
+  - **Discovered & Audited:** **`12` Lean 4 GitHub repositories** persisted to D1 + R2 and emailed cleanly to both `electronjoe@gmail.com` and `bkrishna@usc.edu` (`digest_sent_at: 2026-12-01T23:24:21Z`).
+  - **Clean-Room `cLEANsheet Verified Gold` (`5` repos, `672` audited theorems):**
+    - `arXiv:2611.41065v1` (`eess.SP`) — `harimaruthachalam/dtw-lean` (`1,234` LoC, **119 theorems**)
+    - `arXiv:2611.36690v1` (`cs.AI`) — `Evercursion/bartleby-os` (`lean/`, `1,761` LoC, **155 theorems**)
+    - `arXiv:2611.40571v1` (`cs.IT`) — `ehariri/optimal-matrix-completion` (`3,883` LoC, **93 theorems**)
+    - `arXiv:2611.41829v1` (`cs.GT`) — `severus-tux/alpha_efx_lean` (`4,969` LoC, **305 theorems**)
+    - `arXiv:2611.36789v1` (`math.PR`) — `kuhaizhongdebailanren/AIM272_lean` (`AIM272/`, `8,508` LoC)
+  - **Automated Regression Suite:** `npm run check` passing (**17/17 Vitest files, 110/110 unit tests** + ESLint + TypeScript + web & CLI builds).
+- **Follow-Up Note:** Check `ROLE_TAGGER_API_KEY` secret / Gemini model quota on the next scheduled run if `role_4way` remains `unclassified` (the deterministic pipeline intentionally never blocks on it).

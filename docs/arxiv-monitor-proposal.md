@@ -1,6 +1,6 @@
 # cLEANsheet — arXiv Lean 4 Monitoring Bot & Live Feed Proposal
 
-> **Status:** Planning Proposal (Pre-Phase 1)  
+> **Status:** `Phase 1 Live in Production` (`cleansheet-monitor.northernlightssoftware.workers.dev`) · Ready for Phase 2  
 > **Companion Docs:** [Product Description](./product-description.md) · [Implementation Architecture](./architecture.md) · [Implementation Plan](./implementation-plan.md) · [Engineering Premortem](./premortem.md) · [Phase 1 Plan](./arxiv-monitor-phase1-plan.md)  
 > **Existing Edge & Verifier Infrastructure:** [Cloudflare Worker README](../cloudflare-worker/README.md) · [Worker Entrypoint](../cloudflare-worker/src/index.ts) · [Verify Gatekeeper](../cloudflare-worker/src/verify.ts) · [Wrangler Config](../cloudflare-worker/wrangler.toml) · [Clean-Room Workflow](../.github/workflows/verify.yml)  
 > **Reference Study Repo:** [`ANRGUSC/lean-engineering-study`](https://github.com/ANRGUSC/lean-engineering-study) ([15-Category Manifest](https://github.com/ANRGUSC/lean-engineering-study/blob/main/artifacts/slices/manifest.json) · [Phase C1 15-Cat Longitudinal Report](https://github.com/ANRGUSC/lean-engineering-study/blob/main/reports/phase_c1_15cat_longitudinal.md) · [OAI-PMH Ingest](https://github.com/ANRGUSC/lean-engineering-study/blob/main/src/ingest_arxiv.py) · [Full-Text Pre-Screen](https://github.com/ANRGUSC/lean-engineering-study/blob/main/src/fetch_and_screen.py) · [Stage-4 Classifier](https://github.com/ANRGUSC/lean-engineering-study/blob/main/workflows/classify_candidates.py))

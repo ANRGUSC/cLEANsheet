@@ -2,6 +2,8 @@
 
 Isolated Cloudflare Worker for polite daily monitoring of arXiv preprints with Lean 4 formalizations across the 15 engineering & applied-theory categories studied in [`ANRGUSC/lean-engineering-study`](https://github.com/ANRGUSC/lean-engineering-study).
 
+- **Live Worker URL:** `https://cleansheet-monitor.northernlightssoftware.workers.dev` (`0 3 * * 1-5` UTC Mon–Fri)
+- **Live Resources:** D1 `cleansheet-monitor-db` (`73079056-e45e-4d03-8035-bfdaf8cf643a`) · R2 `cleansheet-monitor-snapshots` · Shared KV `VERIFY_CACHE` · Email Sending `scotthmoeller.com` (`electronjoe@gmail.com,bkrishna@usc.edu`)
 - **Design Proposal:** [docs/arxiv-monitor-proposal.md](../docs/arxiv-monitor-proposal.md)
 - **Phase 1 Plan (Phase 2–Ready):** [docs/arxiv-monitor-phase1-plan.md](../docs/arxiv-monitor-phase1-plan.md)
 - **Interactive Web App Worker (Separate):** [cloudflare-worker/README.md](../cloudflare-worker/README.md)
