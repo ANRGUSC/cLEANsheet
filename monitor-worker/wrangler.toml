@@ -27,20 +27,14 @@ class_name = "DailyArxivMonitorWorkflow"
 binding = "VERIFY_CACHE"
 id = "a7b28012e57442979a7cd6e0a93689d4"
 
-# Provision in Cloudflare Dashboard / Wrangler before live deploy:
-#   wrangler d1 create cleansheet-monitor-db
-#   wrangler d1 migrations apply cleansheet-monitor-db --remote
-# [[d1_databases]]
-# binding = "MONITOR_DB"
-# database_name = "cleansheet-monitor-db"
-# database_id = "<PROVISIONED_D1_DATABASE_ID>"
+[[d1_databases]]
+binding = "MONITOR_DB"
+database_name = "cleansheet-monitor-db"
+database_id = "73079056-e45e-4d03-8035-bfdaf8cf643a"
 
-# Provision before live deploy:
-#   wrangler r2 bucket create cleansheet-monitor-snapshots
-# [[r2_buckets]]
-# binding = "SNAPSHOT_BUCKET"
-# bucket_name = "cleansheet-monitor-snapshots"
+[[r2_buckets]]
+binding = "SNAPSHOT_BUCKET"
+bucket_name = "cleansheet-monitor-snapshots"
 
-# Onboard scotthmoeller.com under Compute -> Email Service -> Email Sending:
-# [[send_email]]
-# name = "EMAIL"
+[[send_email]]
+name = "EMAIL"
