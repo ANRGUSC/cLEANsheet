@@ -27,7 +27,11 @@ import {
   type SendDigestOutcome,
 } from './email/digest';
 import { buildOutreachDraft, persistOutreachDraft } from './email/drafts';
-import { discoverAndVerifyGithubTarget } from './github/discover';
+import {
+  discoverAndVerifyGithubTarget,
+  fetchPublicGitHubContactHint,
+  type PublicGitHubContactHint,
+} from './github/discover';
 import {
   DEFAULT_BOT_MAX_DAILY_BUILDS,
   DEFAULT_BOT_MAX_DAILY_FULLTEXT_FETCHES,
@@ -435,25 +439,25 @@ export async function runDailyMonitorPipeline(
       }
 
       const digestItems: DigestEntryItem[] = [];
+      const contactCache = new Map<string, PublicGitHubContactHint | null>();
+
       for (const item of itemMap.values()) {
         const entry = item.entry;
+        let loadedSnap: SnapshotV1 | null = null;
+        if (env.SNAPSHOT_BUCKET) {
+          const snapObj = await env.SNAPSHOT_BUCKET.get(entry.snapshot_r2_key);
+          if (snapObj) {
+            try {
+              loadedSnap = await snapObj.json<SnapshotV1>();
+            } catch {
+              loadedSnap = null;
+            }
+          }
+        }
 
         // Refresh optional role tag for unclassified entries if API key is now available
         if (entry.role_4way === 'unclassified' && env.ROLE_TAGGER_API_KEY?.trim() && env.ROLE_TAGGER_ENABLED?.toLowerCase() !== 'false') {
-          let abstractText = '';
-          let leanPaths: string[] = [];
-          if (env.SNAPSHOT_BUCKET) {
-            const snapObj = await env.SNAPSHOT_BUCKET.get(entry.snapshot_r2_key);
-            if (snapObj) {
-              try {
-                const snap = await snapObj.json<SnapshotV1>();
-                leanPaths = Object.keys(snap.staticReport?.categories ? {} : {});
-                abstractText = snap.arxiv?.title ?? '';
-              } catch {
-                // Ignore snapshot read failure
-              }
-            }
-          }
+          const abstractText = loadedSnap?.arxiv?.title ?? '';
           const categoriesArr = (() => {
             try {
               return JSON.parse(entry.categories_json) as string[];
@@ -485,7 +489,7 @@ export async function runDailyMonitorPipeline(
               },
               repoFullName: `${entry.repo_owner}/${entry.repo_name}`,
               readmeExcerpt: '',
-              sampleLeanPaths: leanPaths,
+              sampleLeanPaths: [],
             },
             env,
             { fetchImpl: fetchFn },
@@ -504,7 +508,7 @@ export async function runDailyMonitorPipeline(
           }
         }
 
-        let att = null;
+        let att = loadedSnap?.dynamicAttestation ?? null;
         if (env.VERIFY_CACHE) {
           const cached = await lookupSharedVerifyCache(
             env.VERIFY_CACHE,
@@ -524,7 +528,21 @@ export async function runDailyMonitorPipeline(
             entry.checked_theorems = att.checkedTheorems;
             entry.axiom_clean = att.axiomClean ? 1 : 0;
             entry.attestation_url = att.checkRunUrl ?? att.attestationUrl ?? null;
+            if (loadedSnap) {
+              loadedSnap.dynamicAttestation = att;
+            }
           }
+        }
+
+        const ownerKey = entry.repo_owner.toLowerCase();
+        let contactHint: PublicGitHubContactHint | null = null;
+        if (contactCache.has(ownerKey)) {
+          contactHint = contactCache.get(ownerKey) ?? null;
+        } else {
+          contactHint = await fetchPublicGitHubContactHint(entry.repo_owner, env, {
+            fetchImpl: fetchFn,
+          });
+          contactCache.set(ownerKey, contactHint);
         }
 
         const draft = buildOutreachDraft(entry, att);
@@ -535,7 +553,12 @@ export async function runDailyMonitorPipeline(
           draft_email_subject: draft.subject,
           draft_email_body: draft.body,
         };
-        digestItems.push({ entry, triage: mergedTriage });
+        digestItems.push({
+          entry,
+          triage: mergedTriage,
+          snapshot: loadedSnap,
+          contactHint,
+        });
       }
 
       const sendOutcome = await sendOperatorDigest(env, {

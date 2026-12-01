@@ -1,3 +1,4 @@
+import type { PublicGitHubContactHint } from '../github/discover';
 import {
   DEFAULT_DIGEST_FROM,
   parseOperatorEmails,
@@ -6,12 +7,18 @@ import {
   type MonitorRunRow,
   type OperatorTriageRow,
   type Role4Way,
+  type SnapshotV1,
 } from '../types';
 
 export interface DigestEntryItem {
   entry: FeedEntryRow;
   triage?: Partial<OperatorTriageRow> | null;
+  snapshot?: SnapshotV1 | null;
+  contactHint?: PublicGitHubContactHint | null;
 }
+
+export const FINDINGS_TLDR_DISCLAIMER =
+  'TL;DR summary only — additional findings, exact file:line references, and remediation details may exist at the cLEANsheet scorecard link above.';
 
 export interface RenderedDigest {
   subject: string;
@@ -83,6 +90,98 @@ export function shouldSendDigest(options: {
   return now.getUTCDay() === 5;
 }
 
+function parseFindingsTldr(entry: FeedEntryRow, snapshot?: SnapshotV1 | null): string[] {
+  const bullets: string[] = [];
+
+  // 1. Dynamic clean-room summary first when available
+  const dyn = snapshot?.dynamicAttestation;
+  if (entry.dynamic_status === 'verified_gold') {
+    const thms = entry.checked_theorems ?? dyn?.checkedTheorems ?? 0;
+    bullets.push(
+      `Clean-room offline lake build passed with ${thms.toLocaleString()} audited theorem${thms === 1 ? '' : 's'} (standard Lean axioms only).`,
+    );
+  } else if (entry.dynamic_status === 'build_failed') {
+    const statusLabel = dyn?.buildStatus ? ` (${dyn.buildStatus})` : '';
+    const err = dyn?.errorSummary ? `: ${dyn.errorSummary.slice(0, 140)}` : '';
+    bullets.push(`Clean-room offline build failed${statusLabel}${err}.`);
+  } else if (entry.dynamic_status === 'axiom_failed') {
+    const count = dyn?.unexpectedAxioms?.length ?? 0;
+    bullets.push(
+      `Clean-room build compiled, but Lean.collectAxioms flagged ${count > 0 ? `${count} theorem(s) with ` : ''}non-standard axioms.`,
+    );
+  } else if (entry.dynamic_status === 'static_only_over_cap') {
+    bullets.push(`Static audit only: ${entry.owned_loc.toLocaleString()} owned LoC exceeds the 50,000 LoC bot clean-room ceiling.`);
+  }
+
+  // 2. Pull top Fail/Warn findings & top remediation action from full snapshot if available, else static_summary_json
+  if (snapshot?.staticReport) {
+    const report = snapshot.staticReport;
+    const issues = report.categories
+      .flatMap((c) =>
+        c.findings
+          .filter((f) => f.severity === 'fail' || f.severity === 'warn')
+          .map((f) => ({ catId: c.id, severity: f.severity, title: f.message })),
+      )
+      .sort((a, b) => (a.severity === b.severity ? a.catId - b.catId : a.severity === 'fail' ? -1 : 1));
+
+    const uniqueIssueLabels: string[] = [];
+    for (const iss of issues) {
+      const label = `[Cat ${iss.catId} ${iss.severity === 'fail' ? 'Fail' : 'Warn'}] ${iss.title}`;
+      if (!uniqueIssueLabels.includes(label)) {
+        uniqueIssueLabels.push(label);
+      }
+      if (uniqueIssueLabels.length >= 3) break;
+    }
+    bullets.push(...uniqueIssueLabels);
+
+    const topFix = report.remediation[0];
+    if (topFix) {
+      bullets.push(`Top suggested fix (${topFix.priority}): ${topFix.title}`);
+    } else if (uniqueIssueLabels.length === 0) {
+      bullets.push('All 6 static hygiene categories passed with zero blocking issues.');
+    }
+  } else {
+    try {
+      const parsed = JSON.parse(entry.static_summary_json) as {
+        categories?: Array<{ id: number; title?: string; status: string; findingCount: number }>;
+        topFindings?: Array<{ categoryId: number; severity: string; title: string }>;
+        topActions?: Array<{ priority: string; title: string }>;
+      };
+      if (parsed.topFindings && parsed.topFindings.length > 0) {
+        for (const f of parsed.topFindings.slice(0, 3)) {
+          bullets.push(`[Cat ${f.categoryId} ${f.severity === 'fail' ? 'Fail' : 'Warn'}] ${f.title}`);
+        }
+      } else if (parsed.categories) {
+        const flagged = parsed.categories.filter((c) => c.status !== 'Pass');
+        if (flagged.length === 0) {
+          bullets.push('All 6 static hygiene categories passed with zero blocking issues.');
+        } else {
+          for (const c of flagged.slice(0, 3)) {
+            bullets.push(`[Cat ${c.id} ${c.status}] ${c.title ?? `Category ${c.id}`} (${c.findingCount} finding${c.findingCount === 1 ? '' : 's'})`);
+          }
+        }
+      }
+      if (parsed.topActions?.[0]) {
+        bullets.push(`Top suggested fix (${parsed.topActions[0].priority}): ${parsed.topActions[0].title}`);
+      }
+    } catch {
+      // Ignore malformed static_summary_json
+    }
+  }
+
+  return bullets.slice(0, 5);
+}
+
+function formatContactHintText(entry: FeedEntryRow, contactHint?: PublicGitHubContactHint | null): string {
+  const profileUrl = contactHint?.profileUrl || `https://github.com/${entry.repo_owner}`;
+  const parts: string[] = [`GitHub: ${profileUrl}`];
+  if (contactHint?.displayName) parts.push(`Name: ${contactHint.displayName}`);
+  if (contactHint?.publicEmail) parts.push(`Public GitHub email: ${contactHint.publicEmail}`);
+  if (contactHint?.company) parts.push(`Affiliation: ${contactHint.company}`);
+  if (contactHint?.blog) parts.push(`Web: ${contactHint.blog}`);
+  return parts.join(' | ');
+}
+
 function formatDynamicBadge(entry: FeedEntryRow): string {
   switch (entry.dynamic_status) {
     case 'verified_gold': {
@@ -143,9 +242,10 @@ export function renderOperatorDigestEmail(options: {
       const items = grouped.get(role) ?? [];
       if (items.length === 0) continue;
       textLines.push(`=== ${ROLE_GROUP_LABELS[role]} (${items.length}) ===`);
-      for (const { entry, triage } of items) {
+      for (const { entry, triage, snapshot, contactHint } of items) {
         const authors = parseJsonStringArray(entry.authors_json).slice(0, 4).join(', ');
         const retroTag = entry.is_retroactive_addition === 1 ? ' [RETROACTIVE v2+]' : '';
+        const tldrBullets = parseFindingsTldr(entry, snapshot);
         textLines.push(
           `- arXiv:${entry.arxiv_id}v${entry.arxiv_version}${retroTag} [${entry.primary_category}] ${entry.title}`,
         );
@@ -160,6 +260,14 @@ export function renderOperatorDigestEmail(options: {
         if (entry.attestation_url) {
           textLines.push(`  Actions Run: ${entry.attestation_url}`);
         }
+        if (tldrBullets.length > 0) {
+          textLines.push('  Findings TL;DR:');
+          for (const b of tldrBullets) {
+            textLines.push(`    * ${b}`);
+          }
+          textLines.push(`    (${FINDINGS_TLDR_DISCLAIMER})`);
+        }
+        textLines.push(`  Public Contact Hint (Operator Only): ${formatContactHintText(entry, contactHint)}`);
         if (triage?.draft_outreach_kind && triage.draft_email_body) {
           textLines.push(`  Draft Outreach (${triage.draft_outreach_kind}):`);
           textLines.push(`    Subject: ${triage.draft_email_subject ?? ''}`);
@@ -188,11 +296,38 @@ export function renderOperatorDigestEmail(options: {
       const items = grouped.get(role) ?? [];
       if (items.length === 0) continue;
       const cardsHtml = items
-        .map(({ entry, triage }) => {
+        .map(({ entry, triage, snapshot, contactHint }) => {
           const authors = parseJsonStringArray(entry.authors_json).slice(0, 5).join(', ');
           const cats = parseJsonStringArray(entry.categories_json).join(', ');
           const arxivUrl = `https://arxiv.org/abs/${encodeURIComponent(entry.arxiv_id)}`;
           const repoUrl = `https://github.com/${encodeURIComponent(entry.repo_owner)}/${encodeURIComponent(entry.repo_name)}/tree/${encodeURIComponent(entry.commit_sha)}${entry.subdir ? `/${entry.subdir}` : ''}`;
+          const tldrBullets = parseFindingsTldr(entry, snapshot);
+          const tldrHtml =
+            tldrBullets.length > 0
+              ? `<div style="margin-top:10px;padding:10px;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;">
+                  <div style="font-size:12px;font-weight:700;color:#92400e;">cLEANsheet Findings TL;DR</div>
+                  <ul style="margin:4px 0 6px 18px;padding:0;font-size:12px;color:#1e293b;line-height:1.45;">
+                    ${tldrBullets.map((b) => `<li>${escapeHtml(b)}</li>`).join('')}
+                  </ul>
+                  <div style="font-size:11px;color:#78350f;font-style:italic;">${escapeHtml(FINDINGS_TLDR_DISCLAIMER)}</div>
+                </div>`
+              : '';
+
+          const profileUrl = contactHint?.profileUrl || `https://github.com/${encodeURIComponent(entry.repo_owner)}`;
+          const contactPartsHtml: string[] = [
+            `<a href="${safeHref(profileUrl)}" style="color:#1d4ed8;">github.com/${escapeHtml(entry.repo_owner)}</a>`,
+          ];
+          if (contactHint?.displayName) contactPartsHtml.push(escapeHtml(contactHint.displayName));
+          if (contactHint?.publicEmail) {
+            contactPartsHtml.push(`Public GitHub email: <code>${escapeHtml(contactHint.publicEmail)}</code>`);
+          }
+          if (contactHint?.company) contactPartsHtml.push(escapeHtml(contactHint.company));
+          if (contactHint?.blog) {
+            const blogUrl = /^https?:\/\//i.test(contactHint.blog) ? contactHint.blog : `https://${contactHint.blog}`;
+            contactPartsHtml.push(`<a href="${safeHref(blogUrl)}" style="color:#1d4ed8;">website</a>`);
+          }
+          const contactHtml = `<div style="margin-top:8px;font-size:12px;color:#475569;"><strong>Public Contact Hint (Operator Only):</strong> ${contactPartsHtml.join(' · ')}</div>`;
+
           const retroBadge =
             entry.is_retroactive_addition === 1
               ? ' <span style="background:#fef3c7;color:#92400e;padding:2px 6px;border-radius:4px;font-size:11px;font-weight:600;">Retroactive v2+</span>'
@@ -225,6 +360,8 @@ export function renderOperatorDigestEmail(options: {
               <a href="${safeHref(entry.permalink_url)}" style="display:inline-block;background:#990000;color:#ffffff;padding:6px 12px;border-radius:6px;text-decoration:none;font-weight:600;">Open cLEANsheet Scorecard →</a>
               ${entry.attestation_url ? ` <a href="${safeHref(entry.attestation_url)}" style="margin-left:8px;color:#475569;">GitHub Actions Run</a>` : ''}
             </div>
+            ${tldrHtml}
+            ${contactHtml}
             ${draftBlock}
           </div>`;
         })

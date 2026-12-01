@@ -292,6 +292,51 @@ function buildGitHubHeaders(token: string | null): Record<string, string> {
   return headers;
 }
 
+export interface PublicGitHubContactHint {
+  profileUrl: string;
+  displayName: string | null;
+  publicEmail: string | null;
+  blog: string | null;
+  company: string | null;
+}
+
+/**
+ * Looks up ONLY self-published public GitHub profile fields (`GET /users/:login`)
+ * for operator convenience in the private digest email. Never scrapes papers or commits,
+ * and never persists contact fields into public `feed_entries` or R2 snapshots.
+ */
+export async function fetchPublicGitHubContactHint(
+  owner: string,
+  env: MonitorEnv,
+  options: { fetchImpl?: typeof fetch } = {},
+): Promise<PublicGitHubContactHint | null> {
+  if (!SAFE_SEGMENT_RE.test(owner)) return null;
+  const fetchFn = options.fetchImpl ?? fetch;
+  try {
+    const token = await resolveReadOnlyGitHubToken(env, fetchFn);
+    const res = await fetchFn(`https://api.github.com/users/${encodeURIComponent(owner)}`, {
+      headers: buildGitHubHeaders(token ?? null),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      html_url?: string;
+      name?: string | null;
+      email?: string | null;
+      blog?: string | null;
+      company?: string | null;
+    };
+    return {
+      profileUrl: data.html_url || `https://github.com/${encodeURIComponent(owner)}`,
+      displayName: data.name?.trim() || null,
+      publicEmail: data.email?.trim() || null,
+      blog: data.blog?.trim() || null,
+      company: data.company?.trim() || null,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function discoverAndVerifyGithubTarget(
   record: ArxivOaiRecord,
   target: ParsedGithubTarget,

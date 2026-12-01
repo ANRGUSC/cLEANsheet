@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildOutreachDraft } from '../../monitor-worker/src/email/drafts';
 import {
   escapeHtml,
+  FINDINGS_TLDR_DISCLAIMER,
   renderOperatorDigestEmail,
   sendOperatorDigest,
   shouldSendDigest,
@@ -114,7 +115,17 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
 
     const items: DigestEntryItem[] = [
       { entry: pureMath, triage: { draft_outreach_kind: 'review_manually', attribution_score: 0.7 } },
-      { entry: eng, triage: { draft_outreach_kind: 'celebrate_verified_gold', attribution_score: 0.95 } },
+      {
+        entry: eng,
+        triage: { draft_outreach_kind: 'celebrate_verified_gold', attribution_score: 0.95 },
+        contactHint: {
+          profileUrl: 'https://github.com/example-lab',
+          displayName: 'Example Lab',
+          publicEmail: 'contact@example.edu',
+          blog: 'https://example.edu',
+          company: 'USC',
+        },
+      },
     ];
 
     const rendered = renderOperatorDigestEmail({
@@ -126,6 +137,12 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     expect(rendered.html).not.toContain('<script>');
     expect(rendered.html).toContain(escapeHtml('Safe Control <script>alert("xss")</script> & Bounds'));
     expect(rendered.html).toContain('Retroactive v2+');
+    expect(rendered.html).toContain('cLEANsheet Findings TL;DR');
+    expect(rendered.html).toContain(escapeHtml(FINDINGS_TLDR_DISCLAIMER));
+    expect(rendered.html).toContain('Public Contact Hint (Operator Only)');
+    expect(rendered.html).toContain('contact@example.edu');
+    expect(rendered.text).toContain(FINDINGS_TLDR_DISCLAIMER);
+    expect(rendered.text).toContain('Public GitHub email: contact@example.edu');
     expect(rendered.html.indexOf('Engineering Algorithmic Proofs')).toBeLessThan(
       rendered.html.indexOf('Pure Math / TCS'),
     );

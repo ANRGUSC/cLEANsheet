@@ -219,6 +219,24 @@ export async function runWorkerStaticAudit(
     record.arxivId,
   );
 
+  const topFindings = report.categories
+    .flatMap((c) =>
+      c.findings
+        .filter((f) => f.severity === 'fail' || f.severity === 'warn')
+        .map((f) => ({
+          categoryId: c.id,
+          severity: f.severity,
+          title: f.message,
+        })),
+    )
+    .sort((a, b) => (a.severity === b.severity ? a.categoryId - b.categoryId : a.severity === 'fail' ? -1 : 1))
+    .slice(0, 4);
+
+  const topActions = report.remediation.slice(0, 3).map((r) => ({
+    priority: r.priority,
+    title: r.title,
+  }));
+
   const staticSummary = {
     tier: report.summary.tier,
     badgeLabel: report.summary.badgeLabel,
@@ -232,6 +250,8 @@ export async function runWorkerStaticAudit(
       status: c.status,
       findingCount: c.findings.length,
     })),
+    topFindings,
+    topActions,
   };
 
   const feedEntry: FeedEntryRow = {
