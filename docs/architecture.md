@@ -1,7 +1,7 @@
 # cLEANsheet — Implementation Architecture
 
 > **Status:** Architectural Design & Implementation Blueprint  
-> **Companion Document:** [Product Description](./product-description.md)  
+> **Companion Docs:** [Product Description](./product-description.md) · [Implementation Plan](./implementation-plan.md) · [Engineering Premortem](./premortem.md) · [arXiv Monitor Proposal](./arxiv-monitor-proposal.md)  
 > **Scope:** v1 Zero-Backend Static Web App (GitHub Pages) + v2 Clean-Room Dynamic CLI & GitHub Action
 
 ---

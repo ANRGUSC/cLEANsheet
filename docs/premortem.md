@@ -1,7 +1,7 @@
 # cLEANsheet — Engineering Premortem & Risk Register
 
 > **Purpose:** Proactive failure-mode analysis conducted prior to Milestone M0, identifying technical, scholarly-trust, UX, and operational risks and locking concrete mitigations directly into the v1/v2 implementation plan.  
-> **Companion Docs:** [Product Description](./product-description.md) · [Implementation Architecture](./architecture.md) · [Implementation Plan](./implementation-plan.md)
+> **Companion Docs:** [Product Description](./product-description.md) · [Implementation Architecture](./architecture.md) · [Implementation Plan](./implementation-plan.md) · [arXiv Monitor Proposal](./arxiv-monitor-proposal.md)
 
 ---
 
