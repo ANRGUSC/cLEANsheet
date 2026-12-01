@@ -266,6 +266,14 @@ export interface RelativeDepHit {
   missingInTree: boolean;
 }
 
+export interface ThirdPartyManifestDep {
+  name: string;
+  url: string;
+  rev?: string;
+  scope?: string;
+  inherited?: boolean;
+}
+
 export interface PackagingSignals {
   hasLeanToolchain: boolean;
   leanToolchainRaw?: string;
@@ -275,6 +283,7 @@ export interface PackagingSignals {
   lakefileKind?: 'toml' | 'lean';
   /** Directory containing the resolved Lake package (`""` if repo root). */
   packageDir?: string;
+  lakeManifestPath?: string;
   declaredLibRoots: string[];
   hasDefaultTarget: boolean;
   hasExternalRequires: boolean;
@@ -283,6 +292,7 @@ export interface PackagingSignals {
   lakeManifestValidJson: boolean;
   lakeManifestHasUnpinnedRev: boolean;
   lakeManifestWaivedZeroDep: boolean;
+  thirdPartyManifestDeps: ThirdPartyManifestDep[];
   escapingOrMissingRelativeDeps: RelativeDepHit[];
   internalRelativeDeps: RelativeDepHit[];
   ciSignals: string[];

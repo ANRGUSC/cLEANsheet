@@ -254,4 +254,65 @@ describe('Scope resolution and deterministic scanners', () => {
     expect(sig.metaprog.highRiskMetaprogHits.map((h) => h.line)).toEqual([5]);
     expect(sig.metaprog.benignNotationHits.map((h) => h.line)).toEqual([6]);
   });
+
+  it('flags non-leanprover / non-leanprover-community third-party Git dependencies in lake-manifest.json', () => {
+    const revA = 'a'.repeat(40);
+    const revB = 'b'.repeat(40);
+    const revC = 'c'.repeat(40);
+    const revD = 'd'.repeat(40);
+    const snap = makeSnapshot({
+      'lean-toolchain': 'leanprover/lean4:v4.14.0\n',
+      'lakefile.toml': 'name = "deps"\ndefaultTargets = ["Deps"]\n[[lean_lib]]\nname = "Deps"\n',
+      'lake-manifest.json': JSON.stringify({
+        packages: [
+          {
+            type: 'git',
+            name: 'mathlib',
+            url: 'https://github.com/leanprover-community/mathlib4.git',
+            rev: revA,
+          },
+          {
+            type: 'git',
+            name: 'Cli',
+            url: 'git@github.com:leanprover/lean4-cli.git',
+            rev: revB,
+          },
+          {
+            type: 'git',
+            name: 'custom_solver',
+            url: 'https://github.com/some-lab/custom-solver-lean',
+            rev: revC,
+            inherited: false,
+          },
+          {
+            type: 'git',
+            name: 'internal_mirror',
+            url: 'https://gitlab.example.edu/group/lean-helpers',
+            rev: revD,
+            inherited: true,
+          },
+        ],
+      }),
+      'Deps/Main.lean': 'theorem ok : True := trivial\n#print axioms ok\n',
+    });
+
+    const ws = resolveScopedWorkspace(snap);
+    const sig = extractAllSignals(snap, ws);
+    expect(sig.packaging.thirdPartyManifestDeps).toEqual([
+      {
+        name: 'custom_solver',
+        url: 'https://github.com/some-lab/custom-solver-lean',
+        rev: revC,
+        scope: undefined,
+        inherited: false,
+      },
+      {
+        name: 'internal_mirror',
+        url: 'https://gitlab.example.edu/group/lean-helpers',
+        rev: revD,
+        scope: undefined,
+        inherited: true,
+      },
+    ]);
+  });
 });

@@ -74,6 +74,44 @@ describe('Archetypal Lean 4 repository golden fixtures', () => {
     expect(report.categories[1]!.status).toBe('Pass');
   });
 
+  it('2b. Gold repo with third-party lake-manifest.json Git dep surfaces informational Category 3 note without blocking Gold', () => {
+    const report = analyzeSnapshot(
+      snap({
+        'lean-toolchain': 'leanprover/lean4:v4.14.0\n',
+        'lakefile.toml': 'name = "ctrl"\ndefaultTargets = ["Ctrl"]\n[[lean_lib]]\nname = "Ctrl"\n',
+        'lake-manifest.json': JSON.stringify({
+          packages: [
+            {
+              type: 'git',
+              name: 'mathlib',
+              url: 'https://github.com/leanprover-community/mathlib4',
+              rev: SHA_B,
+            },
+            {
+              type: 'git',
+              name: 'scilean',
+              url: 'https://github.com/lecopivo/SciLean',
+              rev: SHA_B,
+            },
+          ],
+        }),
+        '.github/workflows/ci.yml': 'run: lake build\n',
+        'Ctrl/Main.lean': 'import Mathlib\ntheorem stable : True := trivial\n#print axioms stable\n',
+      }),
+      FIXED_TIME,
+    );
+
+    expect(report.summary.tier).toBe('Gold');
+    const cat3 = report.categories[2]!;
+    expect(cat3.status).toBe('Pass');
+    expect(cat3.metrics['thirdPartyDepCount']).toBe(1);
+    const finding = cat3.findings.find((f) => f.ruleId === 'third_party_manifest_deps');
+    expect(finding?.severity).toBe('info');
+    expect(finding?.message).toContain('scilean');
+    expect(finding?.message).toContain('https://github.com/lecopivo/SciLean');
+    expect(finding?.path).toBe('lake-manifest.json');
+  });
+
   it('3. Silver P1 bloated repo (>20k LoC, clean proofs, no audit evidence) -> Static Silver + Mode #10 warn', () => {
     const bigProof = [
       'import Mathlib',

@@ -389,6 +389,24 @@ export function evaluateRubric(
     });
   }
 
+  if (packaging.thirdPartyManifestDeps.length > 0) {
+    const shown = packaging.thirdPartyManifestDeps.slice(0, 6).map((d) => {
+      const shortRev = d.rev && d.rev.length >= 7 ? `@${d.rev.slice(0, 7)}` : '';
+      return `\`${d.name}\` (${d.url}${shortRev})`;
+    });
+    const extraCount = packaging.thirdPartyManifestDeps.length - shown.length;
+    const moreSuffix = extraCount > 0 ? ` (+${extraCount} more)` : '';
+    cat3Findings.push({
+      ruleId: 'third_party_manifest_deps',
+      severity: 'info',
+      message: `Non-Mathlib / non-\`leanprover-community\` third-party Git dependencies in \`lake-manifest.json\` (${packaging.thirdPartyManifestDeps.length}): ${shown.join(', ')}${moreSuffix}. Review imported packages for unaudited axioms or definitions.`,
+      path: packaging.lakeManifestPath,
+      githubUrl: packaging.lakeManifestPath
+        ? buildGithubBlobUrl(snapshot, packaging.lakeManifestPath)
+        : undefined,
+    });
+  }
+
   if (!packaging.hasCiBuild) {
     cat3Findings.push({
       ruleId: 'missing_ci_build',
@@ -410,6 +428,7 @@ export function evaluateRubric(
       hasDefaultTarget: packaging.hasDefaultTarget,
       hasLakeManifest: packaging.hasLakeManifest,
       lakeManifestWaivedZeroDep: packaging.lakeManifestWaivedZeroDep,
+      thirdPartyDepCount: packaging.thirdPartyManifestDeps.length,
       escapingRelativeDepCount: packaging.escapingOrMissingRelativeDeps.length,
       hasCiBuild: packaging.hasCiBuild,
       ciSignalCount: packaging.ciSignals.length,

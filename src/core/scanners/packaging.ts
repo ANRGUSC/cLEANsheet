@@ -1,7 +1,13 @@
 import { parse as parseToml } from 'smol-toml';
 import { buildLineIndex, offsetToLine, stripLeanComments } from '../lexer/lean';
 import { dirnamePosix, normalizePosixPath } from '../scope';
-import type { PackagingSignals, RelativeDepHit, RepoSnapshot, ScopedWorkspace } from '../types';
+import type {
+  PackagingSignals,
+  RelativeDepHit,
+  RepoSnapshot,
+  ScopedWorkspace,
+  ThirdPartyManifestDep,
+} from '../types';
 
 /**
  * Matches official pinned Lean 4 release toolchains (from survey sandbox/run_sandbox_audit.py).
@@ -271,6 +277,37 @@ function parseLakefileLean(
   };
 }
 
+const OFFICIAL_LEAN_GITHUB_ORGS = new Set(['leanprover', 'leanprover-community']);
+
+/**
+ * Checks whether a `lake-manifest.json` Git dependency belongs to the official
+ * Lean 4 / Mathlib ecosystem (`github.com/leanprover/*` or `github.com/leanprover-community/*`).
+ */
+export function isOfficialLeanEcosystemGitDep(url?: string, scope?: string): boolean {
+  const trimmedUrl = url?.trim() ?? '';
+  if (trimmedUrl) {
+    const httpsMatch = /^https?:\/\/([^/]+)\/([^/]+)\//i.exec(trimmedUrl);
+    if (httpsMatch) {
+      const host = httpsMatch[1]!.toLowerCase();
+      const org = httpsMatch[2]!.toLowerCase();
+      return host === 'github.com' && OFFICIAL_LEAN_GITHUB_ORGS.has(org);
+    }
+    const sshMatch = /^(?:ssh:\/\/)?git@([^:/]+)[:/]([^/]+)\//i.exec(trimmedUrl);
+    if (sshMatch) {
+      const host = sshMatch[1]!.toLowerCase();
+      const org = sshMatch[2]!.toLowerCase();
+      return host === 'github.com' && OFFICIAL_LEAN_GITHUB_ORGS.has(org);
+    }
+    return false;
+  }
+
+  const trimmedScope = scope?.trim().toLowerCase() ?? '';
+  if (trimmedScope) {
+    return OFFICIAL_LEAN_GITHUB_ORGS.has(trimmedScope);
+  }
+  return true;
+}
+
 /**
  * Extracts Category 3 (Build Reproducibility & Packaging) signals from
  * `lean-toolchain`, `lakefile.*`, `lake-manifest.json`, and CI workflows.
@@ -332,6 +369,7 @@ export function scanPackaging(
   const hasLakeManifest = Boolean(workspace.lakeManifestPath);
   let lakeManifestValidJson = false;
   let lakeManifestHasUnpinnedRev = false;
+  const thirdPartyManifestDeps: ThirdPartyManifestDep[] = [];
 
   if (workspace.lakeManifestPath && snapshot.files[workspace.lakeManifestPath] !== undefined) {
     try {
@@ -345,7 +383,8 @@ export function scanPackaging(
         for (const pkg of pkgs) {
           if (!pkg || typeof pkg !== 'object') continue;
           const obj = pkg as Record<string, unknown>;
-          const pkgName = typeof obj['name'] === 'string' ? obj['name'].trim().toLowerCase() : '';
+          const rawName = typeof obj['name'] === 'string' ? obj['name'].trim() : '';
+          const pkgName = rawName.toLowerCase();
           if (pkgName === 'mathlib') {
             hasMathlibDep = true;
           }
@@ -356,8 +395,21 @@ export function scanPackaging(
             );
           } else if (pkgType === 'git') {
             const rev = obj['rev'];
-            if (typeof rev !== 'string' || !/^[0-9a-f]{40}$/i.test(rev.trim())) {
+            const revStr = typeof rev === 'string' ? rev.trim() : undefined;
+            if (!revStr || !/^[0-9a-f]{40}$/i.test(revStr)) {
               lakeManifestHasUnpinnedRev = true;
+            }
+            const url = typeof obj['url'] === 'string' ? obj['url'].trim() : '';
+            const scope = typeof obj['scope'] === 'string' ? obj['scope'].trim() : undefined;
+            const inherited = typeof obj['inherited'] === 'boolean' ? obj['inherited'] : undefined;
+            if (!isOfficialLeanEcosystemGitDep(url, scope)) {
+              thirdPartyManifestDeps.push({
+                name: rawName || url || 'unknown',
+                url: url || (scope ? `scope:${scope}` : 'unknown'),
+                rev: revStr,
+                scope: scope || undefined,
+                inherited,
+              });
             }
           }
         }
@@ -366,6 +418,7 @@ export function scanPackaging(
       lakeManifestValidJson = false;
     }
   }
+  thirdPartyManifestDeps.sort((a, b) => a.name.localeCompare(b.name));
 
   // Locked-in decision: waive missing lake-manifest.json for zero-dependency Lean 4 Core repos
   const lakeManifestWaivedZeroDep =
@@ -451,6 +504,7 @@ export function scanPackaging(
     hasLakefile,
     lakefileKind,
     packageDir: packageDir || undefined,
+    lakeManifestPath: workspace.lakeManifestPath,
     declaredLibRoots,
     hasDefaultTarget,
     hasExternalRequires,
@@ -459,6 +513,7 @@ export function scanPackaging(
     lakeManifestValidJson,
     lakeManifestHasUnpinnedRev,
     lakeManifestWaivedZeroDep,
+    thirdPartyManifestDeps,
     escapingOrMissingRelativeDeps,
     internalRelativeDeps,
     ciSignals,
