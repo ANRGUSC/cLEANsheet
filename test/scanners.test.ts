@@ -232,4 +232,26 @@ describe('Scope resolution and deterministic scanners', () => {
     expect(sig.provenance.hasAiDisclosureInReadme).toBe(true);
     expect(sig.provenance.readmeDisclosesAxioms).toBe(true);
   });
+
+  it('captures Category 2 @[extern], attribute [csimp], run_cmd, and global fixity hits with exact line numbers', () => {
+    const snap = makeSnapshot({
+      'lean-toolchain': 'leanprover/lean4:v4.14.0\n',
+      'lakefile.toml': 'name = "meta"\n[[lean_lib]]\nname = "Meta"\n',
+      'Meta/Main.lean': [
+        '@[extern "c_impl"]',
+        'opaque cImpl : Nat → Nat',
+        'attribute [csimp] cImpl',
+        'run_cmd pure ()',
+        'infixl:65 " ⊕ " => Nat.add',
+        'local infixl:65 " ⊗ " => Nat.mul',
+      ].join('\n'),
+    });
+
+    const ws = resolveScopedWorkspace(snap);
+    const sig = extractAllSignals(snap, ws);
+    expect(sig.metaprog.unsafeHits.map((h) => h.line)).toEqual([1, 3]);
+    expect(sig.metaprog.evalHits.map((h) => h.line)).toEqual([4]);
+    expect(sig.metaprog.highRiskMetaprogHits.map((h) => h.line)).toEqual([5]);
+    expect(sig.metaprog.benignNotationHits.map((h) => h.line)).toEqual([6]);
+  });
 });

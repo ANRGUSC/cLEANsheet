@@ -95,7 +95,7 @@ export function buildRemediationPlan(
       id: 'remove-unsafe',
       priority: 'P0',
       categoryId: 2,
-      title: 'Remove `unsafe` and `@[implemented_by]` from proof modules',
+      title: 'Remove `unsafe`, `@[implemented_by]`, `@[extern]`, and `@[csimp]` from proof modules',
       summary:
         'Keep proof modules strictly inside the safe Lean 4 kernel fragment (Survey Modes #5 & #7).',
       affectedLocations: collectAffected(categories, ['unsafe_in_proof_module']),

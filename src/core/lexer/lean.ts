@@ -231,15 +231,16 @@ export const LEAN_CODE_PATTERNS = {
   native_decide: () =>
     /\bnative_decide\b|(?<![A-Za-z0-9_`])(?:Lean\.ofReduceBool|ofReduceNat|Lean\.trustCompiler)(?![A-Za-z0-9_])/g,
   unsafe_or_impl_by: () =>
-    /^[ \t]*(?:(?:public|private|protected|meta)[ \t]+)*unsafe[ \t]+|@\[[^\]]*implemented_by\b/gm,
-  eval_cmd: () => /^[ \t]*#eval\b/gm,
+    /^[ \t]*(?:(?:public|private|protected|meta)[ \t]+)*unsafe[ \t]+|(?:@|^[ \t]*(?:(?:local|scoped)[ \t]+)*attribute[ \t]+)\[[^\]]*\b(?:implemented_by|extern|csimp)\b[^\]]*\]/gm,
+  eval_cmd: () => /^[ \t]*(?:#eval|run_cmd)\b/gm,
   print_axioms: () => /#print[ \t]+axioms\b/g,
   collect_axioms: () => /\bLean\.collectAxioms\b|\bcollectAxioms\b/g,
   metaprog_override: () =>
-    /^[ \t]*(?:(?:public|private|protected|local|scoped)[ \t]+)*(?:notation|macro|macro_rules|elab|syntax)\b/gm,
-  benign_notation: () => /^[ \t]*(?:(?:local|scoped)[ \t]+)notation\b/gm,
+    /^[ \t]*(?:(?:public|private|protected|local|scoped)[ \t]+)*(?:(?:notation|macro|macro_rules|elab|syntax)\b|(?:infix[lr]?|prefix|postfix)(?::[A-Za-z0-9_]+|[ \t]+(?:\([^)]*\)[ \t]+)*=>))/gm,
+  benign_notation: () =>
+    /^[ \t]*(?:(?:local|scoped)[ \t]+)(?:notation\b|(?:infix[lr]?|prefix|postfix)(?::[A-Za-z0-9_]+|[ \t]+(?:\([^)]*\)[ \t]+)*=>))/gm,
   high_risk_metaprog: () =>
-    /^[ \t]*(?:(?:public|private|protected|local|scoped)[ \t]+)*(?:macro|macro_rules|elab|syntax)\b|^[ \t]*(?:(?:public|private|protected)[ \t]+)*notation\b/gm,
+    /^[ \t]*(?:(?:public|private|protected|local|scoped)[ \t]+)*(?:macro|macro_rules|elab|syntax)\b|^[ \t]*(?:(?:public|private|protected)[ \t]+)*(?:notation\b|(?:infix[lr]?|prefix|postfix)(?::[A-Za-z0-9_]+|[ \t]+(?:\([^)]*\)[ \t]+)*=>))/gm,
   blueprint_attr: () => /@\[[^\]]*blueprint\b/g,
   theorem_decl: () =>
     /^[ \t]*(?:(?:public|private|protected|meta)[ \t]+)*(?:theorem|lemma)[ \t]+/gm,

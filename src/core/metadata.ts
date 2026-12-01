@@ -1,7 +1,7 @@
 export const TOOL_META = {
   name: 'cLEANsheet',
   tagline: 'Deterministic, zero-LLM auditor for Lean 4 GitHub repositories',
-  version: '2.5.1',
+  version: '2.5.2',
   schemaVersion: 'cleansheet-report.v1' as const,
   dynamicSchemaVersion: 'cleansheet-dynamic.v2' as const,
   rubricVersion: '1.0.0' as const,
@@ -64,7 +64,7 @@ export const GRADING_CATEGORIES = [
     key: 'metaprogramming_spec',
     title: 'Metaprogramming & Spec Integrity',
     surveyModes: 'Layer B — Modes #5 & #7',
-    summary: 'Flags unsafe, implemented_by, compile-time #eval, macro/elab overrides, and P4 spec locks.',
+    summary: 'Flags unsafe, implemented_by/extern/csimp, compile-time #eval/run_cmd, macro/elab/fixity overrides, and P4 spec locks.',
   },
   {
     id: 3,

@@ -229,7 +229,7 @@ export function evaluateRubric(
         snapshot,
         'unsafe_in_proof_module',
         'fail',
-        '`unsafe` or `@[implemented_by]` bypass in proof module.',
+        '`unsafe`, `@[implemented_by]`, `@[extern]`, or `@[csimp]` bypass in proof module.',
         h,
       ),
     );
@@ -240,7 +240,7 @@ export function evaluateRubric(
         snapshot,
         'unsafe_in_non_library',
         'warn',
-        '`unsafe` or `@[implemented_by]` inside non-library path.',
+        '`unsafe`, `@[implemented_by]`, `@[extern]`, or `@[csimp]` inside non-library path.',
         h,
       ),
     );
@@ -251,7 +251,7 @@ export function evaluateRubric(
         snapshot,
         'eval_in_proof_module',
         'warn',
-        'Compile-time `#eval` command in proof module.',
+        'Compile-time `#eval` / `run_cmd` command in proof module.',
         h,
       ),
     );
@@ -263,7 +263,7 @@ export function evaluateRubric(
           snapshot,
           'high_risk_metaprog_override',
           'warn',
-          'Custom `macro`/`macro_rules`/`elab`/`syntax`/global `notation` override without pinned spec separation.',
+          'Custom `macro`/`macro_rules`/`elab`/`syntax`/global `notation` or fixity (`infix`/`prefix`/`postfix`) override without pinned spec separation.',
           h,
         ),
       );
@@ -273,7 +273,7 @@ export function evaluateRubric(
     cat2Findings.push({
       ruleId: 'benign_local_notation',
       severity: 'info',
-      message: `Detected ${metaprog.benignNotationHits.length} benign \`local\`/\`scoped notation\` declaration(s) (informational; does not block Gold).`,
+      message: `Detected ${metaprog.benignNotationHits.length} benign \`local\`/\`scoped\` notation/fixity declaration(s) (informational; does not block Gold).`,
       path: metaprog.benignNotationHits[0]?.path,
       line: metaprog.benignNotationHits[0]?.line,
       githubUrl: metaprog.benignNotationHits[0]

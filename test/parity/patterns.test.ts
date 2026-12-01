@@ -175,6 +175,35 @@ describe('Lean 4 comment stripping and scanner parity (lean-engineering-study)',
     expect(offsetToLine(starts, m!.index)).toBe(5);
     expect(extractLineSnippet(code.split('\n'), 5)).toBe('elab "my_tac" : tactic => pure ()');
   });
+
+  it('flags @[extern], @[csimp], attribute [...] blocks, run_cmd, and global fixity while ignoring local fixity and field names', () => {
+    const code = [
+      '@[extern "c_fast_add"]',
+      'opaque fastAdd : Nat → Nat → Nat',
+      '@[csimp] theorem add_eq_fast : Nat.add = fastAdd := sorry',
+      'attribute [implemented_by fastAdd] Nat.add',
+      'attribute [local csimp] add_eq_fast',
+      'attribute [simp, inline] Nat.add',
+      'run_cmd Lean.logInfo "meta"',
+      'infixl:65 " ⊕ " => fastAdd',
+      'infix " ~ " => Eq',
+      'prefix:75 "‖" => id',
+      'postfix:arg "!" => Nat.succ',
+      'local infixr:60 " ⊗ " => Nat.mul',
+      'scoped prefix:max "¬¬" => Not',
+      'structure Config where',
+      '  prefix : String',
+      '  postfix : String',
+      '  extern_flag : Bool',
+    ].join('\n');
+
+    const counts = scanLeanSource(code);
+    expect(counts.unsafe_or_impl_by).toBe(4);
+    expect(counts.eval_cmd).toBe(1);
+    expect(counts.high_risk_metaprog).toBe(4);
+    expect(counts.benign_notation).toBe(2);
+    expect(counts.metaprog_override).toBe(6);
+  });
 });
 
 describe('LaTeX scanner parity (lean-engineering-study)', () => {
