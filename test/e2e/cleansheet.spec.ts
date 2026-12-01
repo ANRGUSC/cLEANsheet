@@ -115,6 +115,15 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
     await page.locator('#help-modal-close-btn').click();
     await expect(page.locator('#cleansheet-help-modal')).toHaveCount(0);
 
+    // Branded SVG & PNG favicons are declared and served cleanly under /cLEANsheet/
+    const svgIconHref = await page
+      .locator('link[rel="icon"][type="image/svg+xml"]')
+      .getAttribute('href');
+    expect(svgIconHref).toContain('favicon.svg');
+    const iconResp = await page.request.get(new URL(svgIconHref!, page.url()).toString());
+    expect(iconResp.status()).toBe(200);
+    expect(await iconResp.text()).toContain('<svg');
+
     expect(net.unauthorizedExternalCalls).toEqual([]);
     expect(net.githubApiCalls).toEqual([]);
     expect(errors).toEqual([]);

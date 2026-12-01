@@ -1,9 +1,9 @@
 # cLEANsheet — Implementation Plan
 
-> **Status:** `v2.5.3` Live in Production — M0–M5 Complete + Unified 2-Step Certification Stepper, Streamlined Step 2 Runner & Post-Run Collapse, In-Place Guide/Limitations Modal, Expandable Step 2 Pass/Warn/Fail Checklist, Strict Default-Target Verification (`verifierVersion 2.1.0`), Companion Doc Provenance, Expanded Category 2 Escape-Hatch Detection & Third-Party Manifest Transparency  
+> **Status:** `v2.5.4` Live in Production — M0–M5 Complete + Unified 2-Step Certification Stepper, Streamlined Step 2 Runner & Post-Run Collapse, In-Place Guide/Limitations Modal, Expandable Step 2 Pass/Warn/Fail Checklist, Strict Default-Target Verification (`verifierVersion 2.1.0`), Companion Doc Provenance, Expanded Category 2 Escape-Hatch Detection, Third-Party Manifest Transparency & Branded Favicon  
 > **Companion Docs:** [Product Description](./product-description.md) · [Implementation Architecture](./architecture.md) · [Engineering Premortem](./premortem.md)  
 > **Reference Study Repo:** [`ANRGUSC/lean-engineering-study`](https://github.com/ANRGUSC/lean-engineering-study)  
-> **Live Deployment (`v2.5.3`):** `https://anrgusc.github.io/cLEANsheet/` · **Edge Worker:** `https://cleansheet-worker.northernlightssoftware.workers.dev`
+> **Live Deployment (`v2.5.4`):** `https://anrgusc.github.io/cLEANsheet/` · **Edge Worker:** `https://cleansheet-worker.northernlightssoftware.workers.dev`
 
 ### Milestone Progress
 
