@@ -1,0 +1,274 @@
+import {
+  buildDynamicCacheKey,
+  COMPACT_AUDIT_CEILING_LOC,
+  evaluateStaticPreGate,
+  type DynamicAttestationV2,
+  type ScorecardReportV1,
+} from '../../../src/core';
+import { resolveDispatchGitHubToken } from '../../../cloudflare-worker/src/github-app';
+import type { WorkerKvStore } from '../../../cloudflare-worker/src/verify';
+import { MONITOR_USER_AGENT } from '../arxiv/oai';
+import {
+  DEFAULT_BOT_MAX_OWNED_LOC,
+  parsePositiveInt,
+  type DynamicMonitorStatus,
+  type FeedEntryRow,
+  type MonitorD1Database,
+  type MonitorEnv,
+  type MonitorR2Bucket,
+  type SnapshotV1,
+} from '../types';
+
+const PENDING_TTL_SECONDS = 25 * 60;
+
+export interface CachedVerifyRecord {
+  status: 'cached';
+  cachedAt: string;
+  attestation: DynamicAttestationV2;
+}
+
+export interface PendingVerifyRecord {
+  status: 'queued' | 'failed';
+  phase?: string;
+  phaseMessage?: string;
+  actionsUrl?: string;
+  error?: string;
+  dispatchedAt?: string;
+}
+
+export interface DispatchDecision {
+  status: DynamicMonitorStatus;
+  dispatched: boolean;
+  cacheHit: boolean;
+  forceBypassPregate: boolean;
+  attestation?: DynamicAttestationV2;
+  reason?: string;
+}
+
+export function deriveDynamicMonitorStatus(att: DynamicAttestationV2): DynamicMonitorStatus {
+  if (att.buildPassed && att.axiomClean) return 'verified_gold';
+  if (att.buildPassed && !att.axiomClean) return 'axiom_failed';
+  return 'build_failed';
+}
+
+export async function lookupSharedVerifyCache(
+  kv: WorkerKvStore | undefined,
+  owner: string,
+  repo: string,
+  commitSha: string,
+  subdir: string,
+): Promise<CachedVerifyRecord | null> {
+  if (!kv) return null;
+  const key = buildDynamicCacheKey(owner, repo, commitSha, subdir);
+  const raw = await kv.get(`result:${key}`);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as CachedVerifyRecord;
+    if (parsed && parsed.status === 'cached' && parsed.attestation) {
+      return parsed;
+    }
+  } catch {
+    // Ignore malformed cache entry
+  }
+  return null;
+}
+
+/**
+ * Evaluates the bot static pre-gate (up to `BOT_MAX_OWNED_LOC`, default 50,000 LoC),
+ * checks the shared `VERIFY_CACHE` KV for existing attestations, and dispatches
+ * `ANRGUSC/cLEANsheet/.github/workflows/verify.yml` via the `ANRGUSC` GitHub App.
+ */
+export async function evaluateAndDispatchCleanRoom(
+  entry: Pick<FeedEntryRow, 'id' | 'repo_owner' | 'repo_name' | 'commit_sha' | 'subdir' | 'snapshot_r2_key'>,
+  staticReport: ScorecardReportV1,
+  env: MonitorEnv,
+  options: {
+    fetchImpl?: typeof fetch;
+    dryRun?: boolean;
+    remainingBotQuota?: number;
+    now?: Date;
+  } = {},
+): Promise<DispatchDecision> {
+  const maxOwnedLoc = parsePositiveInt(env.BOT_MAX_OWNED_LOC, DEFAULT_BOT_MAX_OWNED_LOC);
+  const preGate = evaluateStaticPreGate(staticReport, { maxOwnedLoc });
+
+  if (!preGate.eligible) {
+    const onlyOverCap = preGate.exceedsCompactCeiling && preGate.reasons.length === 1;
+    return {
+      status: onlyOverCap ? 'static_only_over_cap' : 'skipped_pregate',
+      dispatched: false,
+      cacheHit: false,
+      forceBypassPregate: false,
+      reason: preGate.reasons.join(' '),
+    };
+  }
+
+  // 1. Check shared VERIFY_CACHE KV before spending any runner minutes
+  const cached = await lookupSharedVerifyCache(
+    env.VERIFY_CACHE,
+    entry.repo_owner,
+    entry.repo_name,
+    entry.commit_sha,
+    entry.subdir,
+  );
+  if (cached) {
+    return {
+      status: deriveDynamicMonitorStatus(cached.attestation),
+      dispatched: false,
+      cacheHit: true,
+      forceBypassPregate: false,
+      attestation: cached.attestation,
+    };
+  }
+
+  if (options.dryRun) {
+    return {
+      status: 'skipped_pregate',
+      dispatched: false,
+      cacheHit: false,
+      forceBypassPregate: staticReport.summary.ownedLoc > COMPACT_AUDIT_CEILING_LOC,
+      reason: 'Dry-run mode: clean-room workflow dispatch skipped.',
+    };
+  }
+
+  if (options.remainingBotQuota !== undefined && options.remainingBotQuota <= 0) {
+    return {
+      status: 'skipped_pregate',
+      dispatched: false,
+      cacheHit: false,
+      forceBypassPregate: false,
+      reason: 'Bot daily clean-room dispatch quota reached.',
+    };
+  }
+
+  const fetchFn = options.fetchImpl ?? fetch;
+  const token = await resolveDispatchGitHubToken(env, fetchFn);
+  if (!token) {
+    return {
+      status: 'runner_failed',
+      dispatched: false,
+      cacheHit: false,
+      forceBypassPregate: false,
+      reason: 'Missing GitHub App dispatch credentials in monitor-worker environment.',
+    };
+  }
+
+  const dispatchRepo = env.VERIFY_DISPATCH_REPO?.trim() || 'ANRGUSC/cLEANsheet';
+  const workflowRef = env.VERIFY_WORKFLOW_REF?.trim() || 'main';
+  const forceBypassPregate = staticReport.summary.ownedLoc > COMPACT_AUDIT_CEILING_LOC;
+
+  const dispatchUrl = `https://api.github.com/repos/${dispatchRepo}/actions/workflows/verify.yml/dispatches`;
+  const res = await fetchFn(dispatchUrl, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      'User-Agent': MONITOR_USER_AGENT,
+      'X-GitHub-Api-Version': '2022-11-28',
+    },
+    body: JSON.stringify({
+      ref: workflowRef,
+      inputs: {
+        target_repo: `${entry.repo_owner}/${entry.repo_name}`,
+        commit_sha: entry.commit_sha,
+        subdir: entry.subdir,
+        run_comparator: 'false',
+        force_bypass_pregate: forceBypassPregate ? 'true' : 'false',
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    return {
+      status: 'runner_failed',
+      dispatched: false,
+      cacheHit: false,
+      forceBypassPregate,
+      reason: `GitHub workflow dispatch failed (HTTP ${res.status}): ${errText.slice(0, 200)}`,
+    };
+  }
+
+  // Record pending state in shared VERIFY_CACHE so interactive web visitors see live status
+  if (env.VERIFY_CACHE) {
+    const cacheKey = buildDynamicCacheKey(
+      entry.repo_owner,
+      entry.repo_name,
+      entry.commit_sha,
+      entry.subdir,
+    );
+    const nowIso = (options.now ?? new Date()).toISOString().replace(/\.\d{3}Z$/, 'Z');
+    await env.VERIFY_CACHE.put(
+      `pending:${cacheKey}`,
+      JSON.stringify({
+        status: 'queued',
+        phase: 'queued',
+        phaseMessage: 'Queued by cLEANsheet arXiv Monitor…',
+        phaseUpdatedAt: nowIso,
+        dispatchedAt: nowIso,
+      }),
+      { expirationTtl: PENDING_TTL_SECONDS },
+    );
+  }
+
+  return {
+    status: 'queued',
+    dispatched: true,
+    cacheHit: false,
+    forceBypassPregate,
+  };
+}
+
+export async function applyDynamicDecisionToStore(
+  db: MonitorD1Database | undefined,
+  bucket: MonitorR2Bucket | undefined,
+  entryId: string,
+  snapshotR2Key: string,
+  decision: DispatchDecision,
+): Promise<void> {
+  const att = decision.attestation;
+  if (db) {
+    await db
+      .prepare(
+        `UPDATE feed_entries
+         SET dynamic_status = ?,
+             dynamic_verifier_version = ?,
+             checked_theorems = ?,
+             axiom_clean = ?,
+             attestation_url = ?
+         WHERE id = ?`,
+      )
+      .bind(
+        decision.status,
+        att?.verifierVersion ?? null,
+        att ? att.checkedTheorems : null,
+        att ? (att.axiomClean ? 1 : 0) : null,
+        att?.checkRunUrl ?? att?.attestationUrl ?? null,
+        entryId,
+      )
+      .run();
+
+    if (decision.reason) {
+      await db
+        .prepare('UPDATE operator_triage SET debug_notes = ? WHERE entry_id = ?')
+        .bind(decision.reason, entryId)
+        .run();
+    }
+  }
+
+  if (bucket && att) {
+    const obj = await bucket.get(snapshotR2Key);
+    if (obj) {
+      try {
+        const snap = await obj.json<SnapshotV1>();
+        snap.dynamicAttestation = att;
+        await bucket.put(snapshotR2Key, JSON.stringify(snap, null, 2), {
+          httpMetadata: { contentType: 'application/json; charset=utf-8' },
+        });
+      } catch {
+        // Non-fatal: keep static snapshot intact
+      }
+    }
+  }
+}
