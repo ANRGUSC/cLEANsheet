@@ -155,23 +155,40 @@ export async function classifyRole4Way(
 
     // Default: Gemini generateContent REST API
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const res = await fetchFn(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: ROLE_RUBRIC_SYSTEM_PROMPT }] },
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0,
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingBudget: 0 },
-        },
-      }),
-      signal: controller.signal,
-    });
+    const makeGeminiReq = (withThinkingBudget: boolean) =>
+      fetchFn(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: ROLE_RUBRIC_SYSTEM_PROMPT }] },
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: withThinkingBudget
+            ? {
+                temperature: 0,
+                responseMimeType: 'application/json',
+                thinkingConfig: { thinkingBudget: 0 },
+              }
+            : {
+                temperature: 0,
+                responseMimeType: 'application/json',
+              },
+        }),
+        signal: controller.signal,
+      });
+
+    let res = await makeGeminiReq(true);
+    if (res.status === 400) {
+      res = await makeGeminiReq(false);
+    }
     if (!res.ok) {
-      console.warn(`[role-tagger] Gemini HTTP ${res.status}`);
-      return { label: 'unclassified', confidence: null, model: null };
+      const errSnippet = (await res.text().catch(() => '')).slice(0, 140);
+      console.warn(`[role-tagger] Gemini HTTP ${res.status}: ${errSnippet}`);
+      return {
+        label: 'unclassified',
+        confidence: null,
+        model: null,
+        rationale: `role-tagger HTTP ${res.status}`,
+      };
     }
 
     const data = (await res.json()) as {
@@ -179,8 +196,10 @@ export async function classifyRole4Way(
     };
     const text = data.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
     return parseRoleTagJson(text, model);
-  } catch {
-    return { label: 'unclassified', confidence: null, model: null };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(`[role-tagger] error: ${msg}`);
+    return { label: 'unclassified', confidence: null, model: null, rationale: `role-tagger error: ${msg.slice(0, 100)}` };
   } finally {
     clearTimeout(timer);
   }

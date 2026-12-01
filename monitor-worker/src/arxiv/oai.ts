@@ -36,6 +36,7 @@ export interface OaiHarvestOptions {
   untilDate?: string;
   fetchImpl?: typeof fetch;
   sleepImpl?: (ms: number) => Promise<void>;
+  runStep?: <T>(name: string, fn: () => Promise<T>) => Promise<T>;
   minDelayMs?: number;
   maxPagesPerCategory?: number;
 }
@@ -280,6 +281,7 @@ export async function fetchOaiPageWithRetry(
  */
 export async function harvestOaiWindow(options: OaiHarvestOptions): Promise<OaiHarvestResult> {
   const sleepFn = options.sleepImpl ?? defaultSleep;
+  const runStep = options.runStep ?? (async <T>(_name: string, fn: () => Promise<T>) => fn());
   const minDelayMs = options.minDelayMs ?? 4000;
   const maxPagesPerCategory = options.maxPagesPerCategory ?? 20;
   const targetSet = new Set(options.categories);
@@ -305,13 +307,15 @@ export async function harvestOaiWindow(options: OaiHarvestOptions): Promise<OaiH
           : { set: oaiSet, fromDate: options.fromDate, untilDate: options.untilDate },
       );
 
-      const xml = await fetchOaiPageWithRetry(url, {
-        fetchImpl: options.fetchImpl,
-        sleepImpl: sleepFn,
+      const safeCat = cat.replace(/[^A-Za-z0-9_-]/g, '_');
+      const parsed = await runStep(`oai-${safeCat}-p${page + 1}`, async () => {
+        const xml = await fetchOaiPageWithRetry(url, {
+          fetchImpl: options.fetchImpl,
+          sleepImpl: sleepFn,
+        });
+        return parseOaiArxivRawXml(xml, targetSet, cat);
       });
       pagesFetched += 1;
-
-      const parsed = parseOaiArxivRawXml(xml, targetSet, cat);
       if (parsed.errorCode) {
         if (parsed.errorCode === 'noRecordsMatch') {
           break;

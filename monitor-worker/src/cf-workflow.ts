@@ -21,6 +21,7 @@ export class DailyArxivMonitorWorkflow extends WorkflowEntrypoint<MonitorEnv, Mo
 
     return await runDailyMonitorPipeline(this.env, params, {
       runId: event.instanceId || undefined,
+      runStep: async <T>(name: string, fn: () => Promise<T>) => await step.do(name, fn),
       sleepImpl: async (ms: number, label?: string) => {
         sleepCounter += 1;
         const seconds = Math.max(1, Math.ceil(ms / 1000));
