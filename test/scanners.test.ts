@@ -201,4 +201,35 @@ describe('Scope resolution and deterministic scanners', () => {
     expect(sig.metaprog.evalHits).toHaveLength(2);
     expect(sig.metaprog.evalHits.every((h) => h.inNonLibraryPath)).toBe(true);
   });
+
+  it('recognizes correspondence table, scope note, AI disclosure, and axiom disclosure in companion docs (SCOPE.md, REPRODUCIBILITY.md, docs/THEOREMS.md)', () => {
+    const snap = makeSnapshot({
+      'lean-toolchain': 'leanprover/lean4:v4.14.0\n',
+      'lakefile.toml': 'name = "ku"\n[[lean_lib]]\nname = "Ku"\n',
+      'Ku/Main.lean': 'theorem main_thm : True := trivial\n',
+      'README.md': '# Code Supplement\nSee `SCOPE.md` for theorem mapping.\n',
+      'SCOPE.md': [
+        '# Formalization Scope & Theorem Correspondence',
+        '| Manuscript Claim | Lean Declaration | File |',
+        '| :--- | :--- | :--- |',
+        '| Theorem 1 | `main_thm` | `Ku/Main.lean` |',
+        '',
+        'Limitations: numerical experiments are unformalized.',
+        'Custom axioms in `Axioms.lean` are disclosed here.',
+      ].join('\n'),
+      'docs/REPRODUCIBILITY.md': 'Provenance: proofs were AI-assisted with Claude and human-audited.\n',
+      'LICENSE': 'MIT',
+    });
+
+    const ws = resolveScopedWorkspace(snap);
+    expect(ws.companionDocPaths).toEqual(['SCOPE.md', 'docs/REPRODUCIBILITY.md']);
+
+    const sig = extractAllSignals(snap, ws);
+    expect(sig.provenance.hasReadme).toBe(true);
+    expect(sig.provenance.companionDocPaths).toEqual(['SCOPE.md', 'docs/REPRODUCIBILITY.md']);
+    expect(sig.provenance.hasCorrespondenceTable).toBe(true);
+    expect(sig.provenance.hasScopeNote).toBe(true);
+    expect(sig.provenance.hasAiDisclosureInReadme).toBe(true);
+    expect(sig.provenance.readmeDisclosesAxioms).toBe(true);
+  });
 });

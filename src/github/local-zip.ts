@@ -1,6 +1,7 @@
 import { unzipSync } from 'fflate';
 import {
   classifyExcludedPath,
+  isCompanionDocFilename,
   isComparatorConfigPath,
   isLicenseFilename,
   normalizePosixPath,
@@ -33,7 +34,12 @@ function shouldDecodeFile(path: string): boolean {
     return true;
   }
   const base = path.includes('/') ? path.slice(path.lastIndexOf('/') + 1).toLowerCase() : path.toLowerCase();
-  return RELEVANT_BASENAMES.has(base) || isLicenseFilename(base) || isComparatorConfigPath(path);
+  return (
+    RELEVANT_BASENAMES.has(base) ||
+    isLicenseFilename(base) ||
+    isCompanionDocFilename(base) ||
+    isComparatorConfigPath(path)
+  );
 }
 
 /**

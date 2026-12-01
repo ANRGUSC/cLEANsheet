@@ -32,9 +32,15 @@ const NON_LIBRARY_DIR_SEGMENTS = new Set([
 ]);
 
 const LICENSE_BASENAME_RE = /^(?:licen[cs]e|copying|unlicense)(?:[-.][a-z0-9._-]+)?$/i;
+const COMPANION_DOC_BASENAME_RE =
+  /^(?:scope|reproducibility|theorems|coverage|audit)(?:\.(?:md|rst|txt))?$/i;
 
 export function isLicenseFilename(basename: string): boolean {
   return LICENSE_BASENAME_RE.test(basename);
+}
+
+export function isCompanionDocFilename(basename: string): boolean {
+  return COMPANION_DOC_BASENAME_RE.test(basename);
 }
 
 export function isComparatorConfigPath(relPath: string): boolean {
@@ -394,6 +400,36 @@ export function resolveScopedWorkspace(snapshot: RepoSnapshot): ScopedWorkspace 
     readmePaths.push(rootReadme);
   }
 
+  // Companion scope/correspondence docs (e.g. SCOPE.md, REPRODUCIBILITY.md, THEOREMS.md, COVERAGE.md, AUDIT.md)
+  // Collect from package/subdir dirs walking upward to root, plus `docs/` under those directories.
+  const companionDocDirs = new Set<string>();
+  const addWalkDirs = (startDir: string): void => {
+    let cur = normalizePosixPath(startDir);
+    while (true) {
+      companionDocDirs.add(cur);
+      companionDocDirs.add(joinPosix(cur, 'docs'));
+      if (!cur) break;
+      cur = dirnamePosix(cur);
+    }
+  };
+  addWalkDirs(nestedPkgDir ?? subdir);
+  if (subdir) addWalkDirs(subdir);
+
+  const companionDocPaths: string[] = [];
+  for (const p of allPaths) {
+    if (classifyExcludedPath(p)) continue;
+    const dir = dirnamePosix(p);
+    const base = basenamePosix(p);
+    if (!isCompanionDocFilename(base)) continue;
+    if (
+      companionDocDirs.has(dir) ||
+      Array.from(companionDocDirs).some((d) => d.toLowerCase() === dir.toLowerCase())
+    ) {
+      companionDocPaths.push(p);
+    }
+  }
+  companionDocPaths.sort();
+
   // LICENSE files: check package/subdir then root (including LICENSE-MIT, LICENSE-APACHE, etc.)
   const findLicenseUpward = (startDir: string): string | undefined => {
     let cur = normalizePosixPath(startDir);
@@ -433,6 +469,7 @@ export function resolveScopedWorkspace(snapshot: RepoSnapshot): ScopedWorkspace 
     inheritedRootBuildConfig,
     ciWorkflowPaths,
     readmePaths,
+    companionDocPaths,
     licensePaths,
     inRepoTexPaths,
     comparatorConfigPaths,

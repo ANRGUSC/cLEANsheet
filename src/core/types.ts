@@ -191,6 +191,8 @@ export interface ScopedWorkspace {
   ciWorkflowPaths: string[];
   /** README files (subdir README prioritized, plus root README if distinct). */
   readmePaths: string[];
+  /** Dedicated companion scope/correspondence docs (e.g. `SCOPE.md`, `REPRODUCIBILITY.md`, `THEOREMS.md`, `COVERAGE.md`, `AUDIT.md`). */
+  companionDocPaths: string[];
   /** License file paths found in scope or root. */
   licensePaths: string[];
   /** Companion .tex paths (in-repo + external). */
@@ -334,6 +336,7 @@ export interface LatexSignals {
 
 export interface ProvenanceSignals {
   hasReadme: boolean;
+  companionDocPaths: string[];
   hasCorrespondenceTable: boolean;
   hasScopeNote: boolean;
   hasAiDisclosureInReadme: boolean;

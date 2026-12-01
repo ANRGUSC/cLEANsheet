@@ -135,6 +135,25 @@ describe('Pre-download fetch budget & monorepo subdir suggester', () => {
     const fetchedCompJsons = plan.pathsToFetch.filter((p) => p.startsWith('lean/Comparator/'));
     expect(fetchedCompJsons.length).toBeLessThanOrEqual(20);
   });
+
+  it('fetches root, docs/, and nested companion documentation files (SCOPE.md, THEOREMS.md, etc.)', () => {
+    const entries: GitTreeEntry[] = [
+      { path: 'README.md', type: 'blob', sha: '1', size: 200 },
+      { path: 'SCOPE.md', type: 'blob', sha: '2', size: 400 },
+      { path: 'docs/REPRODUCIBILITY.md', type: 'blob', sha: '3', size: 300 },
+      { path: 'docs/unrelated.md', type: 'blob', sha: '4', size: 300 },
+      { path: 'lean/lean-toolchain', type: 'blob', sha: '5', size: 25 },
+      { path: 'lean/lakefile.toml', type: 'blob', sha: '6', size: 120 },
+      { path: 'lean/THEOREMS.md', type: 'blob', sha: '7', size: 350 },
+      { path: 'lean/Main.lean', type: 'blob', sha: '8', size: 500 },
+    ];
+
+    const plan = planTreeFetch(entries);
+    expect(plan.pathsToFetch).toContain('SCOPE.md');
+    expect(plan.pathsToFetch).toContain('docs/REPRODUCIBILITY.md');
+    expect(plan.pathsToFetch).toContain('lean/THEOREMS.md');
+    expect(plan.pathsToFetch).not.toContain('docs/unrelated.md');
+  });
 });
 
 describe('MemoryBlobCache LRU eviction', () => {

@@ -228,7 +228,7 @@ export function buildRemediationPlan(
       id: 'add-correspondence-table',
       priority: 'P2',
       categoryId: 6,
-      title: 'Add a Theorem Correspondence Table to `README.md`',
+      title: 'Add a Theorem Correspondence Table to `README.md` or `SCOPE.md`',
       summary:
         'Map every numbered paper theorem/lemma to its exact Lean declaration and `file:line`, marking any unformalized claims explicitly (eliminates Mode #2 scope erasure).',
       template: {

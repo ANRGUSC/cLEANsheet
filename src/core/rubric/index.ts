@@ -152,7 +152,7 @@ export function evaluateRubric(
           snapshot,
           'disclosed_axioms_file',
           'warn',
-          'Custom `axiom` isolated in dedicated `Axioms.lean` and disclosed in README (caps tier at Silver).',
+          'Custom `axiom` isolated in dedicated `Axioms.lean` and disclosed in README/companion docs (caps tier at Silver).',
           h,
         ),
       );
@@ -530,20 +530,22 @@ export function evaluateRubric(
       severity: 'warn',
       message: 'No `README` file found in scope or repository root.',
     });
-  } else {
+  }
+  if (provenance.hasReadme || provenance.companionDocPaths.length > 0) {
     if (!provenance.hasCorrespondenceTable) {
       cat6Findings.push({
         ruleId: 'missing_correspondence_table',
         severity: 'warn',
         message:
-          'No theorem-to-Lean correspondence table detected in `README` (helps prevent Mode #2 scope downgrading).',
+          'No theorem-to-Lean correspondence table detected in `README` or companion docs (`SCOPE.md`, `THEOREMS.md`, etc.) — helps prevent Mode #2 scope downgrading.',
       });
     }
     if (!provenance.hasScopeNote) {
       cat6Findings.push({
         ruleId: 'missing_scope_note',
         severity: 'info',
-        message: 'No explicit scope/limitations note detected in `README`.',
+        message:
+          'No explicit scope/limitations note detected in `README` or companion docs (`SCOPE.md`, `REPRODUCIBILITY.md`, etc.).',
       });
     }
   }
@@ -563,7 +565,8 @@ export function evaluateRubric(
     cat6Findings.push({
       ruleId: 'missing_ai_disclosure',
       severity: 'warn',
-      message: 'No AI-assistance / authoring provenance disclosure detected in README or manuscript.',
+      message:
+        'No AI-assistance / authoring provenance disclosure detected in README, companion docs, or manuscript.',
     });
   }
 
@@ -585,6 +588,7 @@ export function evaluateRubric(
     surveyModes: [GRADING_CATEGORIES[5].surveyModes],
     metrics: {
       hasReadme: provenance.hasReadme,
+      companionDocCount: provenance.companionDocPaths.length,
       hasCorrespondenceTable: provenance.hasCorrespondenceTable,
       hasScopeNote: provenance.hasScopeNote,
       hasLicense: provenance.hasLicense,

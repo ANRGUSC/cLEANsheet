@@ -17,7 +17,8 @@ const AXIOM_DISCLOSURE_RE =
 
 /**
  * Extracts Category 6 (Provenance, Scope Transparency & Manuscript Alignment) signals
- * from README*, LICENSE*, and optional companion `.tex` files.
+ * from README*, companion scope/correspondence docs (SCOPE.md, REPRODUCIBILITY.md,
+ * THEOREMS.md, COVERAGE.md, AUDIT.md), LICENSE*, and optional companion `.tex` files.
  */
 export function scanProvenance(
   snapshot: RepoSnapshot,
@@ -26,18 +27,24 @@ export function scanProvenance(
   const readmeTexts = workspace.readmePaths
     .map((p) => snapshot.files[p] ?? '')
     .filter((t) => t.trim().length > 0);
-  const combinedReadme = readmeTexts.join('\n\n');
+  const companionDocPaths = workspace.companionDocPaths.filter(
+    (p) => (snapshot.files[p] ?? '').trim().length > 0,
+  );
+  const companionDocTexts = companionDocPaths.map((p) => snapshot.files[p] ?? '');
+  const allDocTexts = [...readmeTexts, ...companionDocTexts];
+  const combinedDocs = allDocTexts.join('\n\n');
   const hasReadme = readmeTexts.length > 0;
 
-  const hasPipeTable = TABLE_SEPARATOR_RE.test(combinedReadme);
-  const hasCorrespondenceTable =
-    hasPipeTable &&
-    TABLE_THEOREM_ROW_RE.test(combinedReadme) &&
-    TABLE_LEAN_REF_RE.test(combinedReadme);
+  const hasCorrespondenceTable = allDocTexts.some(
+    (doc) =>
+      TABLE_SEPARATOR_RE.test(doc) &&
+      TABLE_THEOREM_ROW_RE.test(doc) &&
+      TABLE_LEAN_REF_RE.test(doc),
+  );
 
-  const hasScopeNote = SCOPE_NOTE_RE.test(combinedReadme);
-  const hasAiDisclosureInReadme = AI_DISCLOSURE_RE.test(combinedReadme);
-  const readmeDisclosesAxioms = AXIOM_DISCLOSURE_RE.test(combinedReadme);
+  const hasScopeNote = SCOPE_NOTE_RE.test(combinedDocs);
+  const hasAiDisclosureInReadme = AI_DISCLOSURE_RE.test(combinedDocs);
+  const readmeDisclosesAxioms = AXIOM_DISCLOSURE_RE.test(combinedDocs);
 
   const hasLicense =
     workspace.licensePaths.length > 0 ||
@@ -89,6 +96,7 @@ export function scanProvenance(
 
   return {
     hasReadme,
+    companionDocPaths,
     hasCorrespondenceTable,
     hasScopeNote,
     hasAiDisclosureInReadme,

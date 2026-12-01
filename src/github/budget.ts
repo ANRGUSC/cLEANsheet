@@ -1,6 +1,7 @@
 import {
   classifyExcludedPath,
   dirnamePosix,
+  isCompanionDocFilename,
   isComparatorConfigPath,
   isLicenseFilename,
   isReferenceTexPath,
@@ -87,7 +88,8 @@ function isRelevantSupportFile(path: string, subdirPrefix: string): boolean {
   }
 
   const base = path.includes('/') ? path.slice(path.lastIndexOf('/') + 1).toLowerCase() : path.toLowerCase();
-  if (!BUILD_AND_DOC_NAMES.has(base) && !isLicenseFilename(base)) {
+  const isCompanionDoc = isCompanionDocFilename(base);
+  if (!BUILD_AND_DOC_NAMES.has(base) && !isLicenseFilename(base) && !isCompanionDoc) {
     return false;
   }
 
@@ -95,9 +97,18 @@ function isRelevantSupportFile(path: string, subdirPrefix: string): boolean {
   if (!path.includes('/')) return true;
   if (subdirPrefix && path.startsWith(subdirPrefix)) return true;
 
+  const dir = dirnamePosix(path);
+  if (isCompanionDoc && dir.toLowerCase() === 'docs') return true;
+
   if (subdirPrefix) {
-    const dir = dirnamePosix(path);
     if (subdirPrefix.startsWith(`${dir}/`)) return true;
+    if (isCompanionDoc) {
+      const lowerDir = dir.toLowerCase();
+      if (lowerDir.endsWith('/docs')) {
+        const parent = dir.slice(0, -5);
+        if (parent && subdirPrefix.startsWith(`${parent}/`)) return true;
+      }
+    }
   }
   return false;
 }
@@ -225,7 +236,11 @@ export function planTreeFetch(
       size <= budget.maxSingleFileBytes
     ) {
       const base = path.slice(path.lastIndexOf('/') + 1).toLowerCase();
-      if (NESTED_PACKAGE_SUPPORT_NAMES.has(base) || isLicenseFilename(base)) {
+      if (
+        NESTED_PACKAGE_SUPPORT_NAMES.has(base) ||
+        isLicenseFilename(base) ||
+        isCompanionDocFilename(base)
+      ) {
         nestedSupportCandidates.push(path);
       } else if (isComparatorConfigPath(path)) {
         nestedSupportCandidates.push(path);
@@ -242,6 +257,7 @@ export function planTreeFetch(
       if (
         !NESTED_PACKAGE_SUPPORT_NAMES.has(base) &&
         !isLicenseFilename(base) &&
+        !isCompanionDocFilename(base) &&
         isComparatorConfigPath(cand)
       ) {
         if (comparatorJsonFetched >= 20) continue;
@@ -249,9 +265,15 @@ export function planTreeFetch(
         pathsToFetch.add(cand);
         continue;
       }
-      const dirPrefix = `${dirnamePosix(cand)}/`;
+      const candDir = dirnamePosix(cand);
+      const dirPrefix = `${candDir}/`;
       if (ownedLeanPaths.some((lp) => lp.startsWith(dirPrefix))) {
         pathsToFetch.add(cand);
+      } else if (isCompanionDocFilename(base) && candDir.toLowerCase().endsWith('/docs')) {
+        const parentDir = candDir.slice(0, -5);
+        if (parentDir && ownedLeanPaths.some((lp) => lp.startsWith(`${parentDir}/`))) {
+          pathsToFetch.add(cand);
+        }
       }
     }
   }

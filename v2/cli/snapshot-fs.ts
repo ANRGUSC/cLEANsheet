@@ -7,6 +7,8 @@ import {
   classifyExcludedPath,
   evaluateStaticPreGate,
   extractAllSignals,
+  isCompanionDocFilename,
+  isLicenseFilename,
   resolveScopedWorkspace,
   type RepoSnapshot,
   type ScorecardReportV1,
@@ -45,6 +47,7 @@ function isRelevantTextFile(posixPath: string): boolean {
   if (lower.endsWith('.tex')) return true;
   if (RELEVANT_BASENAMES.has(base)) return true;
   if (base.startsWith('readme')) return true;
+  if (isLicenseFilename(base) || isCompanionDocFilename(base)) return true;
   if (lower.startsWith('.github/workflows/') && (lower.endsWith('.yml') || lower.endsWith('.yaml'))) {
     return true;
   }

@@ -67,6 +67,31 @@ describe('Local / double-blind .zip archive loader', () => {
     expect(report.summary.tier).toBe('Gold');
     expect(report.target.permalink).toBeUndefined();
   });
+
+  it('decodes companion SCOPE.md / AUDIT.md inside local .zip archives for Category 6 checks', () => {
+    const zipped = zipSync({
+      'anon/lean-toolchain': strToU8('leanprover/lean4:v4.14.0\n'),
+      'anon/lakefile.toml': strToU8('name = "anon"\n[[lean_lib]]\nname = "Anon"\n'),
+      'anon/Anon/Main.lean': strToU8('theorem main : True := trivial\n#print axioms main\n'),
+      'anon/README.md': strToU8('# Anonymous Supplement\nSee `SCOPE.md`.\n'),
+      'anon/SCOPE.md': strToU8(
+        '| Theorem | Lean |\n|---|---|\n| Theorem 1 | `Anon/Main.lean` |\nScope: complete.\n',
+      ),
+      'anon/AUDIT.md': strToU8('AI-assisted with Gemini; all statements human-audited.\n'),
+      'anon/LICENSE': strToU8('BSD 3-Clause'),
+    });
+
+    const snapshot = loadLocalZipSnapshot(zipped, 'anon-scope.zip');
+    expect(snapshot.files['SCOPE.md']).toContain('Theorem 1');
+    expect(snapshot.files['AUDIT.md']).toContain('Gemini');
+
+    const report = analyzeSnapshot(snapshot, '2026-12-01T00:00:00.000Z');
+    const cat6 = report.categories.find((c) => c.id === 6)!;
+    expect(cat6.status).toBe('Pass');
+    expect(cat6.metrics['hasCorrespondenceTable']).toBe(true);
+    expect(cat6.metrics['hasScopeNote']).toBe(true);
+    expect(cat6.metrics['hasAiDisclosure']).toBe(true);
+  });
 });
 
 describe('arXiv ID normalization, tar.gz .tex-only stripping, and Worker lookup', () => {
