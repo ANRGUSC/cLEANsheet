@@ -1634,36 +1634,56 @@ code,
   vertical-align: middle;
 }
 
-.workspace-tabs {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0.55rem;
-  padding: 0.35rem;
-  border-radius: var(--radius);
-  background: var(--surface-subtle);
-  border: 1px solid var(--border);
+/* Unified 2-Step Certification Stepper */
+.cert-stepper {
+  padding: 0.85rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
 }
 
-@media (max-width: 580px) {
-  .workspace-tabs {
-    grid-template-columns: 1fr;
-  }
+.cert-stepper.is-verified {
+  border-color: var(--pass-border);
+}
+
+.cert-stepper-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.cert-stepper-guide {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.cert-stepper.is-verified .cert-stepper-guide {
+  color: var(--pass-fg);
+}
+
+.workspace-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 0.45rem;
 }
 
 .ws-tab {
+  flex: 1 1 0;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.6rem;
-  padding: 0.7rem 1rem;
+  gap: 0.65rem;
+  padding: 0.65rem 0.85rem;
   border-radius: 9px;
-  border: 1.5px solid transparent;
-  background: transparent;
+  border: 1.5px solid var(--border);
+  background: var(--surface-subtle);
   color: var(--text-muted);
   cursor: pointer;
   font-family: var(--font-sans);
   text-align: left;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .ws-tab:hover {
@@ -1674,24 +1694,256 @@ code,
 .ws-tab.active {
   background: var(--surface);
   color: var(--text);
-  border-color: var(--border);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
+  border-color: var(--accent);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+}
+
+.step-circle {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.74rem;
+  font-weight: 750;
+}
+
+.step-pass {
+  background: var(--pass-bg);
+  color: var(--pass-fg);
+}
+
+.step-warn {
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+}
+
+.step-fail {
+  background: var(--fail-bg);
+  color: var(--fail-fg);
+}
+
+.step-running {
+  background: var(--info-bg);
+  color: var(--info-fg);
+}
+
+.step-todo {
+  background: var(--border);
+  color: var(--text-muted);
 }
 
 .ws-tab-left {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 0.1rem;
 }
 
 .ws-tab-title {
-  font-size: 0.92rem;
+  font-size: 0.88rem;
   font-weight: 700;
 }
 
 .ws-tab-sub {
-  font-size: 0.75rem;
+  font-size: 0.74rem;
   color: var(--text-muted);
+}
+
+.stepper-arrow {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+  font-weight: 600;
+  user-select: none;
+}
+
+.stepper-goal {
+  flex: 0 0 auto;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.1rem;
+  padding: 0.45rem 0.75rem;
+  border-radius: 9px;
+  border: 1.5px dashed var(--border);
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.stepper-goal.is-achieved {
+  border-style: solid;
+  border-color: var(--gold-border, #d4af37);
+  background: var(--gold-bg, rgba(212, 175, 55, 0.12));
+  color: var(--gold-fg, #9a7400);
+}
+
+.stepper-goal-star {
+  font-size: 0.95rem;
+  line-height: 1;
+}
+
+@media (max-width: 720px) {
+  .workspace-tabs {
+    flex-direction: column;
+  }
+
+  .stepper-arrow,
+  .stepper-goal {
+    display: none;
+  }
+}
+
+/* Streamlined Step 2 Runner Card & Collapsed Alternatives */
+.kernel-runner-embedded {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.runner-method-box {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 0.9rem 1rem;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.runner-method-box.is-disabled {
+  background: var(--surface-subtle);
+}
+
+.runner-method-box.dynamic-option-highlight {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.14);
+}
+
+.runner-method-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.runner-method-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+}
+
+.alt-methods-disclosure {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-subtle);
+}
+
+.alt-methods-summary {
+  padding: 0.65rem 0.9rem;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  list-style: none;
+}
+
+.alt-methods-summary::-webkit-details-marker {
+  display: none;
+}
+
+.alt-methods-summary:hover {
+  color: var(--text);
+}
+
+.alt-methods-body {
+  padding: 0 0.85rem 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+/* In-Place Reference Guide & Limitations Modal */
+.help-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(15, 23, 42, 0.55);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.25rem;
+}
+
+.help-modal-dialog {
+  width: min(820px, 100%);
+  max-height: min(86vh, 760px);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.25);
+  overflow: hidden;
+}
+
+.help-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+
+.help-modal-tabs {
+  display: inline-flex;
+  gap: 0.35rem;
+}
+
+.help-modal-tab {
+  padding: 0.42rem 0.8rem;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 0.84rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.help-modal-tab:hover {
+  color: var(--text);
+  background: var(--surface);
+}
+
+.help-modal-tab.active {
+  color: var(--text);
+  background: var(--surface);
+  border-color: var(--border);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+}
+
+.help-modal-content {
+  padding: 1.1rem 1.25rem;
+  overflow-y: auto;
 }
 
 /* Tab 1 Bottom Hand-off Card */

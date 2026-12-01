@@ -16,7 +16,6 @@ import { renderActionPlan } from './components/action-plan';
 import {
   formatElapsedTime,
   renderDynamicPanel,
-  renderStaticHandoffCard,
   renderWorkspaceTabs,
   resolveAsyncPhase,
   type DynamicPanelState,
@@ -25,8 +24,8 @@ import {
   type WorkspaceTab,
 } from './components/dynamic-panel';
 import { countActiveOptions, renderInputForm, type FormValues } from './components/input-form';
-import { openGlossaryPanel, renderGlossaryPanel } from './components/glossary';
-import { renderLimitationsPanel } from './components/limitations';
+import { openGlossaryPanel } from './components/glossary';
+import { openLimitationsPanel } from './components/limitations';
 import { renderCategoryMatrix, renderVerdictCard } from './components/scorecard';
 import { renderSubdirPicker, type SubdirPickerState } from './components/subdir-picker';
 import { clearNode, h } from './dom';
@@ -393,6 +392,8 @@ function resetDynamicTransientStatus(): void {
   stopDynamicPolling();
   dynamicState.busy = false;
   dynamicState.selectedMethod = undefined;
+  dynamicState.altMethodsOpen = false;
+  dynamicState.rerunOpen = false;
   dynamicState.statusMessage = undefined;
   dynamicState.statusCode = undefined;
   dynamicState.statusKind = undefined;
@@ -1066,6 +1067,8 @@ async function handleUploadDynamicJson(file: File): Promise<void> {
     const att = parseDynamicReportV2(parsed, 'uploaded-file');
     activeTab = 'kernel';
     dynamicState.uploadedFileSha256 = sha256;
+    dynamicState.rerunOpen = false;
+    dynamicState.altMethodsOpen = false;
     viewState = {
       ...viewState,
       report: applyDynamicAttestation(viewState.report, att),
@@ -1168,25 +1171,23 @@ function renderTopBar(): HTMLElement {
         h(
           'a',
           {
+            id: 'topbar-glossary-link',
             href: '#paper-glossary',
             onClick: (e) => {
               e.preventDefault();
               openGlossaryPanel();
             },
           },
-          'Glossary',
+          'Guide & Glossary',
         ),
         h(
           'a',
           {
+            id: 'topbar-limitations-link',
             href: '#scope-limitations',
             onClick: (e) => {
               e.preventDefault();
-              const panel = document.getElementById('scope-limitations') as HTMLDetailsElement | null;
-              if (panel) {
-                panel.open = true;
-                panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-              }
+              openLimitationsPanel();
             },
           },
           'Limitations',
@@ -1527,7 +1528,6 @@ function renderApp(): void {
         ? [
             report.remediation.length > 0 ? renderActionPlan(report) : null,
             renderCategoryMatrix(report),
-            renderStaticHandoffCard(report, dynamicState, openKernelTab),
           ]
         : [
             renderDynamicPanel(report, dynamicState, {
@@ -1569,8 +1569,8 @@ function renderApp(): void {
             }),
           ];
 
-    // Option C Two-Tab Scorecard hierarchy:
-    // Persistent Verdict Card -> Two-Tab Switcher (1. Static Hygiene | 2. Kernel Verification) -> Active Tab Workspace
+    // Streamlined Scorecard hierarchy:
+    // Verdict Card -> Unified 2-Step Certification Stepper -> Active Step Workspace
     const scorecardStack = h(
       'div',
       { className: 'scorecard-stack' },
@@ -1592,8 +1592,6 @@ function renderApp(): void {
     contentNodes.push(renderIdleOverview());
   }
 
-  contentNodes.push(renderGlossaryPanel());
-  contentNodes.push(renderLimitationsPanel());
   contentNodes.push(renderFooter());
 
   root.appendChild(renderTopBar());

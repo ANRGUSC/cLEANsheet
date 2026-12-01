@@ -14,6 +14,7 @@ import {
   renderWorkspaceTabs,
 } from '../src/ui/components/dynamic-panel';
 import { renderExportBar } from '../src/ui/components/export-bar';
+import { closeHelpModal, openHelpModal } from '../src/ui/components/help-modal';
 import { renderLimitationsPanel } from '../src/ui/components/limitations';
 import { renderScorecard } from '../src/ui/components/scorecard';
 import { renderSubdirPicker } from '../src/ui/components/subdir-picker';
@@ -424,6 +425,20 @@ describe('UI components & XSS safety (happy-dom)', () => {
     expect(provRow.open).toBe(false);
     expect(provRow.textContent).toContain('GitHub-hosted');
     expect(fbSummary.querySelector<HTMLDetailsElement>('.dynamic-raw-log')?.open).toBe(false);
+    // After any completed run (including failed), runner options are collapsed and comparison table is absent
+    expect(fbEl.textContent).not.toContain('Stage 2 of 2: Earn cLEANsheet Verified Gold');
+    expect(fbEl.querySelector<HTMLDetailsElement>('#rerun-verification-disclosure')?.open).toBe(false);
+
+    // Help modal opens cleanly in-place, switches tabs, and closes cleanly
+    openHelpModal('glossary');
+    expect(document.getElementById('cleansheet-help-modal')).not.toBeNull();
+    expect(document.getElementById('paper-glossary')?.textContent).toContain('Verified Gold');
+    openHelpModal('limitations');
+    expect(document.getElementById('scope-limitations')?.textContent).toContain(
+      'Static Hygiene ≠ Compiling Proof',
+    );
+    closeHelpModal();
+    expect(document.getElementById('cleansheet-help-modal')).toBeNull();
 
     // Case 2: Legacy axiom audit error (unknown module prefix, 0 non-standard axioms) -> NOT mislabeled as Non-Standard Axioms Detected
     const legacyAuditErr = applyDynamicAttestation(staticReport, {

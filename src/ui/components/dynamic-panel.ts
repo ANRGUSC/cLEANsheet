@@ -39,6 +39,8 @@ export interface DynamicPanelState {
   selectedMethod?: DynamicRunnerMethod;
   oauthSession?: GitHubOAuthSession;
   passcodeOpen?: boolean;
+  altMethodsOpen?: boolean;
+  rerunOpen?: boolean;
   passcode: string;
   oauthToken: string;
   forkRepo: string;
@@ -153,8 +155,8 @@ function buildLocalCliCommand(report: ScorecardReportV1): string {
 }
 
 /**
- * Renders the Option C Two-Tab Workspace Switcher (`1. Static Hygiene` | `2. Kernel Verification`)
- * directly below the persistent Verdict Card.
+ * Renders the Unified 2-Step Certification Stepper (`1. Static Hygiene → 2. Kernel Verification → Verified Gold`)
+ * directly below the Verdict Card. Serves as both the "do both" progress guide and the view switcher.
  */
 export function renderWorkspaceTabs(
   report: ScorecardReportV1,
@@ -173,12 +175,23 @@ export function renderWorkspaceTabs(
 
   let staticPillText = '6/6 Pass';
   let staticPillClass = 'status-pass';
+  let staticStepState: 'pass' | 'warn' | 'fail' = 'pass';
+  let staticStepIcon = '✓';
   if (failCount > 0) {
     staticPillText = `${failCount} blocker${failCount === 1 ? '' : 's'}`;
     staticPillClass = 'status-fail';
+    staticStepState = 'fail';
+    staticStepIcon = '✗';
   } else if (warnCount > 0) {
     staticPillText = `${warnCount} warning${warnCount === 1 ? '' : 's'}`;
     staticPillClass = 'status-warn';
+    staticStepState = 'warn';
+    staticStepIcon = '!';
+  } else if (report.summary.incompleteScan) {
+    staticPillText = 'Incomplete';
+    staticPillClass = 'status-warn';
+    staticStepState = 'warn';
+    staticStepIcon = '!';
   }
 
   const preGate = evaluateStaticPreGate(report);
@@ -187,8 +200,13 @@ export function renderWorkspaceTabs(
   const isGithubPublic = report.target.sourceKind === 'github-public';
 
   let kernelPillEl: HTMLElement;
+  let kernelStepState: 'pass' | 'warn' | 'fail' | 'running' | 'todo' = 'todo';
+  let kernelStepIcon = '2';
+
   if (isVerified) {
     kernelPillEl = h('span', { className: 'status-pill status-pass' }, '✓ Verified');
+    kernelStepState = 'pass';
+    kernelStepIcon = '✓';
   } else if (state.inFlight) {
     const elapsedSec = Math.max(0, Math.floor((Date.now() - state.inFlight.startedAtMs) / 1000));
     kernelPillEl = h(
@@ -197,61 +215,142 @@ export function renderWorkspaceTabs(
       h('span', { className: 'live-dot', ariaHidden: 'true' }),
       h('span', { dataset: { liveTabElapsed: 'true' } }, formatElapsedTime(elapsedSec)),
     );
+    kernelStepState = 'running';
+    kernelStepIcon = '●';
   } else if (att) {
     const failed = !att.buildPassed || !att.axiomClean;
-    kernelPillEl = h(
-      'span',
-      { className: `status-pill ${failed ? 'status-fail' : 'status-warn'}` },
-      failed ? 'Check Failed' : 'Self-Reported',
-    );
+    const trustedPass =
+      !failed && isCryptographicallyVerifiedAttestation(att, report.target.commitSha);
+    if (failed) {
+      kernelPillEl = h(
+        'span',
+        { className: 'status-pill status-fail' },
+        att.buildStatus === 'fail_no_default_target' ? 'Missing Target' : 'Check Failed',
+      );
+      kernelStepState = 'fail';
+      kernelStepIcon = '✗';
+    } else if (trustedPass) {
+      kernelPillEl = h('span', { className: 'status-pill status-pass' }, '✓ Kernel Pass');
+      kernelStepState = 'pass';
+      kernelStepIcon = '✓';
+    } else {
+      kernelPillEl = h('span', { className: 'status-pill status-warn' }, 'Self-Reported');
+      kernelStepState = 'warn';
+      kernelStepIcon = '!';
+    }
   } else if (!isGithubPublic) {
     kernelPillEl = h('span', { className: 'status-pill status-muted' }, 'Local CLI');
   } else if (preGate.exceedsCompactCeiling) {
     kernelPillEl = h('span', { className: 'status-pill status-warn' }, 'Fork / CLI');
   } else if (!preGate.eligible) {
-    kernelPillEl = h('span', { className: 'status-pill status-muted' }, 'Fix blockers first');
+    kernelPillEl = h('span', { className: 'status-pill status-muted' }, 'Fix Step 1 first');
   } else {
     kernelPillEl = h('span', { className: 'status-pill status-warn' }, 'Next Step →');
   }
 
+  // Concise single-line "Do Both" certification guide header
+  let guideText: string;
+  if (isVerified) {
+    guideText = 'Both steps complete — cLEANsheet Verified Gold achieved.';
+  } else if (state.inFlight) {
+    guideText = state.inFlight.recoveredFromReload
+      ? 'Step 2 resumed after reload — safe to browse Step 1 while the clean-room build finishes.'
+      : 'Step 2 running in isolated sandbox — safe to browse Step 1 or reload this tab.';
+  } else if (att && (!att.buildPassed || !att.axiomClean)) {
+    guideText =
+      'Complete both steps for Verified Gold — inspect Step 2 issues below, fix, and re-run.';
+  } else if (att && report.summary.tier !== 'Gold') {
+    guideText = 'Step 2 kernel build passed — resolve remaining Step 1 items to earn Verified Gold.';
+  } else if (att) {
+    guideText =
+      'Complete both steps for Verified Gold — run Step 2 via Shared Cloud or Fork for Sigstore attestation.';
+  } else if (report.summary.tier === 'Gold') {
+    guideText =
+      '1 of 2 steps complete — run Step 2 (offline build + axiom audit) to earn Verified Gold.';
+  } else {
+    guideText =
+      'Road to Verified Gold — complete both steps: resolve Step 1 items first, then run Step 2.';
+  }
+
+  const showQuickStep2Cta =
+    activeTab === 'static' && !isVerified && !att && !state.inFlight && report.summary.tier === 'Gold';
+
   return h(
-    'div',
-    { className: 'workspace-tabs', role: 'tablist', ariaLabel: 'Scorecard Workspace Views' },
+    'section',
+    {
+      className: `card cert-stepper${isVerified ? ' is-verified' : ''}`,
+      id: 'cert-stepper',
+      ariaLabel: 'Two-Step Certification Progress',
+    },
     h(
-      'button',
-      {
-        id: 'tab-static-hygiene',
-        className: `ws-tab${activeTab === 'static' ? ' active' : ''}`,
-        type: 'button',
-        role: 'tab',
-        ariaSelected: activeTab === 'static' ? 'true' : 'false',
-        onClick: () => onSelectTab('static'),
-      },
-      h(
-        'span',
-        { className: 'ws-tab-left' },
-        h('span', { className: 'ws-tab-title' }, '1. Static Hygiene'),
-        h('span', { className: 'ws-tab-sub' }, 'Stage 1 · Instant in-browser audit (6 categories)'),
-      ),
-      h('span', { className: `status-pill ${staticPillClass}` }, staticPillText),
+      'div',
+      { className: 'cert-stepper-head' },
+      h('span', { className: 'cert-stepper-guide' }, guideText),
+      showQuickStep2Cta
+        ? h(
+            'button',
+            {
+              id: 'verdict-upgrade-gold-btn',
+              className: 'btn btn-small btn-primary',
+              type: 'button',
+              onClick: () => onSelectTab('kernel'),
+            },
+            'Continue to Step 2 →',
+          )
+        : null,
     ),
     h(
-      'button',
-      {
-        id: 'tab-kernel-verification',
-        className: `ws-tab${activeTab === 'kernel' ? ' active' : ''}`,
-        type: 'button',
-        role: 'tab',
-        ariaSelected: activeTab === 'kernel' ? 'true' : 'false',
-        onClick: () => onSelectTab('kernel'),
-      },
+      'div',
+      { className: 'workspace-tabs', role: 'tablist', ariaLabel: 'Scorecard Workspace Views' },
       h(
-        'span',
-        { className: 'ws-tab-left' },
-        h('span', { className: 'ws-tab-title' }, '2. Kernel Verification'),
-        h('span', { className: 'ws-tab-sub' }, 'Stage 2 · Recommended next step for Verified Gold'),
+        'button',
+        {
+          id: 'tab-static-hygiene',
+          className: `ws-tab${activeTab === 'static' ? ' active' : ''}`,
+          type: 'button',
+          role: 'tab',
+          ariaSelected: activeTab === 'static' ? 'true' : 'false',
+          onClick: () => onSelectTab('static'),
+        },
+        h('span', { className: `step-circle step-${staticStepState}`, ariaHidden: 'true' }, staticStepIcon),
+        h(
+          'span',
+          { className: 'ws-tab-left' },
+          h('span', { className: 'ws-tab-title' }, '1. Static Hygiene'),
+          h('span', { className: 'ws-tab-sub' }, '6 deterministic source checks'),
+        ),
+        h('span', { className: `status-pill ${staticPillClass}` }, staticPillText),
       ),
-      kernelPillEl,
+      h('span', { className: 'stepper-arrow', ariaHidden: 'true' }, '→'),
+      h(
+        'button',
+        {
+          id: 'tab-kernel-verification',
+          className: `ws-tab${activeTab === 'kernel' ? ' active' : ''}`,
+          type: 'button',
+          role: 'tab',
+          ariaSelected: activeTab === 'kernel' ? 'true' : 'false',
+          onClick: () => onSelectTab('kernel'),
+        },
+        h('span', { className: `step-circle step-${kernelStepState}`, ariaHidden: 'true' }, kernelStepIcon),
+        h(
+          'span',
+          { className: 'ws-tab-left' },
+          h('span', { className: 'ws-tab-title' }, '2. Kernel Verification'),
+          h('span', { className: 'ws-tab-sub' }, 'Offline lake build + axiom audit'),
+        ),
+        kernelPillEl,
+      ),
+      h('span', { className: 'stepper-arrow stepper-goal-arrow', ariaHidden: 'true' }, '→'),
+      h(
+        'div',
+        {
+          className: `stepper-goal${isVerified ? ' is-achieved' : ''}`,
+          title: 'Awarded when both Step 1 (Static Gold) and Step 2 (Sigstore-attested Kernel Verification) pass',
+        },
+        h('span', { className: 'stepper-goal-star', ariaHidden: 'true' }, isVerified ? '★' : '☆'),
+        h('span', { className: 'stepper-goal-label' }, 'Verified Gold'),
+      ),
     ),
   );
 }
@@ -1099,70 +1198,6 @@ function renderInFlightCard(
   );
 }
 
-function renderComparisonCard(): HTMLElement {
-  return h(
-    'section',
-    { className: 'card kernel-explainer-card', ariaLabel: 'Stage 2: Earn Verified Gold' },
-    h('h2', { className: 'kernel-section-title' }, 'Stage 2 of 2: Earn cLEANsheet Verified Gold'),
-    h(
-      'p',
-      { className: 'dynamic-muted' },
-      'Static Gold is only Stage 1 (source hygiene). Running Clean-Room Kernel Verification (~2–5 min) proves your repository compiles offline with zero hidden transitive axioms and upgrades your badge to our highest certification: Verified Gold.',
-    ),
-    h(
-      'div',
-      { className: 'diff-table-wrap' },
-      h(
-        'table',
-        { className: 'diff-table' },
-        h(
-          'thead',
-          null,
-          h(
-            'tr',
-            null,
-            h('th', null, 'What gets checked'),
-            h('th', null, 'Tab 1: Static Hygiene (Done)'),
-            h('th', null, 'Tab 2: Clean-Room Build (This Tab)'),
-          ),
-        ),
-        h(
-          'tbody',
-          null,
-          h(
-            'tr',
-            null,
-            h('td', null, 'Textual ', h('code', null, 'sorry'), ', ', h('code', null, 'unsafe'), ', packaging & bloat'),
-            h('td', { className: 'diff-yes' }, '✓ Checked instantaneously'),
-            h('td', { className: 'diff-yes' }, '✓ Enforced as pre-gate'),
-          ),
-          h(
-            'tr',
-            null,
-            h('td', null, 'Offline ', h('code', null, 'lake build'), ' (', h('code', null, '--network=none'), ')'),
-            h('td', { className: 'diff-no' }, '— Not executed'),
-            h('td', { className: 'diff-yes' }, '✓ Compiled from scratch in sandbox'),
-          ),
-          h(
-            'tr',
-            null,
-            h('td', null, 'Transitive dependency axioms (', h('code', null, 'Lean.collectAxioms'), ')'),
-            h('td', { className: 'diff-no' }, '— Not inspected'),
-            h('td', { className: 'diff-yes' }, '✓ Audited across every theorem'),
-          ),
-          h(
-            'tr',
-            null,
-            h('td', null, 'Badge & permanent commit cache'),
-            h('td', null, h('strong', null, 'Static Gold'), ' (or Silver / Bronze)'),
-            h('td', { className: 'diff-yes' }, h('strong', null, 'Verified Gold'), ' (Sigstore OIDC)'),
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
 function renderStatusCallout(
   report: ScorecardReportV1,
   state: DynamicPanelState,
@@ -1260,423 +1295,314 @@ function renderStatusCallout(
   );
 }
 
-function renderRunnerAccordion(
-  report: ScorecardReportV1,
+function renderCloudMethodBlock(
   state: DynamicPanelState,
   cb: DynamicPanelCallbacks,
-  fileInput: HTMLElement,
-  inlineStatusCallout: HTMLElement | null = null,
+  cloudBlocked: boolean,
+  cloudStatusText: string,
+  isPrimary: boolean,
 ): HTMLElement {
-  const preGate = evaluateStaticPreGate(report);
-  const isGithubPublic = report.target.sourceKind === 'github-public';
-  const selected = resolveSelectedMethod(report, state);
-  const cloudBlocked = !state.workerConfigured || !preGate.eligible;
-  const cliCmd = buildLocalCliCommand(report);
-
-  const selectMethod = (method: DynamicRunnerMethod) => {
-    cb.onChangeState({ selectedMethod: method }, true);
-  };
-
-  let preGateCallout: HTMLElement | null = null;
-  if (isGithubPublic && !preGate.eligible) {
-    if (preGate.exceedsCompactCeiling && preGate.reasons.length === 1) {
-      preGateCallout = h(
+  return h(
+    'div',
+    {
+      className: `runner-method-box${isPrimary ? ' is-primary' : ''}${cloudBlocked ? ' is-disabled' : ''}`,
+      id: 'shared-cloud-section',
+    },
+    h(
+      'div',
+      { className: 'runner-method-head' },
+      h(
         'div',
-        { className: 'callout callout-warn' },
+        { className: 'runner-method-title-group' },
+        h('strong', { className: 'acc-title' }, 'ANRG Shared Cloud Verifier'),
         h(
           'span',
-          null,
-          h('strong', null, `Repo exceeds 15,000 LoC (${report.summary.ownedLoc.toLocaleString()} LoC): `),
-          'We selected ',
-          h('strong', null, 'Your Own GitHub Fork'),
-          ' below so you still earn official ',
-          h('strong', null, 'Verified Gold'),
-          ' without shared-runner limits.',
+          { className: 'acc-sub' },
+          'Free GitHub Actions runner · Repos ≤ 15k LoC · Permanently cached by commit SHA',
         ),
-      );
-    } else {
-      preGateCallout = h(
-        'div',
-        { className: 'dynamic-pregate-box' },
-        h(
+      ),
+      h(
+        'span',
+        { className: `status-pill ${cloudBlocked ? 'status-muted' : 'status-pass'}` },
+        cloudStatusText,
+      ),
+    ),
+    !cloudBlocked
+      ? h(
           'div',
-          { className: 'dynamic-pregate-head' },
-          h(
-            'div',
-            { className: 'dynamic-subhead' },
-            'Shared Cloud Verifier Pre-Gate (≤ 15k LoC · Official Toolchain · Zero Soundness Bypasses)',
-          ),
-          cb.onSwitchToStaticTab
+          { className: 'dynamic-form-stack' },
+          state.oauthSession
             ? h(
-                'button',
-                {
-                  className: 'btn btn-small btn-secondary',
-                  type: 'button',
-                  onClick: () => cb.onSwitchToStaticTab?.(),
-                },
-                '← Back to Fix Static Blockers',
-              )
-            : null,
-        ),
-        h(
-          'ul',
-          { className: 'dynamic-reasons-list' },
-          ...preGate.reasons.map((reason) => h('li', null, reason)),
-        ),
-      );
-    }
-  }
-
-  // Option A: ANRG Shared Cloud Verifier
-  const cloudStatusText = !state.workerConfigured
-    ? 'Worker not configured'
-    : preGate.exceedsCompactCeiling
-      ? 'Over 15k LoC'
-      : !preGate.eligible
-        ? 'Fix static blockers first'
-        : 'Recommended · Verified Gold';
-
-  const cloudOption = isGithubPublic
-    ? h(
-        'div',
-        {
-          className: `acc-option${selected === 'cloud' ? ' is-selected' : ''}${cloudBlocked ? ' is-disabled' : ''}`,
-          id: 'shared-cloud-section',
-        },
-        h(
-          'button',
-          {
-            className: 'acc-head',
-            type: 'button',
-            ariaExpanded: selected === 'cloud' ? 'true' : 'false',
-            onClick: () => selectMethod('cloud'),
-          },
-          h(
-            'div',
-            { className: 'acc-head-left' },
-            h('span', { className: 'radio-dot', ariaHidden: 'true' }),
-            h(
-              'span',
-              null,
-              h('span', { className: 'acc-title' }, 'ANRG Shared Cloud Verifier'),
-              h(
-                'span',
-                { className: 'acc-sub' },
-                'Easiest · Free GitHub Actions runner · Repos ≤ 15k LoC · Permanently cached by commit SHA',
-              ),
-            ),
-          ),
-          h(
-            'span',
-            { className: `status-pill ${cloudBlocked ? 'status-muted' : 'status-pass'}` },
-            cloudStatusText,
-          ),
-        ),
-        selected === 'cloud'
-          ? h(
-              'div',
-              { className: 'acc-body' },
-              !cloudBlocked
-                ? h(
-                    'div',
-                    { className: 'dynamic-form-stack' },
-                    state.oauthSession
-                      ? h(
-                          'div',
-                          { className: 'oauth-signed-in-row', id: 'github-oauth-signed-in' },
-                          h(
-                            'div',
-                            { className: 'oauth-user-chip' },
-                            h('span', { className: 'status-pill status-pass' }, `✓ @${state.oauthSession.login}`),
-                            h(
-                              'span',
-                              { className: 'dynamic-muted' },
-                              'Signed in for abuse mitigation (read-only identity · up to 10 builds/UTC day)',
-                            ),
-                            cb.onSignOutGithub
-                              ? h(
-                                  'button',
-                                  {
-                                    id: 'github-signout-btn',
-                                    className: 'text-link-btn',
-                                    type: 'button',
-                                    onClick: () => cb.onSignOutGithub?.(),
-                                  },
-                                  'Sign out',
-                                )
-                              : null,
-                          ),
-                          h(
-                            'div',
-                            { className: 'inline-actions' },
-                            h(
-                              'button',
-                              {
-                                id: 'dispatch-public-pool-btn',
-                                className: 'btn btn-primary',
-                                type: 'button',
-                                disabled: state.busy,
-                                onClick: () => cb.onDispatchPublicPool('oauth'),
-                              },
-                              state.busy ? 'Dispatching…' : 'Start Clean-Room Build',
-                            ),
-                            h(
-                              'button',
-                              {
-                                id: 'check-attestations-btn',
-                                className: 'text-link-btn',
-                                type: 'button',
-                                disabled: state.busy,
-                                onClick: () => cb.onCheckGithubAttestations(),
-                              },
-                              'Already verified? Check GitHub attestations →',
-                            ),
-                          ),
-                        )
-                      : h(
-                          'div',
-                          { className: 'oauth-signin-stack' },
-                          h(
-                            'div',
-                            { className: 'oauth-cta-row' },
-                            h(
-                              'button',
-                              {
-                                id: 'github-signin-btn',
-                                className: 'btn btn-github',
-                                type: 'button',
-                                disabled: state.busy,
-                                onClick: () => cb.onSignInGithub?.(),
-                              },
-                              'Sign in with GitHub',
-                            ),
-                            h(
-                              'button',
-                              {
-                                id: 'check-attestations-btn',
-                                className: 'text-link-btn',
-                                type: 'button',
-                                disabled: state.busy,
-                                onClick: () => cb.onCheckGithubAttestations(),
-                              },
-                              'Already verified? Check GitHub attestations →',
-                            ),
-                          ),
-                          h(
-                            'div',
-                            { className: 'oauth-privacy-box' },
-                            h(
-                              'p',
-                              { className: 'oauth-privacy-line' },
-                              h('strong', null, 'Why GitHub Sign-In? '),
-                              'Strictly for abuse mitigation & fair rate limiting on ANRG’s free shared runner (verifies your account is ≥ 30 days old · up to 10 builds/UTC day).',
-                            ),
-                            h(
-                              'p',
-                              { className: 'oauth-privacy-line' },
-                              h('strong', null, 'What it allows us to do: '),
-                              'Nothing with your code or repos. Requests ',
-                              h('strong', null, 'zero repository scopes, zero write permissions, and zero email access'),
-                              ' — we only read your public username, user ID, and account creation date, then immediately discard GitHub’s token on the server.',
-                            ),
-                          ),
-                        ),
-                    h(
-                      'details',
-                      {
-                        className: 'passcode-disclosure',
-                        id: 'reviewer-passcode-disclosure',
-                        open: Boolean(state.passcodeOpen || state.passcode),
-                      },
-                      h(
-                        'summary',
-                        {
-                          className: 'passcode-summary',
-                          onClick: (e) => {
-                            e.preventDefault();
-                            cb.onChangeState({ passcodeOpen: !state.passcodeOpen }, true);
-                          },
-                        },
-                        'Have a conference or journal reviewer passcode?',
-                      ),
-                      h(
-                        'div',
-                        { className: 'passcode-body' },
-                        h(
-                          'div',
-                          { className: 'auth-input-row' },
-                          h('input', {
-                            id: 'verify-passcode-input',
-                            className: 'text-input',
-                            type: 'password',
-                            placeholder: 'Enter reviewer passcode (no GitHub login needed)',
-                            value: state.passcode,
-                            autocomplete: 'off',
-                            onInput: (e) =>
-                              cb.onChangeState({ passcode: (e.target as HTMLInputElement).value }),
-                          }),
-                          h(
-                            'button',
-                            {
-                              id: 'dispatch-passcode-btn',
-                              className: 'btn btn-small btn-primary',
-                              type: 'button',
-                              disabled: state.busy,
-                              onClick: () => cb.onDispatchPublicPool('passcode'),
-                            },
-                            state.busy ? 'Dispatching…' : 'Start Build with Passcode',
-                          ),
-                        ),
-                        h(
-                          'span',
-                          { className: 'dynamic-muted' },
-                          'Passcodes are issued to conference/journal reviewers for anonymous shared-pool runs and stay in memory only.',
-                        ),
-                      ),
-                    ),
-                  )
-                : h(
-                    'div',
-                    { className: 'inline-actions' },
-                    h(
-                      'span',
-                      { className: 'dynamic-muted' },
-                      !state.workerConfigured
-                        ? 'Verification Worker not configured in this build — choose Your Own GitHub Fork or Local Docker CLI below.'
-                        : 'Shared Cloud Verifier is unavailable for this commit — choose one of the options below.',
-                    ),
-                    h(
-                      'button',
-                      {
-                        id: 'check-attestations-btn',
-                        className: 'btn btn-small btn-ghost',
-                        type: 'button',
-                        disabled: state.busy,
-                        onClick: () => cb.onCheckGithubAttestations(),
-                      },
-                      'Check GitHub Attestations',
-                    ),
-                  ),
-            )
-          : null,
-      )
-    : null;
-
-  // Option B: Your Own GitHub Fork
-  const forkHighlighted =
-    state.highlightFallback === 'reviewer-fork' || preGate.exceedsCompactCeiling;
-  const forkOption = isGithubPublic
-    ? h(
-        'div',
-        {
-          className: `acc-option${selected === 'fork' ? ' is-selected' : ''}${forkHighlighted ? ' dynamic-option-highlight' : ''}`,
-          id: 'reviewer-fork-section',
-        },
-        h(
-          'button',
-          {
-            className: 'acc-head',
-            type: 'button',
-            ariaExpanded: selected === 'fork' ? 'true' : 'false',
-            onClick: () => selectMethod('fork'),
-          },
-          h(
-            'div',
-            { className: 'acc-head-left' },
-            h('span', { className: 'radio-dot', ariaHidden: 'true' }),
-            h(
-              'span',
-              null,
-              h('span', { className: 'acc-title' }, 'Your Own GitHub Fork'),
-              h(
-                'span',
-                { className: 'acc-sub' },
-                'Uses your free GitHub Actions minutes · No 15k LoC cap · No shared daily limit',
-              ),
-            ),
-          ),
-          h(
-            'span',
-            { className: 'status-pill status-pass' },
-            forkHighlighted ? 'Best Fit · Verified Gold' : 'Mints Verified Gold',
-          ),
-        ),
-        selected === 'fork'
-          ? h(
-              'div',
-              { className: 'acc-body' },
-              h(
-                'p',
-                { className: 'dynamic-option-desc' },
-                'Fork ',
+                'div',
+                { className: 'oauth-signed-in-row', id: 'github-oauth-signed-in' },
                 h(
-                  'a',
-                  {
-                    href: TOOL_META.reviewerForkTemplateUrl,
-                    target: '_blank',
-                    rel: 'noopener noreferrer',
-                  },
-                  'cleansheet-runner',
+                  'div',
+                  { className: 'oauth-user-chip' },
+                  h('span', { className: 'status-pill status-pass' }, `✓ @${state.oauthSession.login}`),
+                  h(
+                    'span',
+                    { className: 'dynamic-muted' },
+                    'Signed in for abuse mitigation (read-only identity · up to 10 builds/UTC day)',
+                  ),
+                  cb.onSignOutGithub
+                    ? h(
+                        'button',
+                        {
+                          id: 'github-signout-btn',
+                          className: 'text-link-btn',
+                          type: 'button',
+                          onClick: () => cb.onSignOutGithub?.(),
+                        },
+                        'Sign out',
+                      )
+                    : null,
                 ),
-                ' once; it invokes ANRG’s official reusable workflow so GitHub still signs a cryptographic ',
-                h('strong', null, 'Verified Gold'),
-                ' attestation.',
+                h(
+                  'div',
+                  { className: 'inline-actions' },
+                  h(
+                    'button',
+                    {
+                      id: 'dispatch-public-pool-btn',
+                      className: 'btn btn-primary',
+                      type: 'button',
+                      disabled: state.busy,
+                      onClick: () => cb.onDispatchPublicPool('oauth'),
+                    },
+                    state.busy ? 'Dispatching…' : 'Start Clean-Room Build',
+                  ),
+                  h(
+                    'button',
+                    {
+                      id: 'check-attestations-btn',
+                      className: 'text-link-btn',
+                      type: 'button',
+                      disabled: state.busy,
+                      onClick: () => cb.onCheckGithubAttestations(),
+                    },
+                    'Already verified? Check GitHub attestations →',
+                  ),
+                ),
+              )
+            : h(
+                'div',
+                { className: 'oauth-signin-stack' },
+                h(
+                  'div',
+                  { className: 'oauth-cta-row' },
+                  h(
+                    'button',
+                    {
+                      id: 'github-signin-btn',
+                      className: 'btn btn-github',
+                      type: 'button',
+                      disabled: state.busy,
+                      onClick: () => cb.onSignInGithub?.(),
+                    },
+                    'Sign in with GitHub',
+                  ),
+                  h(
+                    'button',
+                    {
+                      id: 'check-attestations-btn',
+                      className: 'text-link-btn',
+                      type: 'button',
+                      disabled: state.busy,
+                      onClick: () => cb.onCheckGithubAttestations(),
+                    },
+                    'Already verified? Check GitHub attestations →',
+                  ),
+                ),
+                h(
+                  'div',
+                  { className: 'oauth-privacy-box' },
+                  h(
+                    'p',
+                    { className: 'oauth-privacy-line' },
+                    h('strong', null, 'Why GitHub Sign-In? '),
+                    'Abuse mitigation & fair rate limiting on ANRG’s free shared runner (account ≥ 30 days old · up to 10 builds/UTC day). Requests ',
+                    h('strong', null, 'zero repository scopes, zero write permissions, and zero email access'),
+                    '.',
+                  ),
+                ),
               ),
+          h(
+            'details',
+            {
+              className: 'passcode-disclosure',
+              id: 'reviewer-passcode-disclosure',
+              open: Boolean(state.passcodeOpen || state.passcode),
+            },
+            h(
+              'summary',
+              {
+                className: 'passcode-summary',
+                onClick: (e) => {
+                  e.preventDefault();
+                  cb.onChangeState({ passcodeOpen: !state.passcodeOpen }, true);
+                },
+              },
+              'Have a conference or journal reviewer passcode?',
+            ),
+            h(
+              'div',
+              { className: 'passcode-body' },
               h(
                 'div',
-                { className: 'fork-inputs-grid' },
+                { className: 'auth-input-row' },
                 h('input', {
-                  id: 'reviewer-fork-repo-input',
-                  className: 'text-input',
-                  type: 'text',
-                  placeholder: '<your-username>/cleansheet-runner',
-                  value: state.forkRepo,
-                  onInput: (e) =>
-                    cb.onChangeState({ forkRepo: (e.target as HTMLInputElement).value }),
-                }),
-                h('input', {
-                  id: 'reviewer-fork-pat-input',
+                  id: 'verify-passcode-input',
                   className: 'text-input',
                   type: 'password',
-                  placeholder: 'Transient PAT (actions:write on your fork only)',
-                  value: state.forkPat,
+                  placeholder: 'Enter reviewer passcode (no GitHub login needed)',
+                  value: state.passcode,
                   autocomplete: 'off',
                   onInput: (e) =>
-                    cb.onChangeState({ forkPat: (e.target as HTMLInputElement).value }),
+                    cb.onChangeState({ passcode: (e.target as HTMLInputElement).value }),
                 }),
+                h(
+                  'button',
+                  {
+                    id: 'dispatch-passcode-btn',
+                    className: 'btn btn-small btn-primary',
+                    type: 'button',
+                    disabled: state.busy,
+                    onClick: () => cb.onDispatchPublicPool('passcode'),
+                  },
+                  state.busy ? 'Dispatching…' : 'Start Build with Passcode',
+                ),
               ),
               h(
-                'div',
-                { className: 'inline-actions' },
-                h(
-                  'button',
-                  {
-                    id: 'dispatch-reviewer-fork-btn',
-                    className: 'btn btn-primary',
-                    type: 'button',
-                    disabled: state.busy,
-                    onClick: () => cb.onDispatchReviewerFork(),
-                  },
-                  state.busy ? 'Dispatching…' : 'Dispatch on My Fork',
-                ),
-                h(
-                  'button',
-                  {
-                    className: 'btn btn-small btn-ghost',
-                    type: 'button',
-                    disabled: state.busy,
-                    onClick: () =>
-                      cb.onCheckGithubAttestations(state.forkRepo.trim() || undefined),
-                  },
-                  'Verify Fork Attestation',
-                ),
+                'span',
+                { className: 'dynamic-muted' },
+                'Passcodes are issued to conference/journal reviewers for anonymous shared-pool runs and stay in memory only.',
               ),
-            )
-          : null,
-      )
-    : null;
+            ),
+          ),
+        )
+      : h(
+          'div',
+          { className: 'inline-actions' },
+          h(
+            'span',
+            { className: 'dynamic-muted' },
+            !state.workerConfigured
+              ? 'Shared Cloud Worker is not configured — use Your Own GitHub Fork or Local Docker CLI.'
+              : 'Shared Cloud Verifier is unavailable for this commit — resolve Step 1 blockers or use another method below.',
+          ),
+          h(
+            'button',
+            {
+              id: 'check-attestations-btn',
+              className: 'btn btn-small btn-ghost',
+              type: 'button',
+              disabled: state.busy,
+              onClick: () => cb.onCheckGithubAttestations(),
+            },
+            'Check GitHub Attestations',
+          ),
+        ),
+  );
+}
 
-  // Option C: Local Docker CLI & JSON Upload
+function renderForkMethodBlock(
+  state: DynamicPanelState,
+  cb: DynamicPanelCallbacks,
+  forkHighlighted: boolean,
+  isPrimary: boolean,
+): HTMLElement {
+  return h(
+    'div',
+    {
+      className: `runner-method-box${isPrimary ? ' is-primary' : ''}${forkHighlighted ? ' dynamic-option-highlight is-selected' : ''}`,
+      id: 'reviewer-fork-section',
+    },
+    h(
+      'div',
+      { className: 'runner-method-head' },
+      h(
+        'div',
+        { className: 'runner-method-title-group' },
+        h('strong', { className: 'acc-title' }, 'Your Own GitHub Fork'),
+        h(
+          'span',
+          { className: 'acc-sub' },
+          'Uses your free GitHub Actions minutes · No 15k LoC cap · No shared daily limit',
+        ),
+      ),
+      h(
+        'span',
+        { className: 'status-pill status-pass' },
+        forkHighlighted ? 'Best Fit · Verified Gold' : 'Mints Verified Gold',
+      ),
+    ),
+    h(
+      'p',
+      { className: 'dynamic-option-desc' },
+      'Fork ',
+      h(
+        'a',
+        {
+          href: TOOL_META.reviewerForkTemplateUrl,
+          target: '_blank',
+          rel: 'noopener noreferrer',
+        },
+        'cleansheet-runner',
+      ),
+      ' once; it invokes ANRG’s official reusable workflow so GitHub still signs a cryptographic ',
+      h('strong', null, 'Verified Gold'),
+      ' attestation.',
+    ),
+    h(
+      'div',
+      { className: 'fork-inputs-grid' },
+      h('input', {
+        id: 'reviewer-fork-repo-input',
+        className: 'text-input',
+        type: 'text',
+        placeholder: '<your-username>/cleansheet-runner',
+        value: state.forkRepo,
+        onInput: (e) => cb.onChangeState({ forkRepo: (e.target as HTMLInputElement).value }),
+      }),
+      h('input', {
+        id: 'reviewer-fork-pat-input',
+        className: 'text-input',
+        type: 'password',
+        placeholder: 'Transient PAT (actions:write on your fork only)',
+        value: state.forkPat,
+        autocomplete: 'off',
+        onInput: (e) => cb.onChangeState({ forkPat: (e.target as HTMLInputElement).value }),
+      }),
+    ),
+    h(
+      'div',
+      { className: 'inline-actions' },
+      h(
+        'button',
+        {
+          id: 'dispatch-reviewer-fork-btn',
+          className: 'btn btn-primary',
+          type: 'button',
+          disabled: state.busy,
+          onClick: () => cb.onDispatchReviewerFork(),
+        },
+        state.busy ? 'Dispatching…' : 'Dispatch on My Fork',
+      ),
+      h(
+        'button',
+        {
+          className: 'btn btn-small btn-ghost',
+          type: 'button',
+          disabled: state.busy,
+          onClick: () => cb.onCheckGithubAttestations(state.forkRepo.trim() || undefined),
+        },
+        'Verify Fork Attestation',
+      ),
+    ),
+  );
+}
+
+function renderCliMethodBlock(cliCmd: string, isPrimary: boolean): HTMLElement {
   let copyCliBtn: HTMLButtonElement | null = null;
   copyCliBtn = h(
     'button',
@@ -1692,102 +1618,215 @@ function renderRunnerAccordion(
     'Copy CLI Command',
   );
 
-  const cliOption = h(
+  return h(
     'div',
     {
-      className: `acc-option${selected === 'cli' ? ' is-selected' : ''}`,
+      className: `runner-method-box${isPrimary ? ' is-primary' : ''}`,
       id: 'local-cli-section',
     },
     h(
-      'button',
-      {
-        className: 'acc-head',
-        type: 'button',
-        ariaExpanded: selected === 'cli' ? 'true' : 'false',
-        onClick: () => selectMethod('cli'),
-      },
+      'div',
+      { className: 'runner-method-head' },
       h(
         'div',
-        { className: 'acc-head-left' },
-        h('span', { className: 'radio-dot', ariaHidden: 'true' }),
+        { className: 'runner-method-title-group' },
+        h('strong', { className: 'acc-title' }, 'Local Docker CLI & Upload Result JSON'),
         h(
           'span',
-          null,
-          h('span', { className: 'acc-title' }, 'Local Docker CLI & Upload Result JSON'),
-          h(
-            'span',
-            { className: 'acc-sub' },
-            'Best for private repos, double-blind submissions, or offline local debugging',
-          ),
+          { className: 'acc-sub' },
+          'For private repos, double-blind submissions, or local debugging',
         ),
       ),
       h('span', { className: 'status-pill status-warn' }, 'Self-Reported Result'),
     ),
-    selected === 'cli'
-      ? h(
+    h(
+      'p',
+      { className: 'dynamic-option-desc' },
+      'Run offline Docker verification locally and upload ',
+      h('code', null, 'cleansheet-dynamic.v2.json'),
+      ' to inspect static + dynamic results side-by-side.',
+    ),
+    h('pre', { className: 'template-code dynamic-cli-cmd' }, cliCmd),
+    h(
+      'div',
+      { className: 'inline-actions' },
+      copyCliBtn,
+      h(
+        'label',
+        { className: 'btn btn-small btn-primary', htmlFor: 'dynamic-json-input' },
+        'Upload cleansheet-dynamic.v2.json',
+      ),
+    ),
+  );
+}
+
+function renderRunnerCard(
+  report: ScorecardReportV1,
+  state: DynamicPanelState,
+  cb: DynamicPanelCallbacks,
+  fileInput: HTMLElement,
+  inlineStatusCallout: HTMLElement | null = null,
+  embedded = false,
+): HTMLElement {
+  const preGate = evaluateStaticPreGate(report);
+  const isGithubPublic = report.target.sourceKind === 'github-public';
+  const primary = resolveSelectedMethod(report, state);
+  const cloudBlocked = !state.workerConfigured || !preGate.eligible;
+  const forkHighlighted =
+    state.highlightFallback === 'reviewer-fork' || preGate.exceedsCompactCeiling;
+  const cliCmd = buildLocalCliCommand(report);
+
+  let preGateCallout: HTMLElement | null = null;
+  if (isGithubPublic && !preGate.eligible) {
+    if (preGate.exceedsCompactCeiling && preGate.reasons.length === 1) {
+      preGateCallout = h(
+        'div',
+        { className: 'callout callout-warn' },
+        h(
+          'span',
+          null,
+          h('strong', null, `Repo exceeds 15,000 LoC (${report.summary.ownedLoc.toLocaleString()} LoC): `),
+          'Use ',
+          h('strong', null, 'Your Own GitHub Fork'),
+          ' below to run on your own free Actions minutes and still mint ',
+          h('strong', null, 'Verified Gold'),
+          '.',
+        ),
+      );
+    } else {
+      preGateCallout = h(
+        'div',
+        { className: 'dynamic-pregate-box' },
+        h(
           'div',
-          { className: 'acc-body' },
-          h(
-            'p',
-            { className: 'dynamic-option-desc' },
-            'Run offline Docker verification on your own machine and upload ',
-            h('code', null, 'cleansheet-dynamic.v2.json'),
-            ' to inspect static + dynamic results side-by-side (labeled Self-Reported unless Sigstore-attested).',
-          ),
-          h('pre', { className: 'template-code dynamic-cli-cmd' }, cliCmd),
+          { className: 'dynamic-pregate-head' },
           h(
             'div',
-            { className: 'inline-actions' },
-            copyCliBtn,
-            h(
-              'label',
-              { className: 'btn btn-small btn-primary', htmlFor: 'dynamic-json-input' },
-              'Upload cleansheet-dynamic.v2.json',
-            ),
+            { className: 'dynamic-subhead' },
+            'Shared Cloud Pre-Gate (≤ 15k LoC · Official Toolchain · Zero Soundness Bypasses)',
+          ),
+          cb.onSwitchToStaticTab
+            ? h(
+                'button',
+                {
+                  className: 'btn btn-small btn-secondary',
+                  type: 'button',
+                  onClick: () => cb.onSwitchToStaticTab?.(),
+                },
+                '← Back to Step 1',
+              )
+            : null,
+        ),
+        h(
+          'ul',
+          { className: 'dynamic-reasons-list' },
+          ...preGate.reasons.map((reason) => h('li', null, reason)),
+        ),
+      );
+    }
+  }
+
+  const cloudStatusText = !state.workerConfigured
+    ? 'Worker not configured'
+    : preGate.exceedsCompactCeiling
+      ? 'Over 15k LoC'
+      : !preGate.eligible
+        ? 'Fix Step 1 first'
+        : 'Recommended · Verified Gold';
+
+  const renderMethod = (method: DynamicRunnerMethod, isPrimary: boolean): HTMLElement | null => {
+    if (method === 'cloud') {
+      return isGithubPublic
+        ? renderCloudMethodBlock(state, cb, cloudBlocked, cloudStatusText, isPrimary)
+        : null;
+    }
+    if (method === 'fork') {
+      return isGithubPublic ? renderForkMethodBlock(state, cb, forkHighlighted, isPrimary) : null;
+    }
+    return renderCliMethodBlock(cliCmd, isPrimary);
+  };
+
+  const allMethods: DynamicRunnerMethod[] = isGithubPublic ? ['cloud', 'fork', 'cli'] : ['cli'];
+  const primaryMethod: DynamicRunnerMethod = allMethods.includes(primary) ? primary : allMethods[0]!;
+  const altMethods = allMethods.filter((m) => m !== primaryMethod);
+  const altLabels: Record<DynamicRunnerMethod, string> = {
+    cloud: 'ANRG Shared Cloud',
+    fork: 'Your Own GitHub Fork',
+    cli: 'Local Docker CLI & Upload',
+  };
+  const altOpenByDefault =
+    Boolean(state.altMethodsOpen) ||
+    (state.highlightFallback === 'reviewer-fork' && altMethods.includes('fork')) ||
+    (state.highlightFallback === 'local-cli' && altMethods.includes('cli'));
+
+  return h(
+    embedded ? 'div' : 'section',
+    {
+      className: embedded ? 'kernel-runner-embedded' : 'card kernel-runner-card',
+      id: embedded ? undefined : 'kernel-runner-card',
+      ariaLabel: embedded ? undefined : 'Run Clean-Room Kernel Verification',
+    },
+    !embedded
+      ? h(
+          'div',
+          { className: 'kernel-runner-head' },
+          h(
+            'h2',
+            { className: 'kernel-section-title' },
+            isGithubPublic ? 'Run Clean-Room Kernel Verification' : 'Run Local Offline Verification',
+          ),
+          h(
+            'p',
+            { className: 'dynamic-muted' },
+            isGithubPublic
+              ? 'Compiles lake build (--network=none) and runs Lean.collectAxioms across all theorems in an isolated sandbox (~2–5 min).'
+              : 'Local .zip archives stay strictly offline in your browser. Run the Docker CLI locally and upload the resulting JSON.',
           ),
         )
       : null,
-  );
-
-  return h(
-    'section',
-    { className: 'card kernel-runner-card', ariaLabel: 'Choose ONE Way to Run Verification' },
-    h(
-      'div',
-      { className: 'kernel-runner-head' },
-      h(
-        'h2',
-        { className: 'kernel-section-title' },
-        isGithubPublic ? 'Choose ONE Way to Run Verification' : 'Run Local Offline Verification',
-      ),
-      h(
-        'p',
-        { className: 'dynamic-muted' },
-        isGithubPublic
-          ? 'All three methods run the exact same clean-room verifier — pick whichever single option fits your repository.'
-          : 'Local .zip archives stay strictly offline in your browser. Run the Docker CLI locally and upload the resulting JSON.',
-      ),
-    ),
     inlineStatusCallout,
     preGateCallout,
-    h(
-      'div',
-      { className: 'or-accordion' },
-      cloudOption,
-      isGithubPublic ? h('div', { className: 'or-divider', ariaHidden: 'true' }, 'OR') : null,
-      forkOption,
-      isGithubPublic ? h('div', { className: 'or-divider', ariaHidden: 'true' }, 'OR') : null,
-      cliOption,
-    ),
+    renderMethod(primaryMethod, true),
+    altMethods.length > 0
+      ? h(
+          'details',
+          {
+            className: 'alt-methods-disclosure',
+            id: 'alt-runner-methods',
+            open: altOpenByDefault,
+          },
+          h(
+            'summary',
+            {
+              className: 'alt-methods-summary',
+              onClick: (e) => {
+                e.preventDefault();
+                cb.onChangeState({ altMethodsOpen: !altOpenByDefault }, true);
+              },
+            },
+            h(
+              'span',
+              null,
+              `Other ways to run (${altMethods.map((m) => altLabels[m]).join(' · ')})`,
+            ),
+            h('span', { className: 'quiet-toggle' }, altOpenByDefault ? 'Hide ▴' : 'Expand ▾'),
+          ),
+          h(
+            'div',
+            { className: 'alt-methods-body' },
+            ...altMethods.map((m) => renderMethod(m, false)),
+          ),
+        )
+      : null,
     fileInput,
   );
 }
 
 /**
- * Renders the Option C Tab 2 (`Kernel Verification`) workspace:
- * - Verified Gold / dynamic result summary (with re-verify options tucked inside `<details>`)
- * - Live async progress card with stage pipeline & reload recovery
- * - Plain-English Static vs. Clean-Room comparison table + Exclusive OR runner accordion
+ * Renders the streamlined Step 2 (`Kernel Verification`) workspace:
+ * - In-flight run: focused live progress card with 4-stage pipeline & reload recovery
+ * - Completed run (ANY outcome): Result card first + collapsed "Re-run / other methods" disclosure
+ * - Not yet run: single clean runner card showing the 1 recommended method + collapsed alternatives
  */
 export function renderDynamicPanel(
   report: ScorecardReportV1,
@@ -1813,42 +1852,61 @@ export function renderDynamicPanel(
   const statusCallout = renderStatusCallout(report, state);
   const sections: Array<HTMLElement | null> = [];
 
-  if (att) {
-    if (statusCallout && (isVerified || state.inFlight)) {
+  if (state.inFlight && !isVerified) {
+    if (att) sections.push(renderAttestationSummary(report, att, cb));
+    if (statusCallout) sections.push(statusCallout);
+    sections.push(renderInFlightCard(report, state, cb));
+    sections.push(fileInput);
+  } else if (att) {
+    if (statusCallout && isVerified) {
       sections.push(statusCallout);
     }
     sections.push(renderAttestationSummary(report, att, cb));
-  }
 
-  if (state.inFlight && !isVerified) {
-    if (statusCallout && !att) sections.push(statusCallout);
-    sections.push(renderInFlightCard(report, state, cb));
-    sections.push(fileInput);
-  } else if (isVerified) {
-    if (statusCallout && !att) sections.push(statusCallout);
-    // Already cryptographically Verified Gold: tuck alternative/local CLI runner inside a quiet <details>
+    const rerunLabel = isVerified
+      ? 'Run locally or inspect another verification report'
+      : !att.buildPassed || !att.axiomClean
+        ? 'Re-run verification or try another method'
+        : 'Run Sigstore-attested verification or upload another report';
+    const rerunToggleText = !att.buildPassed || !att.axiomClean ? 'Re-run' : 'Options';
+    const shouldAutoOpenRerun =
+      Boolean(state.rerunOpen) ||
+      Boolean(
+        statusCallout &&
+          !isVerified &&
+          (state.statusKind === 'error' || state.statusKind === 'warn'),
+      ) ||
+      Boolean(state.highlightFallback);
+
     sections.push(
       h(
         'details',
-        { className: 'card quiet-details' },
+        {
+          className: 'card quiet-details',
+          id: 'rerun-verification-disclosure',
+          open: shouldAutoOpenRerun,
+        },
         h(
           'summary',
-          { className: 'quiet-summary' },
-          h(
-            'span',
-            { className: 'quiet-summary-title' },
-            'Need to run locally or inspect another verification report?',
-          ),
-          h('span', { className: 'quiet-toggle' }, 'Options'),
+          {
+            className: 'quiet-summary',
+            onClick: (e) => {
+              e.preventDefault();
+              cb.onChangeState({ rerunOpen: !shouldAutoOpenRerun }, true);
+            },
+          },
+          h('span', { className: 'quiet-summary-title' }, rerunLabel),
+          h('span', { className: 'quiet-toggle' }, rerunToggleText),
         ),
-        h('div', { className: 'quiet-body' }, renderRunnerAccordion(report, state, cb, fileInput)),
+        h(
+          'div',
+          { className: 'quiet-body' },
+          renderRunnerCard(report, state, cb, fileInput, !isVerified ? statusCallout : null, true),
+        ),
       ),
     );
   } else {
-    sections.push(renderComparisonCard());
-    // Place status/error/fallback callouts right inside the Runner Card above the OR accordion
-    // so the user sees them immediately without scrolling up past the comparison table.
-    sections.push(renderRunnerAccordion(report, state, cb, fileInput, statusCallout));
+    sections.push(renderRunnerCard(report, state, cb, fileInput, statusCallout, false));
   }
 
   return h(

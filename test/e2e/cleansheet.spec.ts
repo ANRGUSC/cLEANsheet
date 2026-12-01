@@ -101,20 +101,19 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
     await expect(rubric).toHaveAttribute('open', '');
     await expect(rubric.locator('.category-item')).toHaveCount(6);
 
-    const glossary = page.locator('#paper-glossary');
-    await expect(glossary).not.toHaveAttribute('open', '');
-    await glossary.locator('summary').click();
-    await expect(glossary).toHaveAttribute('open', '');
-    await expect(glossary).toContainText('cLEANsheet Verified Gold');
-    await expect(glossary.locator('a[href*="lean-adoption-2026.pdf"]')).toBeVisible();
+    // Reference panels no longer clutter the page bottom; they open cleanly in an in-place modal from the top bar
+    await expect(page.locator('#cleansheet-help-modal')).toHaveCount(0);
+    await page.locator('#topbar-glossary-link').click();
+    await expect(page.locator('#cleansheet-help-modal')).toBeVisible();
+    await expect(page.locator('#paper-glossary')).toContainText('cLEANsheet Verified Gold');
+    await expect(page.locator('#paper-glossary a[href*="lean-adoption-2026.pdf"]')).toBeVisible();
 
-    const limitations = page.locator('#scope-limitations');
-    await expect(limitations).not.toHaveAttribute('open', '');
-    await limitations.locator('summary').click();
-    await expect(limitations).toHaveAttribute('open', '');
+    await page.locator('#help-tab-limitations').click();
     await expect(
-      limitations.getByText('Static Hygiene ≠ Compiling Proof (v1 Boundary):'),
+      page.locator('#scope-limitations').getByText('Static Hygiene ≠ Compiling Proof (v1 Boundary):'),
     ).toBeVisible();
+    await page.locator('#help-modal-close-btn').click();
+    await expect(page.locator('#cleansheet-help-modal')).toHaveCount(0);
 
     expect(net.unauthorizedExternalCalls).toEqual([]);
     expect(net.githubApiCalls).toEqual([]);
@@ -154,9 +153,12 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
     expect(net.githubApiCalls.length).toBeLessThanOrEqual(3);
     expect(net.rawGithubCalls.length).toBeGreaterThan(0);
 
-    // Clicking "Read limitations →" opens #scope-limitations
+    // Clicking "Read limitations →" opens the in-place Help modal on Scope & Limitations
     await page.getByRole('link', { name: 'Read limitations →' }).click();
-    await expect(page.locator('#scope-limitations')).toHaveAttribute('open', '');
+    await expect(page.locator('#cleansheet-help-modal')).toBeVisible();
+    await expect(page.locator('#scope-limitations')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#cleansheet-help-modal')).toHaveCount(0);
 
     // 2B: Older pinned SHA surfaces stale-HEAD callout & "Audit latest main" upgrades to newest SHA
     await page.goto(`./?repo=example-lab/gold-paper&ref=${GOLD_SHA_OLD}`);
@@ -565,18 +567,22 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
 
     await page.goto('./?repo=example-lab/gold-paper&ref=main');
     await expect(page.locator('.tier-gold')).toHaveText('cLEANsheet Static Gold');
-    // Verdict card clearly signals Static Gold is Stage 1 of 2 and offers 1-click upgrade to Verified Gold
-    await expect(page.locator('#cert-ladder-strip')).toContainText('Higher Certification Available');
+    // Unified 2-step certification stepper guides the user through Step 1 + Step 2 with 1-click transition
+    await expect(page.locator('#cert-stepper')).toContainText('1 of 2 steps complete');
     await page.locator('#verdict-upgrade-gold-btn').click();
-    await expect(page.locator('#dynamic-verification-panel')).toContainText(
-      'Choose ONE Way to Run Verification',
-    );
+    await expect(page.locator('#kernel-runner-card')).toContainText('Run Clean-Room Kernel Verification');
+    await expect(page.locator('#dynamic-verification-panel')).not.toContainText('Stage 2 of 2: Earn cLEANsheet Verified Gold');
 
-    // 10A: Select Local Docker CLI option and upload cleansheet-dynamic.v2.json -> stays Self-Reported
-    await page.locator('#local-cli-section .acc-head').click();
+    // Primary runner (Shared Cloud) is shown cleanly; alternative methods start collapsed
+    await expect(page.locator('#github-signin-btn')).toHaveText('Sign in with GitHub');
+    await expect(page.locator('.oauth-privacy-box')).toContainText('zero repository scopes');
+    await expect(page.locator('#alt-runner-methods')).not.toHaveAttribute('open', '');
+
+    // 10A: Expand alternative methods -> upload cleansheet-dynamic.v2.json -> stays Self-Reported & collapses runner options
+    await page.locator('#alt-runner-methods summary').click();
     const localDynamicJson = JSON.stringify({
       schemaVersion: 'cleansheet-dynamic.v2',
-      verifierVersion: '2.0.0',
+      verifierVersion: '2.1.0',
       executedAt: '2026-11-29T03:00:00Z',
       target: { owner: 'example-lab', repo: 'gold-paper', commitSha: GOLD_SHA_NEW },
       environment: {
@@ -607,14 +613,12 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
     await expect(page.locator('.tier-gold')).toHaveText('cLEANsheet Static Gold');
     await expect(page.locator('.banner-badges')).toContainText('Self-Reported Dynamic Result');
     await expect(page.locator('#dynamic-result-summary')).toContainText('Clean (8 theorems)');
+    // After ANY completed run, runner options are neatly collapsed instead of cluttered/expanded
+    await expect(page.locator('#rerun-verification-disclosure')).not.toHaveAttribute('open', '');
 
-    // 10B: Shared Cloud Verifier shows 1-click Sign in with GitHub + privacy explanation + quiet Reviewer Passcode disclosure
-    await page.locator('#shared-cloud-section .acc-head').click();
+    // 10B: Expand re-run disclosure -> submit reviewer passcode -> hit 429 cap -> auto-opens Reviewer Fork fallback
+    await page.locator('#rerun-verification-disclosure > summary').click();
     await expect(page.locator('#github-signin-btn')).toHaveText('Sign in with GitHub');
-    await expect(page.locator('.oauth-privacy-box')).toContainText('abuse mitigation');
-    await expect(page.locator('.oauth-privacy-box')).toContainText('zero repository scopes');
-
-    // Expand quiet reviewer passcode link -> hit 429 cap -> surfaces visible inline notice with error code & pre-filled GitHub Bug Report link -> auto-selects & highlights Reviewer Fork
     await page.locator('#reviewer-passcode-disclosure summary').click();
     await page.locator('#verify-passcode-input').fill('CONF-2026');
     await page.locator('#dispatch-passcode-btn').click();
@@ -684,9 +688,9 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
 
     await page.goto('./?repo=example-lab/gold-paper&ref=main');
     await expect(page.locator('.tier-gold')).toHaveText('cLEANsheet Static Gold');
-    // Tab 2 pill shows live running indicator & Tab 1 handoff reflects resumed state
+    // Unified 2-step stepper shows live running indicator & resumed-after-reload guide
     await expect(page.locator('#tab-kernel-verification .live-dot')).toBeVisible();
-    await expect(page.locator('.handoff-card')).toContainText('Resumed after reload');
+    await expect(page.locator('#cert-stepper')).toContainText('resumed after reload');
 
     await page.locator('#tab-kernel-verification').click();
     await expect(page.locator('#dynamic-inflight-card')).toContainText(

@@ -4,6 +4,7 @@ import type { CategoryVerdict, Finding, ScorecardReportV1 } from '../../core/typ
 import { h } from '../dom';
 import { renderExportActions } from './export-bar';
 import { openGlossaryPanel } from './glossary';
+import { openLimitationsPanel } from './limitations';
 
 export interface ScorecardCallbacks {
   onAuditLatestHead: (defaultBranch: string) => void;
@@ -365,82 +366,6 @@ export function renderVerdictCard(
         )
       : null,
 
-    summary.verificationScope === 'dynamic-verified'
-      ? h(
-          'div',
-          { className: 'cert-ladder-strip is-verified', id: 'cert-ladder-strip' },
-          h(
-            'div',
-            { className: 'cert-ladder-text' },
-            h('strong', null, '✓ Highest Certification Achieved — Stages 1 & 2 Complete'),
-            h(
-              'span',
-              null,
-              'Static hygiene passed AND offline clean-room kernel build + axiom audit cryptographically verified.',
-            ),
-          ),
-          cb.onOpenKernelVerification
-            ? h(
-                'button',
-                {
-                  className: 'btn btn-small btn-secondary',
-                  type: 'button',
-                  onClick: () => cb.onOpenKernelVerification?.(),
-                },
-                'View Kernel Proof',
-              )
-            : null,
-        )
-      : summary.tier === 'Gold'
-        ? h(
-            'div',
-            { className: 'cert-ladder-strip is-upgrade-ready', id: 'cert-ladder-strip' },
-            h(
-              'div',
-              { className: 'cert-ladder-text' },
-              h(
-                'strong',
-                null,
-                'Stage 1 of 2 Complete — Higher Certification Available: cLEANsheet Verified Gold',
-              ),
-              h(
-                'span',
-                null,
-                'Static Gold checks source hygiene only. Complete Stage 2 (Clean-Room Kernel Verification) to prove offline lake build + zero hidden axioms.',
-              ),
-            ),
-            cb.onOpenKernelVerification
-              ? h(
-                  'button',
-                  {
-                    id: 'verdict-upgrade-gold-btn',
-                    className: 'btn btn-small btn-primary',
-                    type: 'button',
-                    onClick: () => cb.onOpenKernelVerification?.(),
-                  },
-                  'Upgrade to Verified Gold →',
-                )
-              : null,
-          )
-        : h(
-            'div',
-            { className: 'cert-ladder-strip is-stage1', id: 'cert-ladder-strip' },
-            h(
-              'div',
-              { className: 'cert-ladder-text' },
-              h(
-                'strong',
-                null,
-                'Certification Pipeline: Stage 1 of 2 (Static Hygiene) → Stage 2 (Verified Gold)',
-              ),
-              h(
-                'span',
-                null,
-                'Resolve static items below to reach Static Gold, then run Clean-Room Kernel Verification for our highest Verified Gold badge.',
-              ),
-            ),
-          ),
-
     h(
       'div',
       { className: 'trust-line' },
@@ -457,11 +382,7 @@ export function renderVerdictCard(
             href: '#scope-limitations',
             onClick: (e) => {
               e.preventDefault();
-              const panel = document.getElementById('scope-limitations') as HTMLDetailsElement | null;
-              if (panel) {
-                panel.open = true;
-                panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-              }
+              openLimitationsPanel();
             },
           },
           'Read limitations →',

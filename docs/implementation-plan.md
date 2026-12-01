@@ -1,9 +1,9 @@
 # cLEANsheet — Implementation Plan
 
-> **Status:** `v2.4.0` Live in Production — M0–M5 Complete + Expandable Step 2 Pass/Warn/Fail Checklist, Strict Default-Target Enforcement + Permissive Fallback Build/Axiom Analysis (`verifierVersion 2.1.0`), Decoupled Runner Provenance, 1-Click GitHub OAuth, Real-Time Runner Telemetry (`POST /verify/progress`), AI Fix Prompts & Expandable Paper Glossary  
+> **Status:** `v2.5.0` Live in Production — M0–M5 Complete + Unified 2-Step Certification Stepper, Streamlined Step 2 Runner & Post-Run Collapse, In-Place Guide/Limitations Modal, Expandable Step 2 Pass/Warn/Fail Checklist & Strict Default-Target Verification (`verifierVersion 2.1.0`)  
 > **Companion Docs:** [Product Description](./product-description.md) · [Implementation Architecture](./architecture.md) · [Engineering Premortem](./premortem.md)  
 > **Reference Study Repo:** [`ANRGUSC/lean-engineering-study`](https://github.com/ANRGUSC/lean-engineering-study)  
-> **Live Deployment (`v2.4.0`):** `https://anrgusc.github.io/cLEANsheet/` · **Edge Worker:** `https://cleansheet-worker.northernlightssoftware.workers.dev`
+> **Live Deployment (`v2.5.0`):** `https://anrgusc.github.io/cLEANsheet/` · **Edge Worker:** `https://cleansheet-worker.northernlightssoftware.workers.dev`
 
 ### Milestone Progress
 
@@ -16,7 +16,7 @@
 | **M4** | **Done** | Live benchmark validation against `ANRGUSC/lean-engineering-study` repos, scanner hardening & regression fixtures (`395292e`, `6f685a5`; 9 test files, 55/55 passing), `v1.0.0` launch (`c7648a2`) |
 | **v1.1 UX Polish** | **Done** | Focused Triage UX redesign (`d92b674`, `v1.1.0` — merged top bar, collapsed options on permalinks, verdict-first hero with inline `Export ▾` menu & 1-line summary, triage-sorted categories) + prominent verdict/category issue-reporting links (`5ac5533`..`cdfbc08`, `v1.1.1`) |
 | **M5 (v2)** | **Live** | Clean-room two-phase Docker sandbox (`v2/sandbox/`, public `ghcr.io/anrgusc/cleansheet-sandbox:v2`), combined CLI (`v2/cli/` with nested `lean/` package auto-detection), reusable Sigstore-attested `.github/workflows/verify.yml`, `ANRGUSC` GitHub App–authenticated Cloudflare Worker (`/verify`, `/verify/status`, `/verify/record`, `VERIFY_CACHE` KV), `v2/reviewer-fork/` template, frontend v2 dynamic bridge & UI panel. **Live E2E verified** via `POST /verify` on `electronjoe/lifo-backpressure-lean@94cc56f` (run `#46226359760`: Lean `v4.33.1` + Mathlib offline `--network=none` build passed in 83.6s, 19 modules / 122 theorems axiom-clean, Sigstore OIDC attested, permanently cached in KV → `cLEANsheet Verified Gold`) |
-| **v2.4 Diagnostics** | **Live** | Expandable Step 2 Pass/Warn/Fail checklist mirroring Step 1 (`Offline Build`, `Transitive Axiom Audit`, `Runner Provenance`, optional `Static Gold Gate`) with auto-expanded failures, copyable fix snippets, and collapsed raw verifier output; strict `fail_no_default_target` check + permissive `lake build <declared_libs>` fallback & axiom analysis (`verifierVersion 2.1.0`); decoupled `isTrustedRunnerProvenance`; Stage 1 Category 3 informational `missing_default_target` note; mirror-warning log filtering; Worker cache preserves passing `2.0.0` Verified Gold entries while invalidating stale `2.0.0` failures (10/10 Vitest files, 73/73 unit tests + 12/12 Playwright E2E passing) |
+| **v2.4–2.5 UX & Diagnostics** | **Live** | Unified 2-step certification stepper (`Step 1: Static Hygiene → Step 2: Kernel Verification → Verified Gold`) replacing redundant verdict/handoff banners; removed verbose comparison table; streamlined Step 2 runner showing 1 recommended option + collapsed alternatives and collapsing runner options after ANY completed run; moved `Terminology & Guide` + `Scope & Limitations` into an in-place top-bar modal; expandable Step 2 Pass/Warn/Fail checklist + strict `fail_no_default_target` check with permissive `lake build <declared_libs>` fallback & axiom analysis (`verifierVersion 2.1.0`); red `✗ 3. Offline Build` live progress state on build failure (10/10 Vitest files, 73/73 unit tests + 12/12 Playwright E2E passing) |
 
 ---
 
