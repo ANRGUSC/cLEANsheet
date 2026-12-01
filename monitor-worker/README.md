@@ -1,0 +1,38 @@
+# cLEANsheet arXiv Monitor Worker (`cleansheet-monitor`)
+
+Isolated Cloudflare Worker for polite daily monitoring of arXiv preprints with Lean 4 formalizations across the 15 engineering & applied-theory categories studied in [`ANRGUSC/lean-engineering-study`](https://github.com/ANRGUSC/lean-engineering-study).
+
+- **Design Proposal:** [docs/arxiv-monitor-proposal.md](../docs/arxiv-monitor-proposal.md)
+- **Phase 1 Plan (Phase 2–Ready):** [docs/arxiv-monitor-phase1-plan.md](../docs/arxiv-monitor-phase1-plan.md)
+- **Interactive Web App Worker (Separate):** [cloudflare-worker/README.md](../cloudflare-worker/README.md)
+
+## One-Time Cloudflare Provisioning
+
+1. **Onboard `scotthmoeller.com` for Cloudflare Email Service:**
+   - In the Cloudflare Dashboard → **Compute → Email Service → Email Sending**, onboard `scotthmoeller.com` (auto-provisions `cf-bounce` MX, SPF, DKIM, and DMARC records).
+2. **Create D1 database & apply migrations:**
+   ```bash
+   cd monitor-worker
+   wrangler d1 create cleansheet-monitor-db
+   # Paste the returned database_id into monitor-worker/wrangler.toml and uncomment [[d1_databases]]
+   wrangler d1 migrations apply cleansheet-monitor-db --remote
+   ```
+3. **Create R2 snapshot bucket:**
+   ```bash
+   wrangler r2 bucket create cleansheet-monitor-snapshots
+   # Uncomment [[r2_buckets]] in monitor-worker/wrangler.toml
+   ```
+4. **Configure secrets (reusing the `ANRGUSC` GitHub App):**
+   ```bash
+   wrangler secret put GITHUB_APP_ID
+   wrangler secret put GITHUB_APP_INSTALLATION_ID
+   wrangler secret put GITHUB_APP_PRIVATE_KEY < path/to/cleansheet-verifier.private-key.pem
+   wrangler secret put OPERATOR_EMAIL
+   wrangler secret put ADMIN_TOKEN
+   # Optional non-blocking 4-way role tagger (defaults to 'unclassified' if omitted):
+   wrangler secret put ROLE_TAGGER_API_KEY
+   ```
+5. **Deploy:**
+   ```bash
+   wrangler deploy
+   ```

@@ -75,7 +75,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['src/worker/**/*.ts', 'cloudflare-worker/src/**/*.ts'],
+    files: ['src/worker/**/*.ts', 'cloudflare-worker/src/**/*.ts', 'monitor-worker/src/**/*.ts'],
     languageOptions: {
       globals: globals.worker,
     },

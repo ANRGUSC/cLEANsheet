@@ -63,6 +63,11 @@ on:
         required: false
         type: boolean
         default: false
+      force_bypass_pregate:
+        description: 'Allow trusted internal bot dispatches to bypass the 15k LoC static pre-gate (up to 50k LoC)'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read

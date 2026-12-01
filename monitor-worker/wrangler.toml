@@ -1,0 +1,46 @@
+name = "cleansheet-monitor"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+
+[triggers]
+# Mon-Fri 03:00 UTC (~2h after arXiv's Sun-Thu evening US Eastern daily announcements)
+crons = ["0 3 * * 1-5"]
+
+[vars]
+ARXIV_CATEGORIES = "eess.SY,eess.SP,eess.IV,eess.AS,math.OC,math.DS,physics.flu-dyn,cs.CE,cs.IT,cs.NI,cs.DC,cs.CR,cs.RO,cs.GT,cs.PF"
+VERIFY_DISPATCH_REPO = "ANRGUSC/cLEANsheet"
+VERIFY_WORKFLOW_REF = "main"
+CLEANSHEET_WEB_URL = "https://anrgusc.github.io/cLEANsheet/"
+BOT_MAX_OWNED_LOC = "50000"
+BOT_MAX_DAILY_BUILDS = "15"
+BOT_MAX_DAILY_FULLTEXT_FETCHES = "15"
+DIGEST_FROM = "cLEANsheet Monitor <cleansheet@scotthmoeller.com>"
+ROLE_TAGGER_ENABLED = "true"
+
+# Uncomment once DailyArxivMonitorWorkflow is wired in P1-M6:
+# [[workflows]]
+# name = "daily-arxiv-monitor"
+# binding = "MONITOR_WORKFLOW"
+# class_name = "DailyArxivMonitorWorkflow"
+
+[[kv_namespaces]]
+binding = "VERIFY_CACHE"
+id = "a7b28012e57442979a7cd6e0a93689d4"
+
+# Provision in Cloudflare Dashboard / Wrangler before live deploy:
+#   wrangler d1 create cleansheet-monitor-db
+#   wrangler d1 migrations apply cleansheet-monitor-db --remote
+# [[d1_databases]]
+# binding = "MONITOR_DB"
+# database_name = "cleansheet-monitor-db"
+# database_id = "<PROVISIONED_D1_DATABASE_ID>"
+
+# Provision before live deploy:
+#   wrangler r2 bucket create cleansheet-monitor-snapshots
+# [[r2_buckets]]
+# binding = "SNAPSHOT_BUCKET"
+# bucket_name = "cleansheet-monitor-snapshots"
+
+# Onboard scotthmoeller.com under Compute -> Email Service -> Email Sending:
+# [[send_email]]
+# name = "EMAIL"

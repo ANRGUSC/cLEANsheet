@@ -1,0 +1,223 @@
+import type { DynamicAttestationV2, ScorecardReportV1 } from '../../src/core';
+import type { GitHubAppEnv } from '../../cloudflare-worker/src/github-app';
+import type { WorkerKvStore } from '../../cloudflare-worker/src/verify';
+
+export const DEFAULT_ARXIV_CATEGORIES = [
+  'eess.SY',
+  'eess.SP',
+  'eess.IV',
+  'eess.AS',
+  'math.OC',
+  'math.DS',
+  'physics.flu-dyn',
+  'cs.CE',
+  'cs.IT',
+  'cs.NI',
+  'cs.DC',
+  'cs.CR',
+  'cs.RO',
+  'cs.GT',
+  'cs.PF',
+] as const;
+
+export const DEFAULT_BOT_MAX_OWNED_LOC = 50_000;
+export const DEFAULT_BOT_MAX_DAILY_BUILDS = 15;
+export const DEFAULT_BOT_MAX_DAILY_FULLTEXT_FETCHES = 15;
+export const DEFAULT_CLEANSHEET_WEB_URL = 'https://anrgusc.github.io/cLEANsheet/';
+export const DEFAULT_DIGEST_FROM = 'cLEANsheet Monitor <cleansheet@scotthmoeller.com>';
+
+export type Role4Way =
+  | 'eng_algorithmic_proof'
+  | 'operational_system_fv'
+  | 'pure_math_or_tcs'
+  | 'meta_formalization_system'
+  | 'unclassified';
+
+export type DynamicMonitorStatus =
+  | 'verified_gold'
+  | 'build_failed'
+  | 'axiom_failed'
+  | 'queued'
+  | 'skipped_pregate'
+  | 'static_only_over_cap'
+  | 'runner_failed';
+
+export type DraftOutreachKind =
+  | 'celebrate_verified_gold'
+  | 'surgical_packaging_tip'
+  | 'review_manually'
+  | 'skip';
+
+export interface MonitorD1PreparedStatement {
+  bind(...values: unknown[]): MonitorD1PreparedStatement;
+  first<T = Record<string, unknown>>(colName?: string): Promise<T | null>;
+  all<T = Record<string, unknown>>(): Promise<{ results: T[] }>;
+  run(): Promise<{ success: boolean; meta?: Record<string, unknown> }>;
+}
+
+export interface MonitorD1Database {
+  prepare(query: string): MonitorD1PreparedStatement;
+}
+
+export interface MonitorR2ObjectBody {
+  text(): Promise<string>;
+  json<T = unknown>(): Promise<T>;
+}
+
+export interface MonitorR2Bucket {
+  get(key: string): Promise<MonitorR2ObjectBody | null>;
+  put(
+    key: string,
+    value: string | ArrayBuffer | ArrayBufferView | ReadableStream,
+    options?: { httpMetadata?: { contentType?: string } },
+  ): Promise<unknown>;
+}
+
+export interface MonitorEmailPayload {
+  from: string;
+  to: string | string[];
+  subject: string;
+  text: string;
+  html?: string;
+  replyTo?: string;
+}
+
+export interface MonitorEmailBinding {
+  send(message: MonitorEmailPayload): Promise<unknown>;
+}
+
+export interface MonitorWorkflowBinding {
+  create(options?: { id?: string; params?: Record<string, unknown> }): Promise<{ id: string }>;
+}
+
+export interface MonitorEnv extends GitHubAppEnv {
+  ARXIV_CATEGORIES?: string;
+  VERIFY_DISPATCH_REPO?: string;
+  VERIFY_WORKFLOW_REF?: string;
+  CLEANSHEET_WEB_URL?: string;
+  BOT_MAX_OWNED_LOC?: string;
+  BOT_MAX_DAILY_BUILDS?: string;
+  BOT_MAX_DAILY_FULLTEXT_FETCHES?: string;
+  DIGEST_FROM?: string;
+  OPERATOR_EMAIL?: string;
+  ADMIN_TOKEN?: string;
+  ROLE_TAGGER_ENABLED?: string;
+  ROLE_TAGGER_API_KEY?: string;
+  ROLE_TAGGER_MODEL?: string;
+  ROLE_TAGGER_ENDPOINT?: string;
+  VERIFY_CACHE?: WorkerKvStore;
+  MONITOR_DB?: MonitorD1Database;
+  SNAPSHOT_BUCKET?: MonitorR2Bucket;
+  EMAIL?: MonitorEmailBinding;
+  MONITOR_WORKFLOW?: MonitorWorkflowBinding;
+}
+
+export interface FeedEntryRow {
+  id: string;
+  arxiv_id: string;
+  arxiv_version: number;
+  is_retroactive_addition: number;
+  submitted_at: string;
+  updated_at: string;
+  discovered_at: string;
+  primary_category: string;
+  categories_json: string;
+  title: string;
+  authors_json: string;
+  repo_owner: string;
+  repo_name: string;
+  commit_sha: string;
+  subdir: string;
+  lean_toolchain: string | null;
+  owned_loc: number;
+  owned_lean_files: number;
+  paradigm: string | null;
+  static_tier: string;
+  static_summary_json: string;
+  dynamic_status: DynamicMonitorStatus;
+  dynamic_verifier_version: string | null;
+  checked_theorems: number | null;
+  axiom_clean: number | null;
+  attestation_url: string | null;
+  permalink_url: string;
+  snapshot_r2_key: string;
+  role_4way: Role4Way;
+  role_confidence: number | null;
+  role_model: string | null;
+  visibility: 'public' | 'hidden';
+}
+
+export interface OperatorTriageRow {
+  entry_id: string;
+  first_digest_run_id: string | null;
+  digest_emailed_at: string | null;
+  attribution_score: number;
+  attribution_signals: string;
+  draft_outreach_kind: DraftOutreachKind | null;
+  draft_email_subject: string | null;
+  draft_email_body: string | null;
+  operator_status: 'pending' | 'approved' | 'sent' | 'dismissed';
+  debug_notes: string | null;
+}
+
+export interface MonitorRunRow {
+  run_id: string;
+  started_at: string;
+  finished_at: string | null;
+  status: 'running' | 'completed' | 'partial' | 'failed';
+  oai_from_date: string;
+  oai_until_date: string;
+  records_scanned: number;
+  candidates_screened: number;
+  fulltext_fetches: number;
+  repos_audited: number;
+  builds_dispatched: number;
+  builds_reconciled: number;
+  digest_sent_at: string | null;
+  error_summary: string | null;
+}
+
+export interface SnapshotV1 {
+  schemaVersion: 'cleansheet-snapshot.v1';
+  capturedAt: string;
+  arxiv: {
+    id: string;
+    version: number;
+    title: string;
+    authors: string[];
+    primaryCategory: string;
+    categories: string[];
+    submittedAt: string;
+    updatedAt: string;
+    isRetroactiveAddition: boolean;
+  };
+  target: {
+    owner: string;
+    repo: string;
+    commitSha: string;
+    subdir: string;
+  };
+  role4way: {
+    label: Role4Way;
+    confidence: number | null;
+    model: string | null;
+    rationale?: string;
+  };
+  staticReport: ScorecardReportV1;
+  dynamicAttestation: DynamicAttestationV2 | null;
+}
+
+export function parseMonitorCategories(raw?: string): string[] {
+  if (!raw || !raw.trim()) return [...DEFAULT_ARXIV_CATEGORIES];
+  const parsed = raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return parsed.length > 0 ? parsed : [...DEFAULT_ARXIV_CATEGORIES];
+}
+
+export function parsePositiveInt(raw: string | undefined, fallback: number): number {
+  if (!raw) return fallback;
+  const n = Number.parseInt(raw, 10);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}

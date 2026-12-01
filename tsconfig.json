@@ -20,6 +20,7 @@
     "test",
     "v2/cli",
     "cloudflare-worker/src",
+    "monitor-worker/src",
     "vite.config.ts",
     "vite.cli.config.ts",
     "vitest.config.ts",
