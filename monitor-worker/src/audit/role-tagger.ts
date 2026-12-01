@@ -15,7 +15,7 @@ export const VALID_ROLE_4WAY_LABELS: ReadonlySet<Role4Way> = new Set<Role4Way>([
 ]);
 
 export const DEFAULT_ROLE_TAGGER_MODEL = 'gemini-2.5-flash';
-const DEFAULT_TIMEOUT_MS = 10_000;
+const DEFAULT_TIMEOUT_MS = 20_000;
 
 export interface RoleTagInput {
   record: ArxivOaiRecord;
@@ -164,11 +164,15 @@ export async function classifyRole4Way(
         generationConfig: {
           temperature: 0,
           responseMimeType: 'application/json',
+          thinkingConfig: { thinkingBudget: 0 },
         },
       }),
       signal: controller.signal,
     });
-    if (!res.ok) return { label: 'unclassified', confidence: null, model: null };
+    if (!res.ok) {
+      console.warn(`[role-tagger] Gemini HTTP ${res.status}`);
+      return { label: 'unclassified', confidence: null, model: null };
+    }
 
     const data = (await res.json()) as {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
