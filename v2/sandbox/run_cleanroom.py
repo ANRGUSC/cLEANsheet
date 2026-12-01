@@ -545,6 +545,28 @@ def _format_v2_report(
     }
     if phase_b_res.get("comparator"):
         report["comparator"] = phase_b_res["comparator"]
+    if ax and "totalization_hazards_count" in ax:
+        raw_by_construct = ax.get("totalization_hazards_by_construct") or {}
+        by_construct = {
+            str(k): int(v)
+            for k, v in raw_by_construct.items()
+            if isinstance(k, str) and int(v) > 0
+        }
+        raw_samples = ax.get("totalization_hazards_sample") or []
+        samples = [
+            {
+                "decl": str(s.get("decl", "")),
+                "construct": str(s.get("construct", "")),
+                **({"type": str(s["type"])} if s.get("type") else {}),
+            }
+            for s in raw_samples
+            if isinstance(s, dict) and s.get("decl") and s.get("construct")
+        ][:40]
+        report["totalizationHazards"] = {
+            "count": int(ax.get("totalization_hazards_count", 0)),
+            "byConstruct": by_construct,
+            "samples": samples,
+        }
     return report
 
 

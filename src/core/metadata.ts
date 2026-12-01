@@ -1,7 +1,7 @@
 export const TOOL_META = {
   name: 'cLEANsheet',
   tagline: 'Deterministic, zero-LLM auditor for Lean 4 GitHub repositories',
-  version: '2.5.4',
+  version: '2.6.0',
   schemaVersion: 'cleansheet-report.v1' as const,
   dynamicSchemaVersion: 'cleansheet-dynamic.v2' as const,
   rubricVersion: '1.0.0' as const,
@@ -78,7 +78,7 @@ export const GRADING_CATEGORIES = [
     key: 'semantic_grounding',
     title: 'Semantic Grounding & Authoring Paradigm',
     surveyModes: 'Layer A Proxies — Modes #1, #3, #4',
-    summary: 'Measures Mathlib anchoring (with Core-model guard), non-vacuity witnesses, and P1/P3/P4 signals.',
+    summary: 'Measures Mathlib anchoring (with Core-model guard), non-vacuity witnesses, default-value totalization hazards, and P1/P3/P4 signals.',
   },
   {
     id: 5,

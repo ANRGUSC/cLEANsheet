@@ -1142,6 +1142,11 @@ code,
   color: var(--pass-fg);
 }
 
+.status-info {
+  background: var(--info-bg);
+  color: var(--info-fg);
+}
+
 .status-warn {
   background: var(--warn-bg);
   color: var(--warn-fg);

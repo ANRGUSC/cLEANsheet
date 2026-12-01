@@ -72,6 +72,18 @@ export type DynamicAttestationSource =
 
 export type DynamicRunnerEnvironment = 'github-hosted' | 'self-hosted' | 'local';
 
+export interface DynamicTotalizationSample {
+  decl: string;
+  construct: string;
+  type?: string;
+}
+
+export interface DynamicTotalizationHazards {
+  count: number;
+  byConstruct: Record<string, number>;
+  samples: DynamicTotalizationSample[];
+}
+
 export interface DynamicAttestationV2 {
   source: DynamicAttestationSource;
   schemaVersion: 'cleansheet-dynamic.v2';
@@ -93,6 +105,7 @@ export interface DynamicAttestationV2 {
   sorryAxDetected?: boolean;
   ofReduceBoolDetected?: boolean;
   trustCompilerDetected?: boolean;
+  totalizationHazards?: DynamicTotalizationHazards;
   wallTimeSec?: number;
   leanToolchain?: string;
   executedAt?: string;
@@ -153,6 +166,7 @@ export interface DynamicVerificationReportV2 {
     wallTimeSec?: number;
     error?: string;
   };
+  totalizationHazards?: DynamicTotalizationHazards;
   comparator?: {
     ran: boolean;
     passed: boolean;
@@ -307,6 +321,30 @@ export interface PackagingSignals {
   }>;
 }
 
+export type TotalizationHazardKind =
+  | 'division'
+  | 'inverse'
+  | 'nat_subtraction'
+  | 'real_log_sqrt'
+  | 'ennreal_to_real'
+  | 'inf_sup'
+  | 'lim_under'
+  | 'tsum'
+  | 'integral'
+  | 'cond_exp'
+  | 'deriv'
+  | 'inv_fun';
+
+export interface TotalizationHazardHit extends CodeMatch {
+  kind: TotalizationHazardKind;
+}
+
+export interface TotalizationHazardSummary {
+  totalHits: number;
+  byKind: Partial<Record<TotalizationHazardKind, number>>;
+  samples: TotalizationHazardHit[];
+}
+
 export interface SemanticsSignals {
   mathlibImportFiles: number;
   operationalCoreModel: boolean;
@@ -317,6 +355,7 @@ export interface SemanticsSignals {
   hasBlueprintDir: boolean;
   authoringParadigm: AuthoringParadigm;
   sampleTheoremNames: string[];
+  totalizationHazards: TotalizationHazardSummary;
 }
 
 export interface ScaleSignals {

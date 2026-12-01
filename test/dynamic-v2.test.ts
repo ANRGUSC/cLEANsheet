@@ -424,6 +424,30 @@ describe('Frontend v2 Dynamic Bridge (src/github/dynamic-bridge.ts)', () => {
     expect(statusRes.status).toBe('cached');
     expect(statusRes.attestation?.axiomClean).toBe(true);
 
+    // Verify optional kernel-Expr totalizationHazards round-trips cleanly through parseDynamicReportV2
+    const withHazards = parseDynamicReportV2(
+      {
+        ...makeSampleDynamicV2(),
+        totalizationHazards: {
+          count: 2,
+          byConstruct: { 'ENNReal.toReal': 1, 'HDiv.hDiv': 1 },
+          samples: [
+            { decl: 'Pkg.main_thm', construct: 'ENNReal.toReal' },
+            { decl: 'Pkg.ratio', construct: 'HDiv.hDiv', type: 'Nat' },
+          ],
+        },
+      },
+      'worker-verified-cache',
+    );
+    expect(withHazards.totalizationHazards).toEqual({
+      count: 2,
+      byConstruct: { 'ENNReal.toReal': 1, 'HDiv.hDiv': 1 },
+      samples: [
+        { decl: 'Pkg.main_thm', construct: 'ENNReal.toReal' },
+        { decl: 'Pkg.ratio', construct: 'HDiv.hDiv', type: 'Nat' },
+      ],
+    });
+
     const quotaFallback = await dispatchWorkerVerification({
       workerUrl: 'https://worker.dev',
       owner: 'example-lab',

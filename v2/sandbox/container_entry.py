@@ -408,6 +408,9 @@ def run_lean_files_mode(args: argparse.Namespace, work_repo: Path, env: dict[str
     of_reduce_det = False
     trust_comp_det = False
     axioms_by_thm: dict[str, list[str]] = {}
+    totalization_count = 0
+    totalization_by_construct: dict[str, int] = {}
+    totalization_samples: list[dict[str, Any]] = []
     file_results: list[dict[str, Any]] = []
     overall_rc = 0
     errors: list[str] = []
@@ -468,6 +471,15 @@ def run_lean_files_mode(args: argparse.Namespace, work_repo: Path, env: dict[str
             for k, v in parsed.get("axioms_by_theorem", {}).items():
                 if len(axioms_by_thm) < 80 or any(a not in ("propext", "Classical.choice", "Quot.sound") for a in v):
                     axioms_by_thm[f"{fpath.stem}.{k}"] = v
+            totalization_count += int(parsed.get("totalization_hazards_count", 0))
+            for c_name, c_val in (parsed.get("totalization_hazards_by_construct") or {}).items():
+                totalization_by_construct[c_name] = totalization_by_construct.get(c_name, 0) + int(c_val)
+            for sample in parsed.get("totalization_hazards_sample") or []:
+                if len(totalization_samples) < 40 and isinstance(sample, dict):
+                    entry = dict(sample)
+                    if entry.get("decl"):
+                        entry["decl"] = f"{fpath.stem}.{entry['decl']}"
+                    totalization_samples.append(entry)
         else:
             errors.append(f"axiom audit parse failed for {rel_f}: {_tail(aerr + ' ' + aout, 400)}")
 
@@ -487,6 +499,9 @@ def run_lean_files_mode(args: argparse.Namespace, work_repo: Path, env: dict[str
             "of_reduce_bool_detected": of_reduce_det,
             "trust_compiler_detected": trust_comp_det,
             "axioms_by_theorem": axioms_by_thm,
+            "totalization_hazards_count": totalization_count,
+            "totalization_hazards_by_construct": totalization_by_construct,
+            "totalization_hazards_sample": totalization_samples,
         }
         if overall_rc == 0
         else None,

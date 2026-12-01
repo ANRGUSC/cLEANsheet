@@ -4,6 +4,7 @@ import {
   extractLineSnippet,
   offsetToLine,
   scanLeanSource,
+  scanTotalizationHazardsInFile,
   stripLeanComments,
 } from '../../src/core/lexer/lean';
 import { scanLatexSource, stripLatexComments } from '../../src/core/lexer/latex';
@@ -203,6 +204,58 @@ describe('Lean 4 comment stripping and scanner parity (lean-engineering-study)',
     expect(counts.high_risk_metaprog).toBe(4);
     expect(counts.benign_notation).toBe(2);
     expect(counts.metaprog_override).toBe(6);
+  });
+
+  it('detects Lean default-value / totalization hazards in statements & defs while excluding nonzero numerals, proof bodies, and Equiv.invFun', () => {
+    const code = [
+      'import Mathlib',
+      'open Real intervalIntegral',
+      'def safeHalf (x : ℝ) : ℝ := x / 2 + (3 : ℝ)⁻¹ + √2',
+      'def safeRealSub (a b : ℝ) : ℝ := a - b',
+      'def equivStruct : Equiv Nat Nat := { toFun := id, invFun := id, left_inv := fun _ => rfl, right_inv := fun _ => rfl }',
+      'theorem Foo.toReal (x : ℝ) : x = x := by',
+      '  have h := Real.log x / x',
+      '  have h2 := Function.invFun id x',
+      '  rfl',
+      'def natGap (n k : ℕ) : ℕ := n - k',
+      'def ratio (x y : ℝ) : ℝ := x / y',
+      'def matInv (A : Matrix n n ℝ) := Matrix.inv A',
+      'def ent (x : ℝ) (p : ENNReal) : ℝ := Real.log x + p.toReal',
+      'def bounds (S : Set ℝ) (f : ℕ → ℝ) : ℝ := sInf S + ∑\' n, f n',
+      'theorem analysis_stmt (f : ℝ → ℝ) (g : ℝ → ℝ) :',
+      '    deriv f 0 + (∫ x, g x) + Filter.limUnder Filter.atTop f + MeasureTheory.condExp m μ g + Function.invFun f 0 = 0 := by',
+      '  trivial',
+    ].join('\n');
+
+    const cleaned = stripLeanComments(code);
+    const lines = code.split('\n');
+    const lineStarts = buildLineIndex(cleaned);
+    const hits = scanTotalizationHazardsInFile(cleaned, lines, lineStarts, 'Pkg/Spec.lean', false);
+    const kinds = new Set(hits.map((h) => h.kind));
+
+    // Must detect every real hazard in statements & defs
+    expect(kinds.has('nat_subtraction')).toBe(true);
+    expect(kinds.has('division')).toBe(true);
+    expect(kinds.has('inverse')).toBe(true);
+    expect(kinds.has('real_log_sqrt')).toBe(true);
+    expect(kinds.has('ennreal_to_real')).toBe(true);
+    expect(kinds.has('inf_sup')).toBe(true);
+    expect(kinds.has('tsum')).toBe(true);
+    expect(kinds.has('deriv')).toBe(true);
+    expect(kinds.has('integral')).toBe(true);
+    expect(kinds.has('lim_under')).toBe(true);
+    expect(kinds.has('cond_exp')).toBe(true);
+    expect(kinds.has('inv_fun')).toBe(true);
+
+    // Must exclude open/import lines (line 2), nonzero numerals (line 3), ℝ subtraction (line 4),
+    // Equiv.invFun (line 5), declaration name Foo.toReal (line 6), and proof bodies (lines 7–8)
+    const hitLines = new Set(hits.map((h) => h.line));
+    for (const excludedLine of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
+      expect(hitLines.has(excludedLine)).toBe(false);
+    }
+    expect(hitLines.has(10)).toBe(true);
+    expect(hitLines.has(11)).toBe(true);
+    expect(hitLines.has(16)).toBe(true);
   });
 });
 

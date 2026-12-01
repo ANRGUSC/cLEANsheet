@@ -5,6 +5,8 @@ import type {
   DynamicBuildStatus,
   DynamicFallbackBuildInfo,
   DynamicRunnerEnvironment,
+  DynamicTotalizationHazards,
+  DynamicTotalizationSample,
   DynamicVerificationReportV2,
   HygieneTier,
   ScorecardReportV1,
@@ -67,6 +69,11 @@ export function isCryptographicallyVerifiedAttestation(
   );
 }
 
+export interface StaticPreGateOptions {
+  /** Override the default compact-audit LoC ceiling (defaults to 15,000 LoC for public pool runs). */
+  maxOwnedLoc?: number;
+}
+
 /**
  * Evaluates the v2 static pre-gate (docs/architecture.md §8.2):
  * Rejects dynamic dispatch on the shared public runner pool unless the commit has:
@@ -74,9 +81,16 @@ export function isCryptographicallyVerifiedAttestation(
  * - Official pinned `lean-toolchain` (`leanprover/lean4:v4.*`)
  * - Valid `lakefile.*` with zero escaping/missing `../` relative dependencies
  * - Zero live `sorry`/`sorryAx`/`admit`/`native_decide` or undisclosed custom axioms
- * - Paper-owned LoC ≤ 15,000 (the survey's compact-audit ceiling)
+ * - Paper-owned LoC ≤ ceiling (defaults to 15,000 LoC; internal monitor bot may pass 50,000 LoC)
  */
-export function evaluateStaticPreGate(report: ScorecardReportV1): StaticPreGateResult {
+export function evaluateStaticPreGate(
+  report: ScorecardReportV1,
+  options?: StaticPreGateOptions,
+): StaticPreGateResult {
+  const ceilingLoc =
+    options?.maxOwnedLoc !== undefined && Number.isFinite(options.maxOwnedLoc) && options.maxOwnedLoc > 0
+      ? Math.floor(options.maxOwnedLoc)
+      : COMPACT_AUDIT_CEILING_LOC;
   const reasons: string[] = [];
   const cat1 = report.categories.find((c) => c.id === 1);
   const cat3 = report.categories.find((c) => c.id === 3);
@@ -123,10 +137,10 @@ export function evaluateStaticPreGate(report: ScorecardReportV1): StaticPreGateR
     );
   }
 
-  const exceedsCompactCeiling = report.summary.ownedLoc > COMPACT_AUDIT_CEILING_LOC;
+  const exceedsCompactCeiling = report.summary.ownedLoc > ceilingLoc;
   if (exceedsCompactCeiling) {
     reasons.push(
-      `Paper-owned LoC (${report.summary.ownedLoc.toLocaleString()}) exceeds the ${COMPACT_AUDIT_CEILING_LOC.toLocaleString()} LoC public runner pool ceiling.`,
+      `Paper-owned LoC (${report.summary.ownedLoc.toLocaleString()}) exceeds the ${ceilingLoc.toLocaleString()} LoC runner pool ceiling.`,
     );
   }
 
@@ -145,7 +159,7 @@ export function evaluateStaticPreGate(report: ScorecardReportV1): StaticPreGateR
     exceedsCompactCeiling,
     recommendedFallback,
     ownedLoc: report.summary.ownedLoc,
-    compactCeilingLoc: COMPACT_AUDIT_CEILING_LOC,
+    compactCeilingLoc: ceilingLoc,
   };
 }
 
@@ -408,6 +422,42 @@ function parseFallbackBuildInfo(raw: unknown): DynamicFallbackBuildInfo | undefi
   };
 }
 
+function parseDynamicTotalizationHazards(raw: unknown): DynamicTotalizationHazards | undefined {
+  const rec = asRecord(raw);
+  if (!rec) return undefined;
+  const count = Number(rec['count']);
+  if (!Number.isFinite(count) || count < 0) return undefined;
+
+  const byConstructRaw = asRecord(rec['byConstruct']);
+  const byConstruct: Record<string, number> = {};
+  if (byConstructRaw) {
+    for (const [k, v] of Object.entries(byConstructRaw)) {
+      const n = Number(v);
+      if (k.trim() && Number.isFinite(n) && n > 0) {
+        byConstruct[k.trim()] = Math.floor(n);
+      }
+    }
+  }
+
+  const samplesRaw = Array.isArray(rec['samples']) ? rec['samples'] : [];
+  const samples: DynamicTotalizationSample[] = [];
+  for (const item of samplesRaw) {
+    const s = asRecord(item);
+    const decl = asString(s?.['decl']);
+    const construct = asString(s?.['construct']);
+    if (!decl || !construct) continue;
+    const type = asString(s?.['type']);
+    samples.push(type ? { decl, construct, type } : { decl, construct });
+    if (samples.length >= 40) break;
+  }
+
+  return {
+    count: Math.floor(count),
+    byConstruct,
+    samples,
+  };
+}
+
 /**
  * Parses and validates either a `cleansheet-dynamic.v2.json` report or an already-normalized
  * `DynamicAttestationV2` object into a strict `DynamicAttestationV2` record.
@@ -513,6 +563,9 @@ export function parseDynamicReportV2(
       sorryAxDetected,
       ofReduceBoolDetected,
       trustCompilerDetected,
+      ...(parseDynamicTotalizationHazards(obj['totalizationHazards'])
+        ? { totalizationHazards: parseDynamicTotalizationHazards(obj['totalizationHazards']) }
+        : {}),
       wallTimeSec: Number.isFinite(Number(buildObj['wallTimeSec']))
         ? Number(buildObj['wallTimeSec'])
         : undefined,
@@ -598,6 +651,9 @@ export function parseDynamicReportV2(
       typeof obj['ofReduceBoolDetected'] === 'boolean' ? obj['ofReduceBoolDetected'] : undefined,
     trustCompilerDetected:
       typeof obj['trustCompilerDetected'] === 'boolean' ? obj['trustCompilerDetected'] : undefined,
+    ...(parseDynamicTotalizationHazards(obj['totalizationHazards'])
+      ? { totalizationHazards: parseDynamicTotalizationHazards(obj['totalizationHazards']) }
+      : {}),
     wallTimeSec: Number.isFinite(Number(obj['wallTimeSec']))
       ? Number(obj['wallTimeSec'])
       : undefined,

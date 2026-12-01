@@ -488,5 +488,42 @@ describe('UI components & XSS safety (happy-dom)', () => {
     expect(goldEl.querySelector('#dynamic-result-summary')?.textContent).toContain(
       'Verified Gold (Sigstore OIDC)',
     );
+
+    // Case 4: Verified Gold with kernel-Expr totalizationHazards -> renders collapsed informational 4th row without blocking Verified Gold
+    const goldWithHazards = applyDynamicAttestation(staticReport, {
+      source: 'worker-verified-cache',
+      schemaVersion: 'cleansheet-dynamic.v2',
+      verifierVersion: '2.1.0',
+      commitSha: SHA_A,
+      buildStatus: 'pass',
+      buildPassed: true,
+      builtModulesCount: 7,
+      axiomClean: true,
+      checkedTheorems: 25,
+      standardAxiomsUsed: ['propext', 'Classical.choice', 'Quot.sound'],
+      unexpectedAxioms: [],
+      totalizationHazards: {
+        count: 2,
+        byConstruct: { 'ENNReal.toReal': 1, 'HSub.hSub': 1 },
+        samples: [
+          { decl: 'Demo.expected', construct: 'ENNReal.toReal' },
+          { decl: 'Demo.gap', construct: 'HSub.hSub', type: 'Nat' },
+        ],
+      },
+      wallTimeSec: 18.2,
+      runnerEnvironment: 'github-hosted',
+      verifiedWorkflowRef: 'ANRGUSC/cLEANsheet/.github/workflows/verify.yml@refs/heads/main',
+    });
+    const hazardEl = renderDynamicPanel(goldWithHazards, baseState, noopCb);
+    expect(hazardEl.querySelector('#dynamic-result-summary')?.textContent).toContain(
+      'Verified Gold (Sigstore OIDC)',
+    );
+    const hazardRow = hazardEl.querySelector<HTMLDetailsElement>(
+      '[data-dynamic-check="totalization-hazards"]',
+    );
+    expect(hazardRow).not.toBeNull();
+    expect(hazardRow?.open).toBe(false);
+    expect(hazardRow?.textContent).toContain('2 review-triage notes (informational)');
+    expect(hazardRow?.textContent).toContain('Demo.expected: ENNReal.toReal');
   });
 });

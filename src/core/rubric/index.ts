@@ -1,4 +1,5 @@
 import { isCryptographicallyVerifiedAttestation } from '../dynamic';
+import { TOTALIZATION_HAZARD_META } from '../lexer/lean';
 import { GRADING_CATEGORIES } from '../metadata';
 import type {
   CategoryVerdict,
@@ -8,6 +9,7 @@ import type {
   GradeStatus,
   HygieneTier,
   RepoSnapshot,
+  TotalizationHazardKind,
 } from '../types';
 
 export function buildGithubBlobUrl(
@@ -473,6 +475,36 @@ export function evaluateRubric(
       message: `High custom definition-to-theorem ratio (${semantics.defCount} defs vs. ${semantics.theoremCount} theorems); verify core objects are anchored to Mathlib.`,
     });
   }
+  if (semantics.totalizationHazards.totalHits > 0) {
+    const orderedKinds = (
+      Object.entries(semantics.totalizationHazards.byKind) as Array<[TotalizationHazardKind, number]>
+    )
+      .filter(([, count]) => count > 0)
+      .sort(
+        ([a], [b]) =>
+          TOTALIZATION_HAZARD_META[a].triageRank - TOTALIZATION_HAZARD_META[b].triageRank,
+      );
+    const kindSummary = orderedKinds
+      .slice(0, 6)
+      .map(
+        ([kind, count]) =>
+          `${TOTALIZATION_HAZARD_META[kind].label} (${count}; ${TOTALIZATION_HAZARD_META[kind].defaultBehavior})`,
+      )
+      .join(', ');
+    const moreSuffix = orderedKinds.length > 6 ? `, +${orderedKinds.length - 6} more` : '';
+    const leadSample = semantics.totalizationHazards.samples[0];
+    cat4Findings.push({
+      ruleId: 'totalization_hazards_review',
+      severity: 'info',
+      message: `Detected ${semantics.totalizationHazards.totalHits} Lean default-value / totalization operation(s) in statement headers & definitions (review triage — informational): ${kindSummary}${moreSuffix}. Verify hypotheses guard denominators, domains, finiteness, and integrability.`,
+      path: leadSample?.path,
+      line: leadSample?.line,
+      snippet: leadSample?.snippet,
+      githubUrl: leadSample
+        ? buildGithubBlobUrl(snapshot, leadSample.path, leadSample.line)
+        : undefined,
+    });
+  }
 
   const cat4: CategoryVerdict = {
     id: 4,
@@ -486,6 +518,7 @@ export function evaluateRubric(
       theoremCount: semantics.theoremCount,
       defCount: semantics.defCount,
       nonVacuityWitnessCount: semantics.nonVacuityWitnessCount,
+      totalizationHazardCount: semantics.totalizationHazards.totalHits,
       authoringParadigm: semantics.authoringParadigm,
     },
     findings: cat4Findings,

@@ -4,7 +4,9 @@ import {
   extractLineSnippet,
   LEAN_CODE_PATTERNS,
   offsetToLine,
+  scanTotalizationHazardsInFile,
   stripLeanComments,
+  TOTALIZATION_HAZARD_META,
 } from '../lexer/lean';
 import { basenamePosix, dirnamePosix, isNonLibraryLeanPath } from '../scope';
 import type {
@@ -17,6 +19,8 @@ import type {
   ScopedWorkspace,
   SemanticsSignals,
   SoundnessSignals,
+  TotalizationHazardHit,
+  TotalizationHazardKind,
 } from '../types';
 
 const DEDICATED_AXIOMS_FILE_RE = /^axioms?\.lean$/i;
@@ -158,6 +162,9 @@ export function scanLeanCorpus(
   let defCount = 0;
   let nonVacuityWitnessCount = 0;
   let blueprintAttrCount = 0;
+  const totalizationByKind: Partial<Record<TotalizationHazardKind, number>> = {};
+  const totalizationSamplesByKind = new Map<TotalizationHazardKind, TotalizationHazardHit[]>();
+  let totalizationTotalHits = 0;
   const sampleTheoremNameSet = new Set<string>();
   const sampleTheoremNames: string[] = [];
 
@@ -342,6 +349,31 @@ export function scanLeanCorpus(
     const bpCleaned = countMatches(cleaned, LEAN_CODE_PATTERNS.blueprint_attr());
     const bpRaw = countMatches(code, LEAN_CODE_PATTERNS.blueprint_attr());
     blueprintAttrCount += Math.max(bpCleaned, bpRaw);
+
+    if (!inNonLib) {
+      const fileHazards = scanTotalizationHazardsInFile(
+        cleaned,
+        originalLines,
+        lineStarts,
+        path,
+        inNonLib,
+      );
+      const isSpecFile = COMPACT_SPEC_FILE_RE.test(base);
+      for (const hit of fileHazards) {
+        totalizationTotalHits++;
+        totalizationByKind[hit.kind] = (totalizationByKind[hit.kind] ?? 0) + 1;
+        const bucket = totalizationSamplesByKind.get(hit.kind) ?? [];
+        const alreadySameLine = bucket.some((b) => b.path === hit.path && b.line === hit.line);
+        if (!alreadySameLine) {
+          if (bucket.length < 2) {
+            bucket.push(hit);
+          } else if (isSpecFile && !COMPACT_SPEC_FILE_RE.test(basenamePosix(bucket[1]!.path))) {
+            bucket[1] = hit;
+          }
+          totalizationSamplesByKind.set(hit.kind, bucket);
+        }
+      }
+    }
 
     if (!isChallengeNamed && sampleTheoremNames.length < 5) {
       THEOREM_NAME_RE.lastIndex = 0;
@@ -605,6 +637,12 @@ export function scanLeanCorpus(
   const avgLocPerTheorem =
     theoremCount > 0 ? Math.round((ownedLoc / theoremCount) * 10) / 10 : null;
 
+  const totalizationSamples: TotalizationHazardHit[] = Array.from(
+    totalizationSamplesByKind.entries(),
+  )
+    .sort(([a], [b]) => TOTALIZATION_HAZARD_META[a].triageRank - TOTALIZATION_HAZARD_META[b].triageRank)
+    .flatMap(([, list]) => list);
+
   return {
     soundness: {
       sorryHits,
@@ -638,6 +676,11 @@ export function scanLeanCorpus(
       hasBlueprintDir: workspace.hasBlueprintDir,
       authoringParadigm,
       sampleTheoremNames,
+      totalizationHazards: {
+        totalHits: totalizationTotalHits,
+        byKind: totalizationByKind,
+        samples: totalizationSamples,
+      },
     },
     scale: {
       ownedLeanFiles: workspace.ownedLeanPaths.length,

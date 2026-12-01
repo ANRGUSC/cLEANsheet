@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { analyzeSnapshot } from '../src/core';
 import { resolveScopedWorkspace } from '../src/core/scope';
 import { extractAllSignals } from '../src/core/scanners';
 import type { RepoSnapshot } from '../src/core/types';
@@ -314,5 +315,41 @@ describe('Scope resolution and deterministic scanners', () => {
         inherited: true,
       },
     ]);
+  });
+
+  it('surfaces totalization hazards as an informational Category 4 review-triage signal without blocking Static Gold', () => {
+    const snap = makeSnapshot({
+      'lean-toolchain': 'leanprover/lean4:v4.14.0\n',
+      'lakefile.toml': 'name = "opt"\ndefaultTargets = ["Opt"]\n[[lean_lib]]\nname = "Opt"\n',
+      'lake-manifest.json': JSON.stringify({
+        packages: [
+          {
+            type: 'git',
+            name: 'mathlib',
+            url: 'https://github.com/leanprover-community/mathlib4',
+            rev: 'b'.repeat(40),
+          },
+        ],
+      }),
+      '.github/workflows/ci.yml': 'run: lake build\n',
+      'Opt/Spec.lean': [
+        'import Mathlib',
+        'def normalizedLoss (x y : ℝ) (p : ENNReal) : ℝ := Real.log (x / y) + p.toReal',
+        'theorem main_bound (x y : ℝ) : normalizedLoss x y 0 ≤ x / 2 := by trivial',
+        'example : ∃ x : ℝ, x = 0 := ⟨0, rfl⟩',
+        '#print axioms main_bound',
+      ].join('\n'),
+    });
+
+    const report = analyzeSnapshot(snap, '2026-12-01T00:00:00.000Z');
+    expect(report.summary.tier).toBe('Gold');
+    const cat4 = report.categories.find((c) => c.id === 4)!;
+    expect(cat4.metrics['totalizationHazardCount']).toBe(3);
+    const hazardFinding = cat4.findings.find((f) => f.ruleId === 'totalization_hazards_review');
+    expect(hazardFinding?.severity).toBe('info');
+    expect(hazardFinding?.message).toContain('ENNReal.toReal');
+    expect(hazardFinding?.message).toContain('Real.log');
+    expect(hazardFinding?.path).toBe('Opt/Spec.lean');
+    expect(hazardFinding?.line).toBe(2);
   });
 });

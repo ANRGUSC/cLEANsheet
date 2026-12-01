@@ -553,7 +553,7 @@ export function renderStaticHandoffCard(
   );
 }
 
-type DynamicCheckStatus = 'Pass' | 'Warn' | 'Fail' | 'Skipped';
+type DynamicCheckStatus = 'Pass' | 'Warn' | 'Fail' | 'Info' | 'Skipped';
 
 interface DynamicCheckRow {
   id: string;
@@ -568,6 +568,7 @@ function dynamicStatusClass(status: DynamicCheckStatus): string {
   if (status === 'Pass') return 'status-pass';
   if (status === 'Warn') return 'status-warn';
   if (status === 'Fail') return 'status-fail';
+  if (status === 'Info') return 'status-info';
   return 'status-muted';
 }
 
@@ -968,11 +969,69 @@ function renderAttestationSummary(
     },
   ];
 
-  // Optional 4th row only when dynamic passed on a trusted runner, but Static < Gold blocks Verified Gold
+  // Optional informational row when kernel-typed Expr totalization scan data is present
+  if (att.totalizationHazards !== undefined) {
+    const th = att.totalizationHazards;
+    const constructEntries = Object.entries(th.byConstruct).sort(([, a], [, b]) => b - a);
+    const body: Array<HTMLElement | string | null> = [];
+    if (th.count === 0) {
+      body.push(
+        h(
+          'p',
+          { className: 'clean-note' },
+          'Zero Lean default-value / totalization operations detected in compiled theorem statements or definitions (informational review-triage check).',
+        ),
+      );
+    } else {
+      const breakdown = constructEntries
+        .slice(0, 8)
+        .map(([k, v]) => `${k} (${v})`)
+        .join(', ');
+      body.push(
+        h(
+          'p',
+          { className: 'dynamic-check-note' },
+          `Detected ${th.count} kernel-typed default-value / totalization use${th.count === 1 ? '' : 's'} across theorem statements & definitions (informational — does not block Verified Gold): ${breakdown}. Verify hypotheses guard denominators, domains, finiteness, and integrability.`,
+        ),
+      );
+      if (th.samples.length > 0) {
+        body.push(
+          h(
+            'ul',
+            { className: 'findings-list' },
+            ...th.samples.slice(0, 12).map((s) =>
+              h(
+                'li',
+                { className: 'finding-item finding-info' },
+                h(
+                  'code',
+                  { className: 'snippet-code' },
+                  `${s.decl}: ${s.construct}${s.type ? ` (${s.type})` : ''}`,
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+    }
+    rows.push({
+      id: 'totalization-hazards',
+      title: `${rows.length + 1}. Default-Value / Totalization Audit (Kernel Expr)`,
+      status: th.count === 0 ? 'Pass' : 'Info',
+      summary:
+        th.count === 0
+          ? 'None detected'
+          : `${th.count} review-triage note${th.count === 1 ? '' : 's'} (informational)`,
+      defaultOpen: false,
+      body,
+    });
+  }
+
+  // Optional row only when dynamic passed on a trusted runner, but Static < Gold blocks Verified Gold
   if (att.buildPassed && att.axiomClean && report.summary.tier !== 'Gold') {
     rows.push({
       id: 'static-gold-gate',
-      title: '4. Stage 1 Static Hygiene Gate',
+      title: `${rows.length + 1}. Stage 1 Static Hygiene Gate`,
       status: 'Warn',
       summary: `Static ${report.summary.tier} (Gold required)`,
       defaultOpen: true,
