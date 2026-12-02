@@ -1,3 +1,4 @@
+import { TOOL_META } from '../../../src/core/metadata';
 import { MAX_BOT_STATIC_FILES } from '../audit/static';
 import type { PublicGitHubContactHint } from '../github/discover';
 import {
@@ -10,6 +11,7 @@ import {
   type Role4Way,
   type SnapshotV1,
 } from '../types';
+import { buildShortScorecardUrl } from './drafts';
 
 export interface DigestEntryItem {
   entry: FeedEntryRow;
@@ -23,6 +25,9 @@ export const FINDINGS_TLDR_DISCLAIMER =
 
 export const REPO_MATCH_FOOTER_LEGEND =
   'Repo Match (0.00–1.00): deterministic arXiv-to-GitHub attribution score (+0.70 exact arXiv ID in README/description, +0.12–0.45 title overlap, +0.25 author match; ≥0.25 accepted).';
+
+export const OUTREACH_DRAFT_POLICY_NOTE =
+  'Outreach draft policy: Author email drafts are auto-generated only for Verified Gold, Clean-Room Passed (Static Silver), and clean repos missing a Lake default target; Bronze, timed-out, failed, or over-cap repos are held for manual review.';
 
 export interface RenderedDigest {
   subject: string;
@@ -281,10 +286,224 @@ function formatDynamicBadge(entry: FeedEntryRow): string {
   }
 }
 
+/**
+ * Produces a specific, plain-English 1-line explanation of why no author outreach
+ * draft was auto-generated for an entry (T8).
+ */
+export function explainNoDraftReason(
+  entry: FeedEntryRow,
+  triage?: Partial<OperatorTriageRow> | null,
+  snapshot?: SnapshotV1 | null,
+): string {
+  const debugNote = triage?.debug_notes?.trim();
+
+  if (isMegaRepoWorkerCap(entry)) {
+    return `No author draft generated — mega-repo exceeded the ${MAX_BOT_STATIC_FILES}-file Worker scan cap (${entry.owned_lean_files.toLocaleString()} .lean files); audit via web/CLI before outreach.`;
+  }
+  if (entry.dynamic_status === 'queued') {
+    return 'No author draft generated yet — clean-room verification is still queued; a draft will be prepared once the build completes.';
+  }
+  if (entry.dynamic_status === 'runner_failed') {
+    return 'No author draft generated — clean-room GitHub Actions runner failed or timed out; manual review recommended.';
+  }
+  if (entry.dynamic_status === 'static_only_over_cap') {
+    return `No author draft generated — repository (${entry.owned_loc.toLocaleString()} owned LoC) exceeded the bot clean-room LoC cap; manual review recommended.`;
+  }
+  if (entry.static_tier === 'Bronze') {
+    const conciseDetail = debugNote
+      ? debugNote.replace(/\.+$/, '').slice(0, 140)
+      : 'blocking soundness or packaging issues';
+    return `No author draft generated — Static Bronze (${conciseDetail}); manual review recommended.`;
+  }
+  if (entry.dynamic_status === 'axiom_failed') {
+    const zeroThms = (entry.checked_theorems ?? snapshot?.dynamicAttestation?.checkedTheorems ?? 0) === 0;
+    return zeroThms
+      ? 'No author draft generated — clean-room build audited 0 theorems (axiom audit error); manual review recommended.'
+      : 'No author draft generated — clean-room axiom audit flagged non-standard axioms; manual review recommended.';
+  }
+  if (entry.dynamic_status === 'build_failed') {
+    return 'No author draft generated — clean-room offline build failed without a single-line packaging fix; manual review recommended.';
+  }
+  if (entry.dynamic_status === 'skipped_pregate') {
+    const conciseDetail = debugNote
+      ? debugNote.replace(/\.+$/, '').slice(0, 140)
+      : 'did not pass clean-room pre-gate';
+    return `No author draft generated — skipped clean-room pre-gate (${conciseDetail}); manual review recommended.`;
+  }
+  if (entry.static_tier === 'Incomplete') {
+    return 'No author draft generated — static scan was incomplete; manual review recommended.';
+  }
+  return 'No author draft generated — flagged for manual review before considering outreach.';
+}
+
+const DRAFT_INLINE_TOKEN_RE =
+  /(Good Examples to Follow showcase \(https?:\/\/[^\s)]+\)|`[^`\n]+`|https?:\/\/[^\s<>()]+|\bcLEANsheet\b)/g;
+
+function formatDraftInlineHtml(
+  text: string,
+  state: { linkedCleansheetRepo: boolean },
+  scorecardHref: string,
+): string {
+  let out = '';
+  let lastIdx = 0;
+  DRAFT_INLINE_TOKEN_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = DRAFT_INLINE_TOKEN_RE.exec(text)) !== null) {
+    const start = match.index;
+    const token = match[0];
+    if (start > lastIdx) {
+      out += escapeHtml(text.slice(lastIdx, start));
+    }
+
+    if (token.startsWith('Good Examples to Follow showcase (')) {
+      const urlMatch = token.match(/\((https?:\/\/[^\s)]+)\)$/);
+      const showcaseHref = urlMatch?.[1] ?? `${TOOL_META.pagesUrl}?view=examples`;
+      out += `<a href="${safeHref(showcaseHref)}" style="color:#1d4ed8;text-decoration:underline;">Good Examples to Follow</a> showcase`;
+    } else if (token.startsWith('`') && token.endsWith('`')) {
+      const inner = token.slice(1, -1);
+      out += `<code style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;background:#f1f5f9;padding:1px 4px;border-radius:3px;">${escapeHtml(inner)}</code>`;
+    } else if (/^https?:\/\//i.test(token)) {
+      const cleanUrl = token.replace(/[.,;!?]+$/, '');
+      const trailingPunct = token.slice(cleanUrl.length);
+      if (cleanUrl === 'https://anrgusc.github.io/cLEANsheet/' || cleanUrl === 'https://anrgusc.github.io/cLEANsheet') {
+        out += `<a href="${safeHref(cleanUrl)}" style="color:#1d4ed8;text-decoration:underline;">anrgusc.github.io/cLEANsheet</a>${escapeHtml(trailingPunct)}`;
+      } else if (
+        cleanUrl === scorecardHref ||
+        cleanUrl.includes('/s/') ||
+        cleanUrl.includes('anrgusc.github.io/cLEANsheet/?')
+      ) {
+        out += `<a href="${safeHref(cleanUrl)}" style="color:#1d4ed8;text-decoration:underline;">your permanent cLEANsheet scorecard</a>${escapeHtml(trailingPunct)}`;
+      } else {
+        out += `<a href="${safeHref(cleanUrl)}" style="color:#1d4ed8;text-decoration:underline;">${escapeHtml(cleanUrl)}</a>${escapeHtml(trailingPunct)}`;
+      }
+    } else if (token === 'cLEANsheet') {
+      // Link standalone repo mention of cLEANsheet (not badge phrases like "cLEANsheet Verified Gold" / "cLEANsheet Static Silver")
+      const after = text.slice(start + token.length);
+      const isBadgePhrase = /^\s+(Verified|Static)\b/.test(after);
+      if (!state.linkedCleansheetRepo && !isBadgePhrase) {
+        state.linkedCleansheetRepo = true;
+        out += `<a href="${safeHref(TOOL_META.repoUrl)}" style="color:#1d4ed8;text-decoration:underline;">cLEANsheet</a>`;
+      } else {
+        out += escapeHtml(token);
+      }
+    } else {
+      out += escapeHtml(token);
+    }
+
+    lastIdx = start + token.length;
+  }
+
+  if (lastIdx < text.length) {
+    out += escapeHtml(text.slice(lastIdx));
+  }
+  return out;
+}
+
+function isStandaloneScorecardUrlLine(line: string, entry: FeedEntryRow, shortUrl: string): boolean {
+  const trimmed = line.trim();
+  if (!/^https?:\/\/\S+$/i.test(trimmed)) return false;
+  return (
+    trimmed === entry.permalink_url ||
+    trimmed === shortUrl ||
+    trimmed.includes('anrgusc.github.io/cLEANsheet/?') ||
+    /\/s\/[A-Za-z0-9_-]{4,64}$/.test(trimmed)
+  );
+}
+
+/**
+ * Renders a plain-text outreach draft body into clean, XSS-safe rich HTML
+ * (paragraphs, real <ul> bullets, linked `cLEANsheet` -> GitHub repo, and scorecard
+ * URLs anchored behind human-readable link text) so copying directly from Gmail or
+ * Apple Mail preserves formatting and hyperlinks without intermediate docs (T7).
+ */
+export function renderRichOutreachDraftHtml(
+  draftBody: string,
+  entry: FeedEntryRow,
+  shortLinkBaseUrl?: string,
+): string {
+  const shortUrl = buildShortScorecardUrl(entry, shortLinkBaseUrl);
+  const state = { linkedCleansheetRepo: false };
+  const blocks = draftBody.trim().split(/\n\s*\n/);
+  const htmlBlocks: string[] = [];
+
+  for (const block of blocks) {
+    const rawLines = block.split('\n').map((l) => l.trimEnd());
+    if (rawLines.length === 0) continue;
+
+    // Partition consecutive lines into text lines vs. "- " bullet groups
+    let i = 0;
+    while (i < rawLines.length) {
+      const line = rawLines[i]!;
+
+      // Bullet list group
+      if (/^-\s+/.test(line.trimStart())) {
+        const listItems: string[] = [];
+        while (i < rawLines.length && /^-\s+/.test(rawLines[i]!.trimStart())) {
+          const itemText = rawLines[i]!.trimStart().replace(/^-\s+/, '');
+          listItems.push(
+            `<li style="margin:2px 0;">${formatDraftInlineHtml(itemText, state, shortUrl)}</li>`,
+          );
+          i += 1;
+        }
+        htmlBlocks.push(
+          `<ul style="margin:6px 0 10px 20px;padding:0;line-height:1.5;">${listItems.join('')}</ul>`,
+        );
+        continue;
+      }
+
+      // Check for lead-in line followed immediately by a standalone scorecard URL line
+      const nextLine = rawLines[i + 1];
+      if (nextLine && isStandaloneScorecardUrlLine(nextLine, entry, shortUrl)) {
+        const targetHref = nextLine.trim();
+        const trimmedLine = line.trim();
+        const attestedLeadRe =
+          /here is your permanent (?:cryptographically attested|Sigstore-backed) scorecard link:\s*$/i;
+        const standardLeadRe = /here is your permanent scorecard link:\s*$/i;
+        const reviewerLeadRe = /out of the box for reviewers:\s*$/i;
+
+        let mergedHtml: string;
+        if (attestedLeadRe.test(trimmedLine)) {
+          const prefix = trimmedLine.replace(attestedLeadRe, '');
+          mergedHtml = `${formatDraftInlineHtml(prefix, state, targetHref)}here is <a href="${safeHref(targetHref)}" style="color:#1d4ed8;text-decoration:underline;">your permanent cryptographically attested cLEANsheet scorecard</a>.`;
+        } else if (standardLeadRe.test(trimmedLine)) {
+          const prefix = trimmedLine.replace(standardLeadRe, '');
+          mergedHtml = `${formatDraftInlineHtml(prefix, state, targetHref)}here is <a href="${safeHref(targetHref)}" style="color:#1d4ed8;text-decoration:underline;">your permanent cLEANsheet scorecard</a>.`;
+        } else if (reviewerLeadRe.test(trimmedLine)) {
+          const prefix = trimmedLine.replace(reviewerLeadRe, '');
+          mergedHtml = `${formatDraftInlineHtml(prefix, state, targetHref)}out of the box for reviewers — see <a href="${safeHref(targetHref)}" style="color:#1d4ed8;text-decoration:underline;">your permanent cLEANsheet scorecard</a>.`;
+        } else {
+          mergedHtml = `${formatDraftInlineHtml(trimmedLine, state, targetHref)} <a href="${safeHref(targetHref)}" style="color:#1d4ed8;text-decoration:underline;">your permanent cLEANsheet scorecard</a>`;
+        }
+        htmlBlocks.push(`<p style="margin:0 0 10px 0;">${mergedHtml}</p>`);
+        i += 2;
+        continue;
+      }
+
+      // Collect consecutive regular lines (e.g., signature block) into one <p> joined with <br/>
+      const paraLines: string[] = [];
+      while (
+        i < rawLines.length &&
+        !/^-\s+/.test(rawLines[i]!.trimStart()) &&
+        !(rawLines[i + 1] && isStandaloneScorecardUrlLine(rawLines[i + 1]!, entry, shortUrl))
+      ) {
+        paraLines.push(formatDraftInlineHtml(rawLines[i]!, state, shortUrl));
+        i += 1;
+      }
+      if (paraLines.length > 0) {
+        htmlBlocks.push(`<p style="margin:0 0 10px 0;">${paraLines.join('<br/>')}</p>`);
+      }
+    }
+  }
+
+  return htmlBlocks.join('\n');
+}
+
 export function renderOperatorDigestEmail(options: {
   run: MonitorRunRow;
   entries: readonly DigestEntryItem[];
   now?: Date;
+  shortLinkBaseUrl?: string;
 }): RenderedDigest {
   const { run, entries } = options;
   const dateLabel = (options.now ?? new Date()).toISOString().slice(0, 10);
@@ -359,14 +578,15 @@ export function renderOperatorDigestEmail(options: {
               .map((l) => `    ${l}`)
               .join('\n'),
           );
-        } else if (triage?.draft_outreach_kind) {
-          textLines.push(`  Triage: ${triage.draft_outreach_kind}`);
+        } else {
+          textLines.push(`  Draft Status: ${explainNoDraftReason(entry, triage, snapshot)}`);
         }
         textLines.push('');
       }
     }
   }
   textLines.push(`Legend — ${REPO_MATCH_FOOTER_LEGEND}`);
+  textLines.push(OUTREACH_DRAFT_POLICY_NOTE);
 
   // HTML rendering (strictly escaped)
   const sectionsHtml: string[] = [];
@@ -417,13 +637,14 @@ export function renderOperatorDigestEmail(options: {
               : '';
           const draftBlock =
             triage?.draft_email_body
-              ? `<div style="margin-top:10px;padding:10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">
-                  <div style="font-size:12px;font-weight:600;color:#334155;">Draft Outreach (${escapeHtml(triage.draft_outreach_kind ?? 'draft')}) — Subject: ${escapeHtml(triage.draft_email_subject ?? '')}</div>
-                  <pre style="white-space:pre-wrap;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:#1e293b;margin:6px 0 0 0;">${escapeHtml(triage.draft_email_body)}</pre>
+              ? `<div style="margin-top:10px;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">
+                  <div style="font-size:12px;font-weight:600;color:#334155;">Draft Author Email (${escapeHtml(triage.draft_outreach_kind ?? 'draft')}) — <span style="font-weight:400;color:#64748b;">select &amp; copy box below directly into Gmail / Apple Mail</span></div>
+                  <div style="font-size:12px;color:#334155;margin-top:3px;"><strong>Subject:</strong> ${escapeHtml(triage.draft_email_subject ?? '')}</div>
+                  <div class="outreach-copy-card" style="margin-top:8px;padding:12px 14px;background:#ffffff;border:1px solid #cbd5e1;border-radius:6px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:13px;line-height:1.55;color:#1e293b;">
+                    ${renderRichOutreachDraftHtml(triage.draft_email_body, entry, options.shortLinkBaseUrl)}
+                  </div>
                 </div>`
-              : triage?.draft_outreach_kind
-                ? `<div style="margin-top:8px;font-size:12px;color:#64748b;">Operator triage: <strong>${escapeHtml(triage.draft_outreach_kind)}</strong></div>`
-                : '';
+              : `<div style="margin-top:8px;font-size:12px;color:#64748b;">${escapeHtml(explainNoDraftReason(entry, triage, snapshot))}</div>`;
 
           return `<div style="border:1px solid #e2e8f0;border-radius:8px;padding:14px;margin-bottom:12px;background:#ffffff;">
             <div style="font-size:12px;color:#64748b;">
@@ -473,6 +694,9 @@ export function renderOperatorDigestEmail(options: {
     <div style="font-size:11px;color:#64748b;margin-bottom:6px;">
       ${escapeHtml(REPO_MATCH_FOOTER_LEGEND)}
     </div>
+    <div style="font-size:11px;color:#64748b;margin-bottom:6px;">
+      ${escapeHtml(OUTREACH_DRAFT_POLICY_NOTE)}
+    </div>
     <div style="font-size:12px;color:#64748b;">
       Operator-only digest from <code>cleansheet-monitor</code> (Phase 1 human-in-the-loop mode; zero automated author emails sent). Run ID: <code>${escapeHtml(run.run_id)}</code>.
     </div>
@@ -501,6 +725,7 @@ export async function sendOperatorDigest(
     run: options.run,
     entries: options.entries,
     now: options.now,
+    shortLinkBaseUrl: env.SHORT_LINK_BASE_URL,
   });
 
   if (!shouldSendDigest({ entries: options.entries, now: options.now, forceSend: options.forceSend })) {

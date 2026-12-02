@@ -3,6 +3,7 @@ import {
   renderOperatorDigestEmail,
   type DigestEntryItem,
 } from './email/digest';
+import { buildShortScorecardUrl, SHORT_ID_LENGTH } from './email/drafts';
 import {
   runDailyMonitorPipeline,
   type MonitorRunParams,
@@ -13,15 +14,63 @@ import {
   DEFAULT_BOT_MAX_OWNED_LOC,
   parseMonitorCategories,
   parsePositiveInt,
+  type DynamicMonitorStatus,
   type FeedEntryRow,
   type MonitorEnv,
   type MonitorRunRow,
   type OperatorTriageRow,
+  type Role4Way,
   type SnapshotV1,
 } from './types';
 
 export * from './types';
 export { runDailyMonitorPipeline, type MonitorRunParams, type PipelineRunSummary } from './workflow';
+
+const PUBLIC_FEED_CORS_HEADERS: Record<string, string> = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type',
+};
+
+const VALID_DYNAMIC_STATUSES = new Set<DynamicMonitorStatus>([
+  'verified_gold',
+  'build_passed_static_silver',
+  'build_failed',
+  'axiom_failed',
+  'queued',
+  'skipped_pregate',
+  'static_only_over_cap',
+  'runner_failed',
+]);
+
+const VALID_ROLES = new Set<Role4Way>([
+  'eng_algorithmic_proof',
+  'operational_system_fv',
+  'pure_math_or_tcs',
+  'meta_formalization_system',
+  'unclassified',
+]);
+
+function parseJsonStringArraySafe(raw: string): string[] {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function publicJsonResponse(body: unknown, status = 200, maxAgeSec = 600): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control':
+        status === 200 ? `public, max-age=${maxAgeSec}, s-maxage=${maxAgeSec}` : 'no-store',
+      ...PUBLIC_FEED_CORS_HEADERS,
+    },
+  });
+}
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -77,6 +126,193 @@ export async function handleMonitorRequest(
         snapshotBucket: Boolean(env.SNAPSHOT_BUCKET),
         email: Boolean(env.EMAIL),
         workflow: Boolean(env.MONITOR_WORKFLOW),
+      },
+    });
+  }
+
+  if (url.pathname === '/feed.json') {
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: PUBLIC_FEED_CORS_HEADERS });
+    }
+    if (request.method !== 'GET') {
+      return publicJsonResponse({ error: 'Method not allowed' }, 405, 0);
+    }
+    if (!env.MONITOR_DB) {
+      return publicJsonResponse({ error: 'MONITOR_DB binding not configured.' }, 503, 0);
+    }
+
+    const statusParam = url.searchParams.get('status')?.trim();
+    const roleParam = url.searchParams.get('role')?.trim();
+    const categoryParam = url.searchParams.get('category')?.trim();
+    const rawLimit = Number.parseInt(url.searchParams.get('limit') ?? '50', 10);
+    const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, rawLimit)) : 50;
+
+    const whereClauses: string[] = ["visibility = 'public'"];
+    const bindings: unknown[] = [];
+
+    if (statusParam && statusParam !== 'all') {
+      if (!VALID_DYNAMIC_STATUSES.has(statusParam as DynamicMonitorStatus)) {
+        return publicJsonResponse({ error: `Unsupported status filter: ${statusParam}` }, 400, 0);
+      }
+      whereClauses.push('dynamic_status = ?');
+      bindings.push(statusParam);
+    }
+    if (roleParam && roleParam !== 'all') {
+      if (!VALID_ROLES.has(roleParam as Role4Way)) {
+        return publicJsonResponse({ error: `Unsupported role filter: ${roleParam}` }, 400, 0);
+      }
+      whereClauses.push('role_4way = ?');
+      bindings.push(roleParam);
+    }
+    if (categoryParam && categoryParam !== 'all') {
+      whereClauses.push('primary_category = ?');
+      bindings.push(categoryParam);
+    }
+
+    bindings.push(limit);
+
+    // Strictly queries public-safe `feed_entries` ONLY — never joins `operator_triage` or `outreach_suppressions`.
+    const sql = `SELECT id, arxiv_id, arxiv_version, is_retroactive_addition,
+                        submitted_at, updated_at, discovered_at,
+                        primary_category, categories_json, title, authors_json,
+                        repo_owner, repo_name, commit_sha, subdir,
+                        lean_toolchain, owned_loc, owned_lean_files, paradigm,
+                        static_tier, dynamic_status, dynamic_verifier_version,
+                        checked_theorems, axiom_clean, attestation_url,
+                        permalink_url, role_4way
+                 FROM feed_entries
+                 WHERE ${whereClauses.join(' AND ')}
+                 ORDER BY discovered_at DESC
+                 LIMIT ?`;
+
+    const { results } = await env.MONITOR_DB.prepare(sql)
+      .bind(...bindings)
+      .all<
+        Pick<
+          FeedEntryRow,
+          | 'id'
+          | 'arxiv_id'
+          | 'arxiv_version'
+          | 'is_retroactive_addition'
+          | 'submitted_at'
+          | 'updated_at'
+          | 'discovered_at'
+          | 'primary_category'
+          | 'categories_json'
+          | 'title'
+          | 'authors_json'
+          | 'repo_owner'
+          | 'repo_name'
+          | 'commit_sha'
+          | 'subdir'
+          | 'lean_toolchain'
+          | 'owned_loc'
+          | 'owned_lean_files'
+          | 'paradigm'
+          | 'static_tier'
+          | 'dynamic_status'
+          | 'dynamic_verifier_version'
+          | 'checked_theorems'
+          | 'axiom_clean'
+          | 'attestation_url'
+          | 'permalink_url'
+          | 'role_4way'
+        >
+      >();
+
+    const publicEntries = results.map((row) => ({
+      id: row.id,
+      shortId: row.id.slice(0, SHORT_ID_LENGTH),
+      arxivId: row.arxiv_id,
+      arxivVersion: row.arxiv_version,
+      arxivUrl: `https://arxiv.org/abs/${encodeURIComponent(row.arxiv_id)}`,
+      isRetroactiveAddition: row.is_retroactive_addition === 1,
+      submittedAt: row.submitted_at,
+      updatedAt: row.updated_at,
+      discoveredAt: row.discovered_at,
+      primaryCategory: row.primary_category,
+      categories: parseJsonStringArraySafe(row.categories_json),
+      title: row.title,
+      authors: parseJsonStringArraySafe(row.authors_json),
+      repoOwner: row.repo_owner,
+      repoName: row.repo_name,
+      commitSha: row.commit_sha,
+      subdir: row.subdir,
+      repoUrl: `https://github.com/${encodeURIComponent(row.repo_owner)}/${encodeURIComponent(row.repo_name)}/tree/${encodeURIComponent(row.commit_sha)}${row.subdir ? `/${row.subdir.split('/').map(encodeURIComponent).join('/')}` : ''}`,
+      leanToolchain: row.lean_toolchain,
+      ownedLoc: row.owned_loc,
+      ownedLeanFiles: row.owned_lean_files,
+      paradigm: row.paradigm,
+      staticTier: row.static_tier,
+      dynamicStatus: row.dynamic_status,
+      dynamicVerifierVersion: row.dynamic_verifier_version,
+      checkedTheorems: row.checked_theorems,
+      axiomClean: row.axiom_clean === null ? null : row.axiom_clean === 1,
+      attestationUrl: row.attestation_url,
+      permalinkUrl: row.permalink_url,
+      shortPermalinkUrl: buildShortScorecardUrl(row, env.SHORT_LINK_BASE_URL),
+      role4way: row.role_4way,
+    }));
+
+    return publicJsonResponse(
+      {
+        schemaVersion: 'cleansheet-feed.v1',
+        generatedAt: new Date().toISOString(),
+        count: publicEntries.length,
+        entries: publicEntries,
+      },
+      200,
+      600,
+    );
+  }
+
+  if ((request.method === 'GET' || request.method === 'HEAD') && url.pathname.startsWith('/s/')) {
+    const shortId = url.pathname.slice('/s/'.length).trim();
+    if (!/^[A-Za-z0-9_-]{6,64}$/.test(shortId)) {
+      return jsonResponse({ error: 'Invalid short scorecard ID.' }, 400);
+    }
+    if (!env.MONITOR_DB) {
+      return jsonResponse({ error: 'MONITOR_DB binding not configured.' }, 503);
+    }
+    const { results } = await env.MONITOR_DB.prepare(
+      `SELECT id, permalink_url
+       FROM feed_entries
+       WHERE visibility = 'public' AND substr(id, 1, ?) = ?
+       ORDER BY discovered_at DESC
+       LIMIT 2`,
+    )
+      .bind(shortId.length, shortId.toLowerCase())
+      .all<Pick<FeedEntryRow, 'id' | 'permalink_url'>>();
+
+    const matched =
+      results.find((r) => r.id.toLowerCase() === shortId.toLowerCase()) ??
+      (results.length === 1 ? results[0] : undefined);
+
+    if (!matched) {
+      if (results.length > 1) {
+        return jsonResponse({ error: 'Ambiguous short scorecard ID.' }, 409);
+      }
+      return jsonResponse({ error: 'Scorecard short link not found.' }, 404);
+    }
+
+    let safeLocation: string | null = null;
+    try {
+      const parsed = new URL(matched.permalink_url);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        safeLocation = parsed.toString();
+      }
+    } catch {
+      safeLocation = null;
+    }
+    if (!safeLocation) {
+      return jsonResponse({ error: 'Invalid target scorecard URL.' }, 500);
+    }
+
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: safeLocation,
+        'Cache-Control': 'public, max-age=3600',
       },
     });
   }
@@ -165,7 +401,11 @@ export async function handleMonitorRequest(
         items.push({ entry, triage, snapshot });
       }
 
-      const rendered = renderOperatorDigestEmail({ run, entries: items });
+      const rendered = renderOperatorDigestEmail({
+        run,
+        entries: items,
+        shortLinkBaseUrl: env.SHORT_LINK_BASE_URL,
+      });
       return new Response(rendered.html, {
         status: 200,
         headers: {

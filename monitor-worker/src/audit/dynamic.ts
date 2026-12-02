@@ -278,6 +278,14 @@ export async function applyDynamicDecisionToStore(
         .prepare('UPDATE operator_triage SET debug_notes = ? WHERE entry_id = ?')
         .bind(decision.reason, entryId)
         .run();
+    } else if (
+      decision.status === 'verified_gold' ||
+      decision.status === 'build_passed_static_silver'
+    ) {
+      await db
+        .prepare('UPDATE operator_triage SET debug_notes = NULL WHERE entry_id = ?')
+        .bind(entryId)
+        .run();
     }
   }
 

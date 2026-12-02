@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { buildOutreachDraft } from '../../monitor-worker/src/email/drafts';
+import { buildOutreachDraft, buildShortScorecardUrl } from '../../monitor-worker/src/email/drafts';
 import {
   escapeHtml,
+  explainNoDraftReason,
   FINDINGS_TLDR_DISCLAIMER,
+  OUTREACH_DRAFT_POLICY_NOTE,
   renderOperatorDigestEmail,
+  renderRichOutreachDraftHtml,
   REPO_MATCH_FOOTER_LEGEND,
   sendOperatorDigest,
   shouldSendDigest,
@@ -78,6 +81,19 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     expect(goldDraft.body).toContain('leading edge of Lean theorem proving in our domains');
     expect(goldDraft.body).toContain('cLEANsheet Verified Gold');
     expect(goldDraft.body).toContain('88 audited theorems');
+    expect(goldDraft.body).toContain('cryptographically attested scorecard link');
+    expect(goldDraft.body).not.toContain('Sigstore-backed');
+    expect(goldDraft.body).toContain('Re-run on Latest Commit');
+    expect(goldDraft.body).toContain('highlighted on our chronological Good Examples to Follow showcase');
+
+    // T7: Hex SHA-256 entry IDs produce compact /s/<10-char> short URLs in plain-text drafts
+    const hexId = 'cb2e0a1efc5a3b7003aaf1812cb22e2b0d853dbe314d7797fa8c954e253a23cb';
+    const shortUrl = buildShortScorecardUrl(makeEntry({ id: hexId }));
+    expect(shortUrl).toBe('https://cleansheet-monitor.northernlightssoftware.workers.dev/s/cb2e0a1efc');
+    const hexGoldDraft = buildOutreachDraft(
+      makeEntry({ id: hexId, dynamic_status: 'verified_gold', checked_theorems: 88 }),
+    );
+    expect(hexGoldDraft.body).toContain(shortUrl);
 
     // T1: Silver repo passing clean-room build NEVER claims Verified Gold and lists static warnings
     const silverDraft = buildOutreachDraft(
@@ -100,6 +116,8 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     expect(silverDraft.body).toContain('cLEANsheet Static Silver');
     expect(silverDraft.body).not.toContain('earned cLEANsheet Verified Gold');
     expect(silverDraft.body).toContain('Category 2: Compile-time `#eval`');
+    expect(silverDraft.body).toContain('browse our chronological Good Examples to Follow showcase');
+    expect(silverDraft.body).toContain('Re-run on Latest Commit');
 
     // T2: 0-theorem run NEVER gets celebrate_verified_gold
     const zeroThmDraft = buildOutreachDraft(
@@ -238,6 +256,69 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     expect(rendered.html).toContain('Clean-Room Passed (Static Silver — review warnings · 305 thms)');
     expect(rendered.text).toContain('2,023 .lean files > 800-file Worker cap');
     expect(rendered.text).toContain('Pre-gate note: Contains 6 live soundness bypass finding(s)');
+    // T8: Clear 1-line no-draft explanations instead of terse "Operator triage: review_manually"
+    expect(rendered.html).not.toContain('Operator triage: <strong>review_manually</strong>');
+    expect(rendered.html).toContain('No author draft generated — mega-repo exceeded the 800-file Worker scan cap');
+    expect(rendered.html).toContain('No author draft generated — Static Bronze (Contains 6 live soundness bypass finding(s)');
+    expect(rendered.html).toContain(escapeHtml(OUTREACH_DRAFT_POLICY_NOTE));
+    expect(rendered.text).toContain(OUTREACH_DRAFT_POLICY_NOTE);
+  });
+
+  it('renders rich-HTML copyable outreach cards with linked cLEANsheet, anchored scorecard URL, bullets, and XSS escaping (T7 & T8)', () => {
+    const hexEntry = makeEntry({
+      id: 'cb2e0a1efc5a3b7003aaf1812cb22e2b0d853dbe314d7797fa8c954e253a23cb',
+      title: 'Robust <img src=x onerror=alert(1)> Bounds',
+      static_tier: 'Silver',
+      dynamic_status: 'build_passed_static_silver',
+      checked_theorems: 93,
+      static_summary_json: JSON.stringify({
+        topFindings: [
+          { categoryId: 2, severity: 'warn', title: 'Compile-time `#eval` command in proof module.' },
+        ],
+      }),
+    });
+    const draft = buildOutreachDraft(hexEntry);
+    expect(draft.body).not.toBeNull();
+
+    const richHtml = renderRichOutreachDraftHtml(draft.body!, hexEntry);
+    expect(richHtml).not.toContain('<pre');
+    expect(richHtml).not.toContain('<img ');
+    expect(richHtml).toContain('&lt;img src=x onerror=alert(1)&gt;');
+    expect(richHtml).toContain('href="https://github.com/ANRGUSC/cLEANsheet"');
+    expect(richHtml).toContain(
+      'href="https://cleansheet-monitor.northernlightssoftware.workers.dev/s/cb2e0a1efc"',
+    );
+    expect(richHtml).toContain('>your permanent cLEANsheet scorecard</a>');
+    expect(richHtml).toContain('href="https://anrgusc.github.io/cLEANsheet/?view=examples"');
+    expect(richHtml).toContain('>Good Examples to Follow</a>');
+    expect(richHtml).toContain('<ul ');
+    expect(richHtml).toContain('<li ');
+
+    const rendered = renderOperatorDigestEmail({
+      run: SAMPLE_RUN,
+      entries: [
+        {
+          entry: hexEntry,
+          triage: {
+            draft_outreach_kind: draft.kind,
+            draft_email_subject: draft.subject,
+            draft_email_body: draft.body,
+          },
+        },
+        {
+          entry: makeEntry({ id: 'id-timeout', dynamic_status: 'runner_failed' }),
+          triage: { draft_outreach_kind: 'review_manually' },
+        },
+      ],
+      now: new Date('2026-12-02T00:00:00Z'),
+    });
+
+    expect(rendered.html).toContain('class="outreach-copy-card"');
+    expect(rendered.html).not.toContain('<pre ');
+    expect(rendered.html).toContain('No author draft generated — clean-room GitHub Actions runner failed or timed out');
+    expect(
+      explainNoDraftReason(makeEntry({ dynamic_status: 'axiom_failed', checked_theorems: 0 })),
+    ).toContain('audited 0 theorems');
   });
 
   it('suppresses quiet Mon-Thu digests, sends Friday heartbeats, and delivers via scotthmoeller.com binding', async () => {

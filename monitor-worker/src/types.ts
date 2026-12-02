@@ -24,6 +24,8 @@ export const DEFAULT_BOT_MAX_OWNED_LOC = 50_000;
 export const DEFAULT_BOT_MAX_DAILY_BUILDS = 15;
 export const DEFAULT_BOT_MAX_DAILY_FULLTEXT_FETCHES = 15;
 export const DEFAULT_CLEANSHEET_WEB_URL = 'https://anrgusc.github.io/cLEANsheet/';
+export const DEFAULT_SHORT_LINK_BASE_URL =
+  'https://cleansheet-monitor.northernlightssoftware.workers.dev';
 export const DEFAULT_DIGEST_FROM = 'cLEANsheet Monitor <cleansheet@scotthmoeller.com>';
 export const DEFAULT_OPERATOR_EMAILS = [
   'electronjoe@gmail.com',
@@ -101,6 +103,7 @@ export interface MonitorEnv extends GitHubAppEnv {
   VERIFY_DISPATCH_REPO?: string;
   VERIFY_WORKFLOW_REF?: string;
   CLEANSHEET_WEB_URL?: string;
+  SHORT_LINK_BASE_URL?: string;
   BOT_MAX_OWNED_LOC?: string;
   BOT_MAX_DAILY_BUILDS?: string;
   BOT_MAX_DAILY_FULLTEXT_FETCHES?: string;

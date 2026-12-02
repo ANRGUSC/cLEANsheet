@@ -621,7 +621,9 @@ export async function runDailyMonitorPipeline(
           contactCache.set(ownerKey, contactHint);
         }
 
-        const draft = buildOutreachDraft(entry, att, loadedSnap?.staticReport);
+        const draft = buildOutreachDraft(entry, att, loadedSnap?.staticReport, {
+          shortLinkBaseUrl: env.SHORT_LINK_BASE_URL,
+        });
         await persistOutreachDraft(env.MONITOR_DB, entry.id, draft);
         const mergedTriage: Partial<OperatorTriageRow> = {
           ...(item.triage ?? {}),

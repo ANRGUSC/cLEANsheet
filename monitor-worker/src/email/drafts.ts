@@ -1,14 +1,41 @@
 import type { DynamicAttestationV2, ScorecardReportV1 } from '../../../src/core';
-import type {
-  DraftOutreachKind,
-  FeedEntryRow,
-  MonitorD1Database,
+import {
+  DEFAULT_SHORT_LINK_BASE_URL,
+  type DraftOutreachKind,
+  type FeedEntryRow,
+  type MonitorD1Database,
 } from '../types';
+
+export const SHORT_ID_LENGTH = 10;
 
 export interface OutreachDraft {
   kind: DraftOutreachKind;
   subject: string | null;
   body: string | null;
+}
+
+export interface BuildOutreachDraftOptions {
+  shortLinkBaseUrl?: string;
+}
+
+/**
+ * Builds a compact, readable `/s/<shortId>` redirect URL for an entry's scorecard
+ * (using the first 10 hex characters of its SHA-256 `feed_entries.id`).
+ * Falls back to `entry.permalink_url` for synthetic non-hex test IDs unless `shortLinkBaseUrl` is explicitly passed.
+ */
+export function buildShortScorecardUrl(
+  entry: Pick<FeedEntryRow, 'id' | 'permalink_url'>,
+  shortLinkBaseUrl?: string,
+): string {
+  const id = entry.id.trim();
+  const base = (shortLinkBaseUrl?.trim() || DEFAULT_SHORT_LINK_BASE_URL).replace(/\/+$/, '');
+  if (/^[a-f0-9]{8,64}$/i.test(id)) {
+    return `${base}/s/${id.slice(0, SHORT_ID_LENGTH).toLowerCase()}`;
+  }
+  if (shortLinkBaseUrl?.trim() && /^[A-Za-z0-9_-]{4,64}$/.test(id)) {
+    return `${base}/s/${id.slice(0, SHORT_ID_LENGTH)}`;
+  }
+  return entry.permalink_url;
 }
 
 function extractStaticWarningSummaries(
@@ -80,6 +107,8 @@ function buildAuthorGreeting(authorsJson: string): string {
   }
 }
 
+const GOOD_EXAMPLES_URL = 'https://anrgusc.github.io/cLEANsheet/?view=examples';
+
 const APPRECIATION_OPENING =
   'We appreciate that you are on the leading edge of Lean theorem proving in our domains — and very much appreciate what you are accomplishing.';
 
@@ -106,6 +135,7 @@ export function buildOutreachDraft(
   entry: FeedEntryRow,
   dynamicAttestation?: DynamicAttestationV2 | null,
   staticReport?: ScorecardReportV1 | null,
+  options?: BuildOutreachDraftOptions,
 ): OutreachDraft {
   const repoLabel = `${entry.repo_owner}/${entry.repo_name}${entry.subdir ? ` (${entry.subdir})` : ''}`;
 
@@ -116,6 +146,7 @@ export function buildOutreachDraft(
   const greeting = buildAuthorGreeting(entry.authors_json);
   const thmCount = entry.checked_theorems ?? dynamicAttestation?.checkedTheorems ?? 0;
   const staticWarnings = extractStaticWarningSummaries(entry, staticReport);
+  const scorecardUrl = buildShortScorecardUrl(entry, options?.shortLinkBaseUrl);
 
   if (
     entry.dynamic_status === 'verified_gold' &&
@@ -135,8 +166,10 @@ export function buildOutreachDraft(
       ``,
       ...formatStaticWarningsNote(staticWarnings),
       ``,
-      `If it is useful for your README or artifact evaluation, here is your permanent Sigstore-backed scorecard link:`,
-      entry.permalink_url,
+      `If it is useful for your README or artifact evaluation, here is your permanent cryptographically attested scorecard link:`,
+      scorecardUrl,
+      ``,
+      `Your repository is also highlighted on our chronological Good Examples to Follow showcase (${GOOD_EXAMPLES_URL}) alongside other Verified Gold Lean 4 artifacts. If you later push updates to the repository, you can click "Re-run on Latest Commit" directly on the scorecard page at any time to audit the latest version.`,
       ``,
       `Best regards,`,
       `Scott Moeller`,
@@ -175,7 +208,9 @@ export function buildOutreachDraft(
       `(Full findings, file:line references, and recommended fixes are available at the scorecard link below.)`,
       ``,
       `If it is helpful for your README or artifact evaluation, here is your permanent scorecard link:`,
-      entry.permalink_url,
+      scorecardUrl,
+      ``,
+      `You can also browse our chronological Good Examples to Follow showcase (${GOOD_EXAMPLES_URL}) for reference Lean 4 repos (CI workflows, README theorem tables, and Lake configs) — once your repo reaches Verified Gold, it can appear there too. If you push updates to address any of these notes, you can click "Re-run on Latest Commit" right on the scorecard page to generate a fresh scorecard for your latest version.`,
       ``,
       `Best regards,`,
       `Scott Moeller`,
@@ -204,13 +239,16 @@ export function buildOutreachDraft(
       `I saw your new arXiv preprint "${entry.title}" (arXiv:${entry.arxiv_id}) and tried compiling ${repoLabel} (@ ${entry.commit_sha.slice(0, 7)}) in a clean-room offline Lean 4 container using cLEANsheet (USC ANRG).`,
       ``,
       `Your static proof hygiene has zero blocking soundness bypasses, and your declared libraries compiled in fallback mode — the main small snag was that bare \`lake build\` produced no default target. Adding \`@[default_target]\` (or \`defaultTargets = [...]\` in lakefile.toml) makes it reproduce out of the box for reviewers:`,
-      entry.permalink_url,
+      scorecardUrl,
       ``,
       ...formatStaticWarningsNote(staticWarnings),
+      ``,
+      `You can also browse our chronological Good Examples to Follow showcase (${GOOD_EXAMPLES_URL}) for reference Lean 4 repos (CI workflows, README theorem tables, and Lake configs) — once your repo reaches Verified Gold, it can appear there too. Once you push an update, you can click "Re-run on Latest Commit" on the scorecard page to re-audit your latest version.`,
       ``,
       `Best regards,`,
       `Scott Moeller`,
       `Autonomous Networks Research Group (ANRG), USC`,
+      `https://anrgusc.github.io/cLEANsheet/`,
     ].join('\n');
 
     return {

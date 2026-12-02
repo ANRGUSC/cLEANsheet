@@ -71,6 +71,34 @@ function makeInMemoryD1(): MonitorD1Database & {
               results: Array.from(feedEntries.values()).filter((e) => e.dynamic_status === 'queued') as T[],
             };
           }
+          if (sql.includes('substr(id, 1, ?) = ?')) {
+            const len = Number(args[0]);
+            const prefix = String(args[1]).toLowerCase();
+            return {
+              results: Array.from(feedEntries.values()).filter(
+                (e) => e.visibility === 'public' && e.id.slice(0, len).toLowerCase() === prefix,
+              ) as T[],
+            };
+          }
+          if (sql.includes('FROM feed_entries') && sql.includes("visibility = 'public'")) {
+            let rows = Array.from(feedEntries.values()).filter((e) => e.visibility === 'public');
+            let idx = 0;
+            if (sql.includes('dynamic_status = ?')) {
+              const status = String(args[idx++]);
+              rows = rows.filter((e) => e.dynamic_status === status);
+            }
+            if (sql.includes('role_4way = ?')) {
+              const role = String(args[idx++]);
+              rows = rows.filter((e) => e.role_4way === role);
+            }
+            if (sql.includes('primary_category = ?')) {
+              const cat = String(args[idx++]);
+              rows = rows.filter((e) => e.primary_category === cat);
+            }
+            const limit = Number(args[idx] ?? 50);
+            rows.sort((a, b) => b.discovered_at.localeCompare(a.discovered_at));
+            return { results: rows.slice(0, limit) as T[] };
+          }
           return { results: [] as T[] };
         },
         async run() {
@@ -322,5 +350,114 @@ describe('P1-M6: end-to-end daily monitor pipeline, Workflow & admin routes', ()
 
     await handleMonitorScheduled(env);
     expect(created).toHaveLength(2);
+  });
+
+  it('serves GET /s/:shortId 302 redirects (T7) and read-only CORS GET /feed.json strictly from public feed_entries (T13)', async () => {
+    const db = makeInMemoryD1();
+    const publicId = 'cb2e0a1efc5a3b7003aaf1812cb22e2b0d853dbe314d7797fa8c954e253a23cb';
+    const hiddenId = 'deadbeef00112233445566778899aabbccddeeff00112233445566778899aabb';
+
+    db.feedEntries.set(publicId, {
+      id: publicId,
+      arxiv_id: '2611.41065',
+      arxiv_version: 1,
+      is_retroactive_addition: 0,
+      submitted_at: '2026-11-30T10:00:00Z',
+      updated_at: '2026-11-30T10:00:00Z',
+      discovered_at: '2026-12-01T03:05:00Z',
+      primary_category: 'eess.SP',
+      categories_json: JSON.stringify(['eess.SP']),
+      title: 'Verified DTW in Lean 4',
+      authors_json: JSON.stringify(['Hari Maruthachalam']),
+      repo_owner: 'harimaruthachalam',
+      repo_name: 'dtw-lean',
+      commit_sha: SHA_1,
+      subdir: '',
+      lean_toolchain: 'leanprover/lean4:v4.20.0',
+      owned_loc: 1234,
+      owned_lean_files: 10,
+      paradigm: 'P1',
+      static_tier: 'Gold',
+      static_summary_json: '{}',
+      dynamic_status: 'verified_gold',
+      dynamic_verifier_version: '2.1.0',
+      checked_theorems: 119,
+      axiom_clean: 1,
+      attestation_url: 'https://github.com/ANRGUSC/cLEANsheet/actions/runs/999',
+      permalink_url: 'https://anrgusc.github.io/cLEANsheet/?repo=harimaruthachalam%2Fdtw-lean&ref=' + SHA_1,
+      snapshot_r2_key: 'snapshots/2611.41065/v1/key.v1.json',
+      role_4way: 'eng_algorithmic_proof',
+      role_confidence: 0.96,
+      role_model: 'gemini-flash-latest',
+      visibility: 'public',
+    });
+
+    db.feedEntries.set(hiddenId, {
+      ...db.feedEntries.get(publicId)!,
+      id: hiddenId,
+      arxiv_id: '2611.99999',
+      title: 'Hidden Entry Must Not Leak',
+      visibility: 'hidden',
+    });
+
+    // T7: /s/:shortId 302 redirect
+    const redirectRes = await handleMonitorRequest(
+      new Request('https://cleansheet-monitor.northernlightssoftware.workers.dev/s/cb2e0a1efc'),
+      { MONITOR_DB: db },
+    );
+    expect(redirectRes.status).toBe(302);
+    expect(redirectRes.headers.get('Location')).toBe(
+      `https://anrgusc.github.io/cLEANsheet/?repo=harimaruthachalam%2Fdtw-lean&ref=${SHA_1}`,
+    );
+
+    // Hidden entry returns 404 on /s/:shortId
+    const hiddenRedirect = await handleMonitorRequest(
+      new Request('https://cleansheet-monitor.northernlightssoftware.workers.dev/s/deadbeef00'),
+      { MONITOR_DB: db },
+    );
+    expect(hiddenRedirect.status).toBe(404);
+
+    // Invalid shortId returns 400
+    const badShort = await handleMonitorRequest(
+      new Request('https://cleansheet-monitor.northernlightssoftware.workers.dev/s/!bad!'),
+      { MONITOR_DB: db },
+    );
+    expect(badShort.status).toBe(400);
+
+    // T13: OPTIONS /feed.json CORS preflight
+    const corsPreflight = await handleMonitorRequest(
+      new Request('https://cleansheet-monitor.northernlightssoftware.workers.dev/feed.json', {
+        method: 'OPTIONS',
+      }),
+      { MONITOR_DB: db },
+    );
+    expect(corsPreflight.status).toBe(204);
+    expect(corsPreflight.headers.get('Access-Control-Allow-Origin')).toBe('*');
+
+    // T13: GET /feed.json?status=verified_gold&role=eng_algorithmic_proof
+    const feedRes = await handleMonitorRequest(
+      new Request(
+        'https://cleansheet-monitor.northernlightssoftware.workers.dev/feed.json?status=verified_gold&role=eng_algorithmic_proof',
+      ),
+      { MONITOR_DB: db },
+    );
+    expect(feedRes.status).toBe(200);
+    expect(feedRes.headers.get('Access-Control-Allow-Origin')).toBe('*');
+    expect(feedRes.headers.get('Cache-Control')).toContain('max-age=600');
+    const feedJson = (await feedRes.json()) as {
+      schemaVersion: string;
+      count: number;
+      entries: Array<Record<string, unknown>>;
+    };
+    expect(feedJson.schemaVersion).toBe('cleansheet-feed.v1');
+    expect(feedJson.count).toBe(1);
+    expect(feedJson.entries[0]?.arxivId).toBe('2611.41065');
+    expect(feedJson.entries[0]?.shortId).toBe('cb2e0a1efc');
+    expect(feedJson.entries[0]?.checkedTheorems).toBe(119);
+    // Never exposes operator_triage fields or hidden rows
+    expect(feedJson.entries[0]).not.toHaveProperty('draft_email_body');
+    expect(feedJson.entries[0]).not.toHaveProperty('attribution_score');
+    expect(feedJson.entries[0]).not.toHaveProperty('debug_notes');
+    expect(JSON.stringify(feedJson)).not.toContain('Hidden Entry Must Not Leak');
   });
 });
