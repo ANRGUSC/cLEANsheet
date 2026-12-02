@@ -1,7 +1,12 @@
-import { CITATION_META, TOOL_META } from '../../core/metadata';
-import { clearNode, h } from '../dom';
+import {
+  CITATION_META,
+  formatBibtexCitation,
+  formatPlainTextCitation,
+  TOOL_META,
+} from '../../core/metadata';
+import { clearNode, copyToClipboard, flashButtonLabel, h } from '../dom';
 
-export type HelpModalTab = 'glossary' | 'limitations';
+export type HelpModalTab = 'glossary' | 'limitations' | 'cite';
 
 const MODAL_ID = 'cleansheet-help-modal';
 let currentTab: HelpModalTab = 'glossary';
@@ -232,6 +237,115 @@ export function buildLimitationsContent(): HTMLElement {
   );
 }
 
+export function buildCiteContent(): HTMLElement {
+  const plainCitation = formatPlainTextCitation();
+  const bibtex = formatBibtexCitation();
+
+  let copyTextBtn: HTMLButtonElement | null = null;
+  copyTextBtn = h(
+    'button',
+    {
+      id: 'cite-copy-text-btn',
+      className: 'btn btn-small btn-secondary',
+      type: 'button',
+      onClick: async () => {
+        if (copyTextBtn && (await copyToClipboard(plainCitation))) {
+          flashButtonLabel(copyTextBtn, 'Citation copied!');
+        }
+      },
+    },
+    'Copy Citation',
+  );
+
+  let copyBibtexBtn: HTMLButtonElement | null = null;
+  copyBibtexBtn = h(
+    'button',
+    {
+      id: 'cite-copy-bibtex-btn',
+      className: 'btn btn-small btn-primary',
+      type: 'button',
+      onClick: async () => {
+        if (copyBibtexBtn && (await copyToClipboard(bibtex))) {
+          flashButtonLabel(copyBibtexBtn, 'BibTeX copied!');
+        }
+      },
+    },
+    'Copy BibTeX',
+  );
+
+  return h(
+    'div',
+    { className: 'cite-body', id: 'cite-cleansheet' },
+    h(
+      'div',
+      { className: 'glossary-paper-bar' },
+      h(
+        'span',
+        null,
+        'If you use ',
+        h('strong', null, TOOL_META.name),
+        ' in your research, artifact evaluation, or paper workflow, please cite the companion empirical study:',
+      ),
+      h(
+        'div',
+        { className: 'inline-actions' },
+        h(
+          'a',
+          {
+            className: 'btn btn-small btn-secondary',
+            href: TOOL_META.paperPdfUrl,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+          },
+          'Read Paper PDF ↗',
+        ),
+        h(
+          'a',
+          {
+            className: 'btn btn-small btn-ghost',
+            href: TOOL_META.studyRepoUrl,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+          },
+          'Replication Repo ↗',
+        ),
+        h(
+          'a',
+          {
+            className: 'btn btn-small btn-ghost',
+            href: TOOL_META.repoUrl,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+          },
+          'GitHub Repo ↗',
+        ),
+      ),
+    ),
+    h(
+      'section',
+      { className: 'cite-section' },
+      h(
+        'div',
+        { className: 'cite-section-header' },
+        h('h3', { className: 'glossary-group-title' }, 'BibTeX'),
+        copyBibtexBtn,
+      ),
+      h('pre', { className: 'template-pre cite-bibtex-pre' }, h('code', null, bibtex)),
+    ),
+    h(
+      'section',
+      { className: 'cite-section' },
+      h(
+        'div',
+        { className: 'cite-section-header' },
+        h('h3', { className: 'glossary-group-title' }, 'Plain Text'),
+        copyTextBtn,
+      ),
+      h('p', { className: 'cite-plain-box' }, plainCitation),
+    ),
+  );
+}
+
 export function closeHelpModal(): void {
   const existing = document.getElementById(MODAL_ID);
   if (existing) existing.remove();
@@ -284,6 +398,18 @@ function renderHelpModalDialog(tab: HelpModalTab): HTMLElement {
             },
             'Scope & Limitations',
           ),
+          h(
+            'button',
+            {
+              id: 'help-tab-cite',
+              className: `help-modal-tab${tab === 'cite' ? ' active' : ''}`,
+              type: 'button',
+              role: 'tab',
+              ariaSelected: tab === 'cite' ? 'true' : 'false',
+              onClick: () => openHelpModal('cite'),
+            },
+            'Cite',
+          ),
         ),
         h(
           'button',
@@ -300,7 +426,11 @@ function renderHelpModalDialog(tab: HelpModalTab): HTMLElement {
       h(
         'div',
         { className: 'help-modal-content' },
-        tab === 'glossary' ? buildGlossaryContent() : buildLimitationsContent(),
+        tab === 'glossary'
+          ? buildGlossaryContent()
+          : tab === 'limitations'
+            ? buildLimitationsContent()
+            : buildCiteContent(),
       ),
     ),
   );

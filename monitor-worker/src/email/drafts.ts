@@ -61,7 +61,7 @@ function buildAuthorGreeting(authorsJson: string): string {
 }
 
 const GOOD_EXAMPLES_URL = 'https://anrgusc.github.io/cLEANsheet/?view=examples';
-const CITATION_URL = 'https://github.com/ANRGUSC/cLEANsheet#citation';
+const CITATION_URL = 'https://anrgusc.github.io/cLEANsheet/?cite=1';
 
 const APPRECIATION_OPENING =
   'We appreciate that you are on the leading edge of Lean theorem proving in our domains — and very much appreciate what you are accomplishing.';

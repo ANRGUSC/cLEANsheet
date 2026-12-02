@@ -383,7 +383,7 @@ function formatDraftInlineHtml(
       out += `<a href="${safeHref(showcaseHref)}" style="color:#1d4ed8;text-decoration:underline;">Good Examples to Follow</a> showcase${noteSuffix}`;
     } else if (token.startsWith('(citation instructions:')) {
       const urlMatch = token.match(/(https?:\/\/[^\s)]+)\)$/);
-      const citationHref = urlMatch?.[1] ?? `${TOOL_META.repoUrl}#citation`;
+      const citationHref = urlMatch?.[1] ?? TOOL_META.citeUrl;
       out += `(<a href="${safeHref(citationHref)}" style="color:#1d4ed8;text-decoration:underline;">citation instructions</a>)`;
     } else if (token === 'A question for you (read the rest for context):') {
       out += `<strong>${escapeHtml(token)}</strong>`;

@@ -31,6 +31,7 @@ import {
   type PublicFeedEntry,
 } from './components/examples-feed';
 import { openGlossaryPanel } from './components/glossary';
+import { openHelpModal } from './components/help-modal';
 import { openLimitationsPanel } from './components/limitations';
 import { renderCategoryMatrix, renderVerdictCard } from './components/scorecard';
 import { renderSubdirPicker, type SubdirPickerState } from './components/subdir-picker';
@@ -622,9 +623,10 @@ function reconcileRepoTargetChange(nextRepoInput: string): boolean {
   return cleared;
 }
 
-function readUrlParams(): { hasRepo: boolean; wantsExamples: boolean } {
+function readUrlParams(): { hasRepo: boolean; wantsExamples: boolean; wantsCite: boolean } {
   const params = new URLSearchParams(window.location.search);
   const view = params.get('view')?.trim().toLowerCase();
+  const citeParam = params.get('cite')?.trim().toLowerCase();
   const repo = params.get('repo')?.trim();
   const ref = params.get('ref')?.trim();
   const subdir = params.get('subdir')?.trim();
@@ -641,7 +643,12 @@ function readUrlParams(): { hasRepo: boolean; wantsExamples: boolean } {
   if (arxiv) formValues.arxivId = arxiv;
 
   const wantsExamples = !repo && (view === 'examples' || window.location.hash === '#examples');
-  return { hasRepo: Boolean(repo), wantsExamples };
+  const wantsCite =
+    citeParam === '1' ||
+    citeParam === 'true' ||
+    view === 'cite' ||
+    window.location.hash === '#cite';
+  return { hasRepo: Boolean(repo), wantsExamples, wantsCite };
 }
 
 async function loadExamplesFeed(force = false): Promise<void> {
@@ -1439,6 +1446,19 @@ function renderFooter(): HTMLElement {
         { href: TOOL_META.studyRepoUrl, target: '_blank', rel: 'noopener noreferrer' },
         'Dataset & Replication Repo ↗',
       ),
+      ' · ',
+      h(
+        'a',
+        {
+          id: 'footer-cite-link',
+          href: '#cite',
+          onClick: (e) => {
+            e.preventDefault();
+            openHelpModal('cite');
+          },
+        },
+        'Cite / Copy BibTeX',
+      ),
       '.',
     ),
     h(
@@ -1736,7 +1756,7 @@ function renderApp(): void {
   root.appendChild(h('main', { className: 'shell' }, ...contentNodes));
 }
 
-// Initial mount + consume OAuth redirect hash + auto-run permalink or examples view
+// Initial mount + consume OAuth redirect hash + auto-run permalink, examples view, or cite modal
 consumeOAuthRedirectHash();
 const initialParams = readUrlParams();
 if (initialParams.wantsExamples) {
@@ -1746,4 +1766,7 @@ if (initialParams.wantsExamples) {
   if (initialParams.hasRepo) {
     void startGithubScan(false);
   }
+}
+if (initialParams.wantsCite) {
+  openHelpModal('cite');
 }

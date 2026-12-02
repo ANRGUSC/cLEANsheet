@@ -17,6 +17,7 @@ export const TOOL_META = {
   orgUrl: 'https://github.com/ANRGUSC',
   anrgUrl: 'https://anrg.usc.edu/',
   pagesUrl: 'https://anrgusc.github.io/cLEANsheet/',
+  citeUrl: 'https://anrgusc.github.io/cLEANsheet/?cite=1',
   studyRepoUrl: 'https://github.com/ANRGUSC/lean-engineering-study',
   paperPdfUrl:
     'https://github.com/ANRGUSC/lean-engineering-study/releases/download/papers-latest/lean-adoption-2026.pdf',
@@ -39,13 +40,17 @@ export const CITATION_META = {
   studyUrl: TOOL_META.studyRepoUrl,
 } as const;
 
+export function formatPlainTextCitation(): string {
+  return `${CITATION_META.authors} (${CITATION_META.year}). "${CITATION_META.title}." Working paper, ${CITATION_META.affiliation}. ${CITATION_META.paperPdfUrl}`;
+}
+
 export function formatBibtexCitation(): string {
   return [
     '@misc{moeller2026lean_engineering,',
     `  author       = {${CITATION_META.bibtexAuthors}},`,
     `  title        = {${CITATION_META.title}},`,
     `  year         = {${CITATION_META.year}},`,
-    `  howpublished = {Working paper, ${CITATION_META.affiliation}; latest PDF via GitHub Releases},`,
+    `  howpublished = {Working paper, ${CITATION_META.affiliation}},`,
     `  url          = {${CITATION_META.paperPdfUrl}}`,
     '}',
   ].join('\n');

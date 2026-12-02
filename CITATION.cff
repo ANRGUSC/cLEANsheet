@@ -1,0 +1,28 @@
+cff-version: 1.2.0
+title: cLEANsheet
+message: "If you use cLEANsheet in your research, artifact evaluation, or paper workflow, please cite the companion empirical study below."
+type: software
+authors:
+  - family-names: Moeller
+    given-names: Scott
+    affiliation: "Autonomous Networks Research Group (ANRG), University of Southern California"
+  - family-names: Krishnamachari
+    given-names: Bhaskar
+    affiliation: "Autonomous Networks Research Group (ANRG), University of Southern California"
+repository-code: "https://github.com/ANRGUSC/cLEANsheet"
+url: "https://anrgusc.github.io/cLEANsheet/"
+license: BSD-3-Clause
+version: "2.9.0"
+preferred-citation:
+  type: unpublished
+  title: "Lean Adoption in Engineering Research: A Longitudinal Empirical Study of arXiv Preprints and Formal Proof Artifacts"
+  authors:
+    - family-names: Moeller
+      given-names: Scott
+      affiliation: "Autonomous Networks Research Group (ANRG), University of Southern California"
+    - family-names: Krishnamachari
+      given-names: Bhaskar
+      affiliation: "Autonomous Networks Research Group (ANRG), University of Southern California"
+  year: 2026
+  url: "https://github.com/ANRGUSC/lean-engineering-study/releases/download/papers-latest/lean-adoption-2026.pdf"
+  notes: "Working paper, Autonomous Networks Research Group (ANRG), University of Southern California"

@@ -101,10 +101,14 @@ describe('UI components & XSS safety (happy-dom)', () => {
     expect(planEl.querySelectorAll('.action-item').length).toBeGreaterThanOrEqual(3);
     expect(planEl.textContent).toContain('lean-toolchain');
 
-    // Export bar includes permalink, badge, JSON, Markdown, and pre-filled GitHub Issue link
+    // Export bar includes permalink, badge, JSON, Markdown, BibTeX, and pre-filled GitHub Issue link
     const exportEl = renderExportBar(report);
     const issueAnchor = exportEl.querySelector('a[href*="ANRGUSC/cLEANsheet/issues/new"]');
     expect(issueAnchor).not.toBeNull();
+    const copyBibtexMenuBtn = Array.from(exportEl.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Copy BibTeX',
+    );
+    expect(copyBibtexMenuBtn).toBeDefined();
   });
 
   it('invokes callbacks cleanly in SubdirPicker', () => {
@@ -846,5 +850,18 @@ describe('UI components & XSS safety (happy-dom)', () => {
     const badgeMd = buildVerifiedGoldBadgeMarkdown(entries[0]!);
     expect(badgeMd).toContain('cLEANsheet_Verified-Gold-D4AF37');
     expect(badgeMd).toContain(entries[0]!.permalinkUrl);
+  });
+
+  it('opens the Cite tab in the Help Modal with BibTeX and plain-text copy controls', () => {
+    openHelpModal('cite');
+    const modal = document.getElementById('cleansheet-help-modal');
+    expect(modal).not.toBeNull();
+    expect(modal?.querySelector('#help-tab-cite')?.getAttribute('aria-selected')).toBe('true');
+    expect(modal?.textContent).toContain('@misc{moeller2026lean_engineering,');
+    expect(modal?.textContent).toContain('Scott Moeller and Bhaskar Krishnamachari (2026)');
+    expect(modal?.querySelector('#cite-copy-bibtex-btn')).not.toBeNull();
+    expect(modal?.querySelector('#cite-copy-text-btn')).not.toBeNull();
+    closeHelpModal();
+    expect(document.getElementById('cleansheet-help-modal')).toBeNull();
   });
 });

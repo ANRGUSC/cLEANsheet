@@ -4,6 +4,7 @@ import {
   formatReportJson,
   formatReportMarkdown,
 } from '../../core/export';
+import { formatBibtexCitation } from '../../core/metadata';
 import type { ScorecardReportV1 } from '../../core/types';
 import { copyToClipboard, downloadTextFile, flashButtonLabel, h } from '../dom';
 
@@ -99,6 +100,21 @@ export function renderExportActions(report: ScorecardReportV1): HTMLElement {
         onClick: () => window.print(),
       },
       'Print / PDF',
+    ),
+    h(
+      'button',
+      {
+        className: 'export-menu-item',
+        type: 'button',
+        role: 'menuitem',
+        onClick: async (e) => {
+          const btn = e.currentTarget as HTMLButtonElement | null;
+          if ((await copyToClipboard(formatBibtexCitation())) && btn) {
+            flashButtonLabel(btn, 'BibTeX copied!');
+          }
+        },
+      },
+      'Copy BibTeX',
     ),
     badgePreview,
     h('div', { className: 'export-menu-sep' }),

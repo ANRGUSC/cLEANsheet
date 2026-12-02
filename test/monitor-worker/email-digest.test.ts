@@ -108,7 +108,7 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     expect(goldBlocks[3]).toContain('https://anrgusc.github.io/cLEANsheet/');
     expect(goldBlocks[5]).toContain('make changes to your Lean repo as a result');
     expect(goldBlocks[5]).toContain('if any of the findings are in error');
-    expect(goldBlocks[5]).toContain('https://github.com/ANRGUSC/cLEANsheet#citation');
+    expect(goldBlocks[5]).toContain('https://anrgusc.github.io/cLEANsheet/?cite=1');
     expect(goldDraft.body).not.toContain('\n- Category ');
 
     // Multi-warning Gold draft says "a few minor improvements"
@@ -170,7 +170,7 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     expect(silverBlocks).toHaveLength(7);
     expect(silverBlocks[3]).toContain('https://anrgusc.github.io/cLEANsheet/');
     expect(silverBlocks[5]).toContain('make changes to your Lean repo as a result');
-    expect(silverBlocks[5]).toContain('https://github.com/ANRGUSC/cLEANsheet#citation');
+    expect(silverBlocks[5]).toContain('https://anrgusc.github.io/cLEANsheet/?cite=1');
 
     // T2: 0-theorem run NEVER gets celebrate_verified_gold
     const zeroThmDraft = buildOutreachDraft(
@@ -199,7 +199,7 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     expect(tipDraft.body!.trim().split(/\n\s*\n/)).toHaveLength(7);
     expect(tipDraft.body!.trim().split(/\n\s*\n/)[3]).toContain('https://anrgusc.github.io/cLEANsheet/');
     expect(tipDraft.body!.trim().split(/\n\s*\n/)[5]).toContain('make changes to your Lean repo as a result');
-    expect(tipDraft.body!.trim().split(/\n\s*\n/)[5]).toContain('https://github.com/ANRGUSC/cLEANsheet#citation');
+    expect(tipDraft.body!.trim().split(/\n\s*\n/)[5]).toContain('https://anrgusc.github.io/cLEANsheet/?cite=1');
 
     // T15: Static Bronze generates optional humble learning-oriented pilot draft
     const bronzeDraft = buildOutreachDraft(
@@ -216,7 +216,7 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     expect(bronzeDraft.body!.trim().split(/\n\s*\n/)).toHaveLength(7);
     expect(bronzeDraft.body!.trim().split(/\n\s*\n/)[3]).toContain(shortUrl);
     expect(bronzeDraft.body!.trim().split(/\n\s*\n/)[5]).toContain('make changes to your Lean repo as a result');
-    expect(bronzeDraft.body!.trim().split(/\n\s*\n/)[5]).toContain('https://github.com/ANRGUSC/cLEANsheet#citation');
+    expect(bronzeDraft.body!.trim().split(/\n\s*\n/)[5]).toContain('https://anrgusc.github.io/cLEANsheet/?cite=1');
   });
 
   it('escapes untrusted paper titles and groups eng_algorithmic_proof before pure_math_or_tcs', () => {
@@ -362,7 +362,7 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     expect(richHtml).toContain('>your permanent cLEANsheet scorecard</a>');
     expect(richHtml).toContain('href="https://anrgusc.github.io/cLEANsheet/?view=examples"');
     expect(richHtml).toContain('>Good Examples to Follow</a>');
-    expect(richHtml).toContain('href="https://github.com/ANRGUSC/cLEANsheet#citation"');
+    expect(richHtml).toContain('href="https://anrgusc.github.io/cLEANsheet/?cite=1"');
     expect(richHtml).toContain('>citation instructions</a>');
     expect(richHtml).not.toContain('<ul ');
 
