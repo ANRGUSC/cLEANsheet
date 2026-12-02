@@ -214,6 +214,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p out
+          HOST_CPUS="$(nproc 2>/dev/null || echo 2)"
+          SANDBOX_CPUS=$(( HOST_CPUS >= 4 ? 4 : HOST_CPUS ))
+          SANDBOX_MEM=$(( HOST_CPUS >= 4 ? 12 : 6 ))g
           ARGS=(
             verify "$PWD/target-repo"
             --owner "$TARGET_OWNER"
@@ -221,10 +224,10 @@ jobs:
             --commit-sha "$COMMIT_SHA"
             --image "$SANDBOX_IMAGE"
             --cache-dir "$PWD/.cleansheet-cache"
-            --timeout 720
-            --cpus 2
-            --memory 8g
-            --pids-limit 256
+            --timeout 960
+            --cpus "$SANDBOX_CPUS"
+            --memory "$SANDBOX_MEM"
+            --pids-limit 512
             --runner-env "${RUNNER_ENV:-github-hosted}"
             --workflow-ref "${GITHUB_WORKFLOW_REF}"
             --out "$PWD/out/cleansheet-dynamic.v2.json"
