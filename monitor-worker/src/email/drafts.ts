@@ -60,6 +60,7 @@ function buildAuthorGreeting(authorsJson: string): string {
   }
 }
 
+const CLEANSHEET_WEB_URL = 'https://anrgusc.github.io/cLEANsheet/';
 const GOOD_EXAMPLES_URL = 'https://anrgusc.github.io/cLEANsheet/?view=examples';
 const CITATION_URL = 'https://anrgusc.github.io/cLEANsheet/?cite=1';
 
@@ -73,16 +74,16 @@ const AUTHOR_QUESTION_GENERAL =
   'A question for you (read the rest for context): It would be insightful for our team if we had some background on how you personally went about this Lean formalization. Did you use any agentic tools, and how did you determine best practices for structuring your proofs and build? Any insight would help us understand the landscape better!';
 
 const FEEDBACK_AND_CITATION_CLOSING =
-  `If you find this helpful - and especially if you make changes to your Lean repo as a result - please let us know; we would love to hear about it! Likewise, if any of the findings are in error, please let us know about that too as we continuously improve cLEANsheet to handle the diverse repos we see. If cLEANsheet proves useful for your work, you are also welcome to cite it (citation instructions: ${CITATION_URL}).`;
+  `If you find this helpful - and especially if you make changes to your Lean repo as a result - please let us know; we would love to hear about it! Feel free to share cLEANsheet with colleagues as well - anyone can audit any public GitHub Lean 4 repository directly on the website (${CLEANSHEET_WEB_URL}). Likewise, if any of the findings are in error, please let us know about that too as we continuously improve cLEANsheet to handle the diverse repos we see. If cLEANsheet proves useful for your work, you are also welcome to cite it (citation instructions: ${CITATION_URL}).`;
 
 const BRONZE_FEEDBACK_AND_CITATION_CLOSING =
-  `If you find this helpful and make changes to your Lean repo as a result, please let us know - we would love to hear about it! And if cLEANsheet proves useful for your work, you are also welcome to cite it (citation instructions: ${CITATION_URL}).`;
+  `If you find this helpful and make changes to your Lean repo as a result, please let us know - we would love to hear about it! Feel free to share cLEANsheet with colleagues as well - anyone can audit any public GitHub Lean 4 repository directly on the website (${CLEANSHEET_WEB_URL}). And if cLEANsheet proves useful for your work, you are also welcome to cite it (citation instructions: ${CITATION_URL}).`;
 
 const SIGNATURE_LINES = [
   'Best regards,',
   'Scott Moeller',
   'Autonomous Networks Research Group (ANRG), USC',
-  'https://anrgusc.github.io/cLEANsheet/',
+  CLEANSHEET_WEB_URL,
 ];
 
 function countMinorImprovements(

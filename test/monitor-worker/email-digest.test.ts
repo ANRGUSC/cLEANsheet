@@ -107,6 +107,8 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     expect(goldBlocks[2]).toContain('A question for you (read the rest for context):');
     expect(goldBlocks[3]).toContain('https://anrgusc.github.io/cLEANsheet/');
     expect(goldBlocks[5]).toContain('make changes to your Lean repo as a result');
+    expect(goldBlocks[5]).toContain('Feel free to share cLEANsheet with colleagues as well');
+    expect(goldBlocks[5]).toContain('audit any public GitHub Lean 4 repository directly on the website');
     expect(goldBlocks[5]).toContain('if any of the findings are in error');
     expect(goldBlocks[5]).toContain('https://anrgusc.github.io/cLEANsheet/?cite=1');
     expect(goldDraft.body).not.toContain('\n- Category ');
@@ -216,6 +218,9 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     expect(bronzeDraft.body!.trim().split(/\n\s*\n/)).toHaveLength(7);
     expect(bronzeDraft.body!.trim().split(/\n\s*\n/)[3]).toContain(shortUrl);
     expect(bronzeDraft.body!.trim().split(/\n\s*\n/)[5]).toContain('make changes to your Lean repo as a result');
+    expect(bronzeDraft.body!.trim().split(/\n\s*\n/)[5]).toContain(
+      'Feel free to share cLEANsheet with colleagues as well',
+    );
     expect(bronzeDraft.body!.trim().split(/\n\s*\n/)[5]).toContain('https://anrgusc.github.io/cLEANsheet/?cite=1');
 
     // Never emit em-dashes in author outreach drafts
