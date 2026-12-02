@@ -1,14 +1,41 @@
 import type { CategoryVerdict, Finding, RemediationItem, ScorecardReportV1 } from '../types';
 
+const REMEDIATION_RULE_IDS: Record<string, readonly string[]> = {
+  'fix-sorry-admit': ['sorry_in_library', 'sorry_ax_in_library', 'admit_in_library'],
+  'replace-native-decide': ['native_decide_in_library'],
+  'resolve-custom-axioms': ['custom_axiom_undisclosed', 'disclosed_axioms_file'],
+  'remove-unsafe': ['unsafe_in_proof_module'],
+  'add-lean-toolchain': ['missing_lean_toolchain'],
+  'add-lakefile': ['missing_lakefile'],
+  'fix-escaping-relative-deps': ['escaping_relative_dep'],
+  'commit-lake-manifest': ['missing_lake_manifest', 'unpinned_lake_manifest'],
+  'add-axiom-audit': ['missing_axiom_audit'],
+  'add-github-ci': ['missing_ci_build'],
+  'clean-non-library-bypasses': ['non_library_soundness_bypass'],
+  'add-non-vacuity-witness': ['missing_non_vacuity_witness'],
+  'add-correspondence-table': ['missing_correspondence_table'],
+  'add-ai-disclosure': ['missing_ai_disclosure'],
+  'isolate-spec-and-distill': ['proof_bloat_over_20k', 'compact_ceiling_without_spec'],
+};
+
 /**
  * Matches detailed static findings from a report to a specific remediation item
- * so AI coding agents get exact file:line locations, diagnostic messages, and code snippets.
+ * so AI coding agents get exact file:line locations, diagnostic messages, and code snippets
+ * without duplicating unrelated warnings from the same category.
  */
 function findMatchingFindings(report: ScorecardReportV1, item: RemediationItem): Finding[] {
   const category = report.categories.find((c) => c.id === item.categoryId);
   if (!category) return [];
 
-  // If the item explicitly lists affected locations, prefer findings matching those locations
+  // 1. Prefer exact ruleId mapping for known remediation items (prevents cross-item duplication)
+  const mappedRuleIds = REMEDIATION_RULE_IDS[item.id];
+  if (mappedRuleIds) {
+    const ruleSet = new Set(mappedRuleIds);
+    const byRule = category.findings.filter((f) => ruleSet.has(f.ruleId));
+    if (byRule.length > 0) return byRule;
+  }
+
+  // 2. If the item explicitly lists affected locations, match findings at those locations
   if (item.affectedLocations && item.affectedLocations.length > 0) {
     const locSet = new Set(
       item.affectedLocations.map((loc) => `${loc.path}:${loc.line ?? ''}`),
@@ -19,7 +46,7 @@ function findMatchingFindings(report: ScorecardReportV1, item: RemediationItem):
     if (exact.length > 0) return exact;
   }
 
-  // Otherwise include fail/warn findings in that category relevant to the remediation priority
+  // 3. Fallback for custom/unmapped remediation items
   const targetSeverity = item.priority === 'P0' ? 'fail' : 'warn';
   const bySeverity = category.findings.filter((f) => f.severity === targetSeverity);
   return bySeverity.length > 0 ? bySeverity : category.findings;
@@ -34,7 +61,26 @@ function formatTargetHeader(report: ScorecardReportV1): string {
   return `\`${target.owner}/${target.repo}@${shortSha}\`${target.subdir ? ` (subdir: \`${target.subdir}\`)` : ''}`;
 }
 
-function formatRemediationBlock(report: ScorecardReportV1, item: RemediationItem, index?: number): string {
+function formatFindingBulletLines(
+  f: Finding,
+  category?: Pick<CategoryVerdict, 'id' | 'title'>,
+): string[] {
+  const loc = f.path ? `\`${f.path}${f.line ? `:${f.line}` : ''}\`` : '(repository-level)';
+  const urlSuffix = f.githubUrl ? ` ([view](${f.githubUrl}))` : '';
+  const catPrefix = category ? `**[Cat ${category.id} · ${f.severity.toUpperCase()}]** ` : '';
+  const out = [`- ${catPrefix}${loc}${urlSuffix} — \`${f.ruleId}\`: ${f.message}`];
+  if (f.snippet) {
+    out.push(`  - Code: \`${f.snippet.trim().replace(/`/g, "'")}\``);
+  }
+  return out;
+}
+
+function formatRemediationBlock(
+  report: ScorecardReportV1,
+  item: RemediationItem,
+  index?: number,
+  coveredFindings?: Set<Finding>,
+): string {
   const prefix = index !== undefined ? `${index + 1}. ` : '';
   const lines: string[] = [
     `### ${prefix}[${item.priority}] ${item.title}`,
@@ -46,15 +92,14 @@ function formatRemediationBlock(report: ScorecardReportV1, item: RemediationItem
   if (findings.length > 0) {
     lines.push('', '**Exact Findings:**');
     for (const f of findings.slice(0, 15)) {
-      const loc = f.path ? `\`${f.path}${f.line ? `:${f.line}` : ''}\`` : '(repository-level)';
-      const urlSuffix = f.githubUrl ? ` ([view](${f.githubUrl}))` : '';
-      lines.push(`- ${loc}${urlSuffix} — \`${f.ruleId}\`: ${f.message}`);
-      if (f.snippet) {
-        lines.push(`  - Code: \`${f.snippet.trim().replace(/`/g, "'")}\``);
-      }
+      coveredFindings?.add(f);
+      lines.push(...formatFindingBulletLines(f));
     }
     if (findings.length > 15) {
-      lines.push(`- *(+${findings.length - 15} additional findings in this category)*`);
+      for (const f of findings.slice(15)) {
+        coveredFindings?.add(f);
+      }
+      lines.push(`- *(+${findings.length - 15} additional findings for this item)*`);
     }
   } else if (item.affectedLocations && item.affectedLocations.length > 0) {
     lines.push('', '**Affected Locations:**');
@@ -78,6 +123,65 @@ function formatRemediationBlock(report: ScorecardReportV1, item: RemediationItem
   }
 
   return lines.join('\n');
+}
+
+function buildDynamicReviewLines(report: ScorecardReportV1): string[] {
+  const att = report.dynamicAttestation;
+  if (!att) return [];
+
+  const notes: string[] = [];
+
+  if (!att.buildPassed) {
+    if (att.buildStatus === 'fail_no_default_target') {
+      const fallbackLib = att.declaredLibs?.[0] ?? 'Main';
+      notes.push(
+        `- **Missing Default Lake Target (\`fail_no_default_target\`):** Bare \`lake build\` compiled 0 modules. Add \`@[default_target]\` above \`lean_lib ${fallbackLib}\` in \`lakefile.lean\` (or \`defaultTargets = ["${fallbackLib}"]\` in \`lakefile.toml\`).`,
+      );
+    } else {
+      const errDetail = att.errorSummary ? ` — ${att.errorSummary.slice(0, 240)}` : '';
+      notes.push(
+        `- **Clean-Room Build Failed (\`${att.buildStatus ?? 'error'}\`):** Ensure \`lake build\` succeeds cleanly offline with pinned \`lean-toolchain\` and \`lake-manifest.json\`${errDetail}.`,
+      );
+    }
+  }
+
+  if (!att.axiomClean) {
+    if (att.unexpectedAxioms.length > 0) {
+      notes.push(
+        `- **Non-Standard Axioms Detected (${att.unexpectedAxioms.length} theorem(s)):**`,
+      );
+      for (const u of att.unexpectedAxioms.slice(0, 15)) {
+        notes.push(`  - \`${u.theorem}\`: ${u.axioms.map((a) => `\`${a}\``).join(', ')}`);
+      }
+    } else if ((att.checkedTheorems ?? 0) === 0 && att.buildPassed) {
+      notes.push(
+        `- **Axiom Audit Checked 0 Theorems:** ${att.axiomCheckError ?? 'Default build target produced zero theorem declarations for Lean.collectAxioms.'}`,
+      );
+    }
+  }
+
+  if (att.totalizationHazards && att.totalizationHazards.count > 0) {
+    const constructSummary = Object.entries(att.totalizationHazards.byConstruct)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .map(([k, v]) => `\`${k}\` (${v})`)
+      .join(', ');
+    notes.push(
+      `- **Kernel-Typed Default-Value / Totalization Review Notes (${att.totalizationHazards.count} hit(s); informational):** ${constructSummary}. Inspect declarations below to confirm denominators, domains, finiteness, and integrability are guarded by hypotheses:`,
+    );
+    for (const s of att.totalizationHazards.samples.slice(0, 15)) {
+      const typeSuffix = s.type ? ` on \`${s.type}\`` : '';
+      notes.push(`  - \`${s.decl}\` uses \`${s.construct}\`${typeSuffix}`);
+    }
+  }
+
+  if (notes.length === 0) return [];
+  return [
+    '## Dynamic Clean-Room Verification Notes',
+    '',
+    ...notes,
+    '',
+  ];
 }
 
 /**
@@ -115,7 +219,8 @@ export function buildFindingMarkdown(
 /**
  * Generates a structured, copy-paste-ready Markdown prompt for an AI coding agent
  * (Claude Code, Cursor, Codex, etc.) covering either a single remediation item or
- * all remediation items (prioritizing P0 blockers).
+ * the entire scorecard (all prioritized Recommended Fixes + every remaining Category
+ * Breakdown finding and informational/dynamic review note, deduplicated).
  */
 export function buildAgentFixPrompt(
   report: ScorecardReportV1,
@@ -123,18 +228,22 @@ export function buildAgentFixPrompt(
 ): string {
   const items = singleItem ? [singleItem] : report.remediation;
   const p0Count = items.filter((i) => i.priority === 'P0').length;
+  const totalCategoryFindings = report.categories.reduce((sum, c) => sum + c.findings.length, 0);
+
   const scopeLabel = singleItem
     ? `this cLEANsheet ${singleItem.priority} static hygiene issue`
     : p0Count > 0
-      ? `the ${p0Count} blocking (P0) and ${items.length - p0Count} remaining cLEANsheet static hygiene issue(s)`
-      : `the ${items.length} cLEANsheet static hygiene issue(s)`;
+      ? `the ${p0Count} blocking (P0) fix(es) and all remaining cLEANsheet scorecard findings (${totalCategoryFindings} total across 6 categories)`
+      : items.length > 0
+        ? `the ${items.length} recommended fix(es) and all remaining cLEANsheet scorecard findings (${totalCategoryFindings} total across 6 categories)`
+        : `all cLEANsheet scorecard findings and review notes (${totalCategoryFindings} total across 6 categories)`;
 
   const lines: string[] = [
-    `Please fix ${scopeLabel} in this Lean 4 repository:`,
+    `Please review and fix ${scopeLabel} in this Lean 4 repository:`,
     '',
     `- **Repository:** ${formatTargetHeader(report)}`,
     `- **Lean Toolchain:** \`${report.summary.leanToolchain ?? 'unpinned'}\``,
-    `- **Current Static Tier:** ${report.summary.badgeLabel}`,
+    `- **Current Tier:** ${report.summary.badgeLabel}`,
   ];
 
   if (report.target.permalink) {
@@ -143,9 +252,66 @@ export function buildAgentFixPrompt(
 
   lines.push('');
 
-  for (const [i, item] of items.entries()) {
-    lines.push(formatRemediationBlock(report, item, items.length > 1 ? i : undefined));
-    lines.push('');
+  const coveredFindings = new Set<Finding>();
+
+  if (items.length > 0) {
+    if (!singleItem) {
+      lines.push('## Recommended Fixes (Prioritized)', '');
+    }
+    for (const [i, item] of items.entries()) {
+      lines.push(
+        formatRemediationBlock(report, item, items.length > 1 ? i : undefined, coveredFindings),
+      );
+      lines.push('');
+    }
+  }
+
+  // Full-scorecard mode: include EVERY remaining finding across all 6 categories (fail, warn, info)
+  // plus any dynamic clean-room findings/totalization notes so nothing in Category Breakdown is missed.
+  if (!singleItem) {
+    const remainingActionable: Array<{ cat: CategoryVerdict; finding: Finding }> = [];
+    const remainingInfo: Array<{ cat: CategoryVerdict; finding: Finding }> = [];
+
+    for (const cat of report.categories) {
+      for (const finding of cat.findings) {
+        if (coveredFindings.has(finding)) continue;
+        if (finding.severity === 'fail' || finding.severity === 'warn') {
+          remainingActionable.push({ cat, finding });
+        } else {
+          remainingInfo.push({ cat, finding });
+        }
+      }
+    }
+
+    if (remainingActionable.length > 0 || remainingInfo.length > 0) {
+      lines.push('## Additional Category Breakdown Findings & Review Notes', '');
+
+      if (remainingActionable.length > 0) {
+        lines.push('### Remaining Warnings & Issues to Address', '');
+        for (const { cat, finding } of remainingActionable) {
+          lines.push(...formatFindingBulletLines(finding, cat));
+        }
+        lines.push('');
+      }
+
+      if (remainingInfo.length > 0) {
+        lines.push(
+          '### Informational & Semantic Review Notes (Verify / Optional Polish)',
+          '',
+          'These notes do not block Static Gold on their own, but should be inspected to verify theorem statements and packaging quality:',
+          '',
+        );
+        for (const { cat, finding } of remainingInfo) {
+          lines.push(...formatFindingBulletLines(finding, cat));
+        }
+        lines.push('');
+      }
+    }
+
+    const dynamicLines = buildDynamicReviewLines(report);
+    if (dynamicLines.length > 0) {
+      lines.push(...dynamicLines);
+    }
   }
 
   lines.push(

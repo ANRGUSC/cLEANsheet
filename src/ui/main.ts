@@ -1650,10 +1650,20 @@ function renderApp(): void {
       renderApp();
     };
 
+    const hasAnyReviewableFinding =
+      report.remediation.length > 0 ||
+      report.categories.some((c) => c.findings.length > 0) ||
+      Boolean(
+        report.dynamicAttestation &&
+          (!report.dynamicAttestation.buildPassed ||
+            !report.dynamicAttestation.axiomClean ||
+            (report.dynamicAttestation.totalizationHazards?.count ?? 0) > 0),
+      );
+
     const tabContentNodes: Array<HTMLElement | null> =
       activeTab === 'static'
         ? [
-            report.remediation.length > 0 ? renderActionPlan(report) : null,
+            hasAnyReviewableFinding ? renderActionPlan(report) : null,
             renderCategoryMatrix(report),
           ]
         : [

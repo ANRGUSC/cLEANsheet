@@ -22,47 +22,45 @@ export function renderActionPlan(input: ScorecardReportV1 | RemediationItem[]): 
   const report = isReport(input) ? input : undefined;
   const items = isReport(input) ? input.remediation : input;
 
-  if (items.length === 0) {
-    return h(
-      'section',
-      { className: 'card', ariaLabel: 'Recommended Fixes' },
-      h('h2', null, 'Recommended Fixes'),
-      h(
-        'p',
-        { className: 'clean-note' },
-        'Clean sheet! Zero static remediation items remain across all six grading categories.',
-      ),
-    );
-  }
-
   const p0Count = items.filter((i) => i.priority === 'P0').length;
   const p1Count = items.filter((i) => i.priority === 'P1').length;
+  const totalFindings = report
+    ? report.categories.reduce((sum, c) => sum + c.findings.length, 0)
+    : 0;
+  const hasDynamicNotes = Boolean(
+    report?.dynamicAttestation &&
+      (!report.dynamicAttestation.buildPassed ||
+        !report.dynamicAttestation.axiomClean ||
+        (report.dynamicAttestation.totalizationHazards?.count ?? 0) > 0),
+  );
 
   let copyAllBtn: HTMLButtonElement | null = null;
   let downloadMdBtn: HTMLButtonElement | null = null;
-  if (report) {
+  if (report && (items.length > 0 || totalFindings > 0 || hasDynamicNotes)) {
     const safeRepo = (report.target.repo || 'artifact').replace(/[^A-Za-z0-9_.-]/g, '_');
     copyAllBtn = h(
       'button',
       {
         className: 'btn btn-small btn-secondary copy-ai-all-btn',
         type: 'button',
-        title: 'Copy all static findings, file:line locations, and code snippets as an AI-agent fix prompt',
+        title:
+          'Copy ALL recommended fixes plus every Category Breakdown finding, file:line snippet, and informational/dynamic review note as one AI-agent prompt',
         onClick: async () => {
           const prompt = buildAgentFixPrompt(report);
           if (copyAllBtn && (await copyToClipboard(prompt))) {
-            flashButtonLabel(copyAllBtn, 'AI Prompt Copied!');
+            flashButtonLabel(copyAllBtn, 'All Findings Copied!');
           }
         },
       },
-      p0Count > 0 ? 'Copy AI Fix Prompt (All)' : 'Copy AI Fix Prompt',
+      'Copy AI Fix Prompt (All Findings)',
     );
     downloadMdBtn = h(
       'button',
       {
         className: 'btn btn-small btn-ghost download-ai-md-btn',
         type: 'button',
-        title: 'Download all findings and fix guidance as a Markdown file for AI coding agents',
+        title:
+          'Download ALL recommended fixes plus every Category Breakdown finding and review note as a Markdown file for AI coding agents',
         onClick: () => {
           const prompt = buildAgentFixPrompt(report);
           downloadTextFile(`cleansheet-fixes-${safeRepo}.md`, prompt, 'text/markdown;charset=utf-8');
@@ -72,6 +70,28 @@ export function renderActionPlan(input: ScorecardReportV1 | RemediationItem[]): 
         },
       },
       'Download .md',
+    );
+  }
+
+  if (items.length === 0) {
+    return h(
+      'section',
+      { className: 'card', ariaLabel: 'Recommended Fixes' },
+      h(
+        'div',
+        { className: 'section-head-row' },
+        h('h2', null, 'Recommended Fixes'),
+        copyAllBtn || downloadMdBtn
+          ? h('div', { className: 'section-head-actions' }, copyAllBtn, downloadMdBtn)
+          : null,
+      ),
+      h(
+        'p',
+        { className: 'clean-note' },
+        totalFindings > 0 || hasDynamicNotes
+          ? 'Zero blocking static remediation items remain. Use "Copy AI Fix Prompt (All Findings)" or "Download .md" to inspect the remaining Category Breakdown / review notes below.'
+          : 'Clean sheet! Zero static remediation items remain across all six grading categories.',
+      ),
     );
   }
 

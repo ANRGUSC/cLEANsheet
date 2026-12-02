@@ -228,9 +228,72 @@ describe('UI components & XSS safety (happy-dom)', () => {
 
     // Action plan surfaces header AI copy + Download .md buttons and per-item AI copy buttons (T9)
     const planEl = renderActionPlan(report);
-    expect(planEl.querySelector('.copy-ai-all-btn')?.textContent).toContain('Copy AI Fix Prompt');
+    expect(planEl.querySelector('.copy-ai-all-btn')?.textContent).toContain(
+      'Copy AI Fix Prompt (All Findings)',
+    );
     expect(planEl.querySelector('.download-ai-md-btn')?.textContent).toContain('Download .md');
     expect(planEl.querySelectorAll('.copy-ai-item-btn').length).toBe(report.remediation.length);
+
+    // Full AI fix prompt captures EVERY remaining category warning & info note (including un-remediated rules & dynamic notes) with zero cross-item duplication
+    const richSnap: RepoSnapshot = {
+      sourceKind: 'github-public',
+      owner: 'Evercursion',
+      repo: 'bartleby-os',
+      commitSha: SHA_A,
+      defaultBranch: 'main',
+      defaultBranchHeadSha: SHA_A,
+      subdir: 'lean',
+      allPaths: ['lean/lean-toolchain', 'lean/lakefile.toml', 'lean/Main.lean', 'README.md'],
+      files: {
+        'lean/lean-toolchain': 'leanprover/lean4:v4.20.0\n',
+        'lean/lakefile.toml': 'name = "bartleby"\n[[lean_lib]]\nname = "Main"\n',
+        'lean/Main.lean': [
+          'import Mathlib',
+          '#eval 1 + 1',
+          'theorem ratio_pos (x y : Real) : x / y = x / y := rfl',
+          '#print axioms ratio_pos',
+        ].join('\n'),
+        'README.md': '# Bartleby\nPost-hoc formalization of our paper.\n',
+      },
+    };
+    const richReport = applyDynamicAttestation(
+      analyzeSnapshot(richSnap, '2026-12-02T00:00:00.000Z'),
+      {
+        source: 'worker-verified-cache',
+        schemaVersion: 'cleansheet-dynamic.v2',
+        verifierVersion: '2.1.0',
+        commitSha: SHA_A,
+        buildStatus: 'pass',
+        buildPassed: true,
+        axiomClean: true,
+        checkedTheorems: 155,
+        unexpectedAxioms: [],
+        totalizationHazards: {
+          count: 2,
+          byConstruct: { 'HDiv.hDiv': 2 },
+          samples: [{ decl: 'Bartleby.ratio_pos', construct: 'HDiv.hDiv', type: 'Real' }],
+        },
+        runnerEnvironment: 'github-hosted',
+        verifiedWorkflowRef: 'ANRGUSC/cLEANsheet/.github/workflows/verify.yml@refs/heads/main',
+      },
+    );
+    const fullPrompt = buildAgentFixPrompt(richReport);
+    // Every ruleId present across all 6 categories must appear in the full prompt
+    for (const cat of richReport.categories) {
+      for (const f of cat.findings) {
+        expect(fullPrompt).toContain(`\`${f.ruleId}\``);
+      }
+    }
+    expect(fullPrompt).toContain('## Additional Category Breakdown Findings & Review Notes');
+    expect(fullPrompt).toContain('eval_in_proof_module');
+    expect(fullPrompt).toContain('totalization_hazards_review');
+    expect(fullPrompt).toContain('missing_scope_note');
+    expect(fullPrompt).toContain('missing_license');
+    expect(fullPrompt).toContain('## Dynamic Clean-Room Verification Notes');
+    expect(fullPrompt).toContain('Bartleby.ratio_pos');
+    // Cat 6 warnings are not duplicated across separate Cat 6 remediation blocks
+    expect(fullPrompt.match(/`missing_correspondence_table`/g)?.length).toBe(1);
+    expect(fullPrompt.match(/`missing_ai_disclosure`/g)?.length).toBe(1);
 
     // T9: Single-finding Markdown formatter includes rule, file:line, snippet, and scorecard link
     const cat1 = report.categories.find((c) => c.id === 1)!;
