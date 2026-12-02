@@ -24,6 +24,12 @@ import {
   type WorkspaceTab,
 } from './components/dynamic-panel';
 import { countActiveOptions, renderInputForm, type FormValues } from './components/input-form';
+import {
+  fetchVerifiedGoldExamples,
+  renderExamplesFeed,
+  type ExamplesFeedState,
+  type PublicFeedEntry,
+} from './components/examples-feed';
 import { openGlossaryPanel } from './components/glossary';
 import { openLimitationsPanel } from './components/limitations';
 import { renderCategoryMatrix, renderVerdictCard } from './components/scorecard';
@@ -32,6 +38,9 @@ import { clearNode, h } from './dom';
 
 const ANRG_LOGO_SRC = `${import.meta.env.BASE_URL}anrg-logo.png`;
 const WORKER_URL = (import.meta.env.VITE_WORKER_URL as string | undefined)?.trim() || undefined;
+const DEFAULT_MONITOR_FEED_URL = 'https://cleansheet-monitor.northernlightssoftware.workers.dev';
+const MONITOR_FEED_URL =
+  (import.meta.env.VITE_MONITOR_URL as string | undefined)?.trim() || DEFAULT_MONITOR_FEED_URL;
 const WORKER_ORIGIN = (() => {
   if (!WORKER_URL) return undefined;
   try {
@@ -73,9 +82,18 @@ let companionTexFile: File | null = null;
 let activeRepoKey: string | null = null;
 let lastSourceKind: 'github-public' | 'github-private' | 'local-zip' = 'github-public';
 let advancedOpen = false;
+let pageView: 'auditor' | 'examples' = 'auditor';
 let activeTab: WorkspaceTab = 'static';
 let openKernelTabAfterScan = false;
 let viewState: ViewState = { kind: 'idle' };
+const examplesState: ExamplesFeedState = {
+  loading: false,
+  error: undefined,
+  entries: [],
+  selectedRole: 'all',
+  generatedAt: undefined,
+};
+let examplesLoadedOnce = false;
 let activeRequestId = 0;
 let pollTickTimer: number | null = null;
 let pollInProgress = false;
@@ -604,8 +622,9 @@ function reconcileRepoTargetChange(nextRepoInput: string): boolean {
   return cleared;
 }
 
-function readUrlParams(): boolean {
+function readUrlParams(): { hasRepo: boolean; wantsExamples: boolean } {
   const params = new URLSearchParams(window.location.search);
+  const view = params.get('view')?.trim().toLowerCase();
   const repo = params.get('repo')?.trim();
   const ref = params.get('ref')?.trim();
   const subdir = params.get('subdir')?.trim();
@@ -621,7 +640,47 @@ function readUrlParams(): boolean {
   if (tex) formValues.companionTexPath = tex;
   if (arxiv) formValues.arxivId = arxiv;
 
-  return Boolean(repo);
+  const wantsExamples = !repo && (view === 'examples' || window.location.hash === '#examples');
+  return { hasRepo: Boolean(repo), wantsExamples };
+}
+
+async function loadExamplesFeed(force = false): Promise<void> {
+  if (examplesState.loading) return;
+  if (examplesLoadedOnce && !force && !examplesState.error) return;
+  examplesState.loading = true;
+  examplesState.error = undefined;
+  renderApp();
+  try {
+    const res = await fetchVerifiedGoldExamples(MONITOR_FEED_URL);
+    examplesState.entries = res.entries;
+    examplesState.generatedAt = res.generatedAt;
+    examplesLoadedOnce = true;
+  } catch (err) {
+    examplesState.error = err instanceof Error ? err.message : String(err);
+  } finally {
+    examplesState.loading = false;
+    renderApp();
+  }
+}
+
+function openExamplesView(updateHistory = true): void {
+  pageView = 'examples';
+  if (updateHistory) {
+    window.history.replaceState(null, '', `${window.location.pathname}?view=examples`);
+  }
+  renderApp();
+  void loadExamplesFeed(false);
+}
+
+function openScorecardFromExample(entry: PublicFeedEntry): void {
+  pageView = 'auditor';
+  clearRepoScopedFormValues();
+  formValues.repoInput = `${entry.repoOwner}/${entry.repoName}`;
+  formValues.ref = entry.commitSha;
+  formValues.subdir = entry.subdir || '';
+  formValues.arxivId = entry.arxivId || '';
+  activeRepoKey = `${entry.repoOwner.toLowerCase()}/${entry.repoName.toLowerCase()}`;
+  void startGithubScan(false);
 }
 
 function syncCanonicalUrl(report: ScorecardReportV1): void {
@@ -647,6 +706,7 @@ function resetToHome(): void {
   }
   stopDynamicPolling();
   activeRequestId++;
+  pageView = 'auditor';
   formValues.repoInput = '';
   clearRepoScopedFormValues();
   activeRepoKey = null;
@@ -1161,6 +1221,19 @@ function renderTopBar(): HTMLElement {
         h(
           'a',
           {
+            id: 'topbar-examples-link',
+            className: pageView === 'examples' ? 'is-active' : undefined,
+            href: '?view=examples',
+            onClick: (e) => {
+              e.preventDefault();
+              openExamplesView(true);
+            },
+          },
+          'Good Examples',
+        ),
+        h(
+          'a',
+          {
             href: TOOL_META.paperPdfUrl,
             target: '_blank',
             rel: 'noopener noreferrer',
@@ -1482,11 +1555,65 @@ function renderApp(): void {
 
   const contentNodes: HTMLElement[] = [];
 
+  if (pageView === 'examples') {
+    contentNodes.push(
+      renderExamplesFeed(examplesState, {
+        onSelectRole: (role) => {
+          examplesState.selectedRole = role;
+          renderApp();
+        },
+        onOpenScorecard: (entry) => {
+          openScorecardFromExample(entry);
+        },
+        onRetry: () => {
+          void loadExamplesFeed(true);
+        },
+        onBackToAuditor: () => {
+          pageView = 'auditor';
+          if (viewState.kind === 'result') {
+            syncCanonicalUrl(viewState.report);
+          } else {
+            window.history.replaceState(null, '', window.location.pathname);
+          }
+          renderApp();
+        },
+      }),
+    );
+    contentNodes.push(renderFooter());
+    root.appendChild(renderTopBar());
+    root.appendChild(h('main', { className: 'shell' }, ...contentNodes));
+    return;
+  }
+
   if (isIdle) {
     contentNodes.push(renderLandingIntro());
   }
 
   contentNodes.push(inputCard);
+
+  if (isIdle) {
+    contentNodes.push(
+      h(
+        'div',
+        { className: 'examples-cta-row' },
+        h(
+          'span',
+          { className: 'examples-cta-text' },
+          'Looking for clean Lean 4 paper repositories to model your project after?',
+        ),
+        h(
+          'button',
+          {
+            id: 'landing-examples-btn',
+            className: 'btn btn-small btn-secondary',
+            type: 'button',
+            onClick: () => openExamplesView(true),
+          },
+          'Browse Good Examples to Follow →',
+        ),
+      ),
+    );
+  }
 
   if (viewState.kind === 'scanning') {
     contentNodes.push(renderProgressCard(viewState));
@@ -1598,10 +1725,14 @@ function renderApp(): void {
   root.appendChild(h('main', { className: 'shell' }, ...contentNodes));
 }
 
-// Initial mount + consume OAuth redirect hash + auto-run permalink if `?repo=...` is present
+// Initial mount + consume OAuth redirect hash + auto-run permalink or examples view
 consumeOAuthRedirectHash();
-const hasInitialRepo = readUrlParams();
-renderApp();
-if (hasInitialRepo) {
-  void startGithubScan(false);
+const initialParams = readUrlParams();
+if (initialParams.wantsExamples) {
+  openExamplesView(false);
+} else {
+  renderApp();
+  if (initialParams.hasRepo) {
+    void startGithubScan(false);
+  }
 }

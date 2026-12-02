@@ -2,7 +2,7 @@ import { isTrustedRunnerProvenance } from '../dynamic';
 import { TOOL_META } from '../metadata';
 import type { HygieneTier, RepoSnapshot, ScorecardReportV1 } from '../types';
 
-export { buildAgentFixPrompt } from './agent-prompt';
+export { buildAgentFixPrompt, buildFindingMarkdown } from './agent-prompt';
 export { buildIssueReportUrl, type IssueLinkOptions } from './issue-link';
 
 /**

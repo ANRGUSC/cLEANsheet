@@ -169,10 +169,10 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
     await page.keyboard.press('Escape');
     await expect(page.locator('#cleansheet-help-modal')).toHaveCount(0);
 
-    // 2B: Older pinned SHA surfaces stale-HEAD callout & "Audit latest main" upgrades to newest SHA
+    // 2B: Older pinned SHA surfaces stale-HEAD callout & "Re-run on Latest Version" upgrades to newest SHA
     await page.goto(`./?repo=example-lab/gold-paper&ref=${GOLD_SHA_OLD}`);
-    await expect(page.getByText(`Viewing pinned commit ${GOLD_SHA_OLD.slice(0, 7)}`)).toBeVisible();
-    await page.getByRole('button', { name: 'Audit latest main' }).click();
+    await expect(page.getByText(`Newer commits exist on main`)).toBeVisible();
+    await page.getByRole('button', { name: 'Re-run on Latest Version' }).click();
 
     await expect(page.locator('.target-link')).toHaveText(
       `example-lab/gold-paper@${GOLD_SHA_NEW.slice(0, 7)}`,

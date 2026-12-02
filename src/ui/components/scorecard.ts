@@ -1,7 +1,7 @@
-import { buildIssueReportUrl } from '../../core/export';
+import { buildFindingMarkdown, buildIssueReportUrl } from '../../core/export';
 import { CITATION_META, TOOL_META } from '../../core/metadata';
 import type { CategoryVerdict, Finding, ScorecardReportV1 } from '../../core/types';
-import { h } from '../dom';
+import { copyToClipboard, flashButtonLabel, h } from '../dom';
 import { renderExportActions } from './export-bar';
 import { openGlossaryPanel } from './glossary';
 import { openLimitationsPanel } from './limitations';
@@ -100,11 +100,64 @@ function buildVerdictHeadline(report: ScorecardReportV1): string {
   return 'Static hygiene review complete.';
 }
 
-function renderFindingRow(report: ScorecardReportV1, finding: Finding): HTMLElement {
+const PAPER_TERM_RULE_IDS = new Set([
+  'post_hoc_paradigm_p1',
+  'p4_challenge_stub_sorry',
+  'missing_non_vacuity_witness',
+  'missing_correspondence_table',
+  'proof_bloat_over_20k',
+  'missing_lean_toolchain',
+  'missing_lakefile',
+  'escaping_relative_dep',
+  'operational_core_model',
+]);
+
+function hasPaperTerminology(finding: Finding): boolean {
+  return (
+    PAPER_TERM_RULE_IDS.has(finding.ruleId) ||
+    /\b(Paper:|Mode #\d+|Paradigm P\d|\(P[134]\))/i.test(finding.message)
+  );
+}
+
+function renderFindingRow(
+  report: ScorecardReportV1,
+  cat: CategoryVerdict,
+  finding: Finding,
+): HTMLElement {
   const issueUrl = buildIssueReportUrl({ report, finding });
   const locText = finding.path
     ? `${finding.path}${finding.line ? `:${finding.line}` : ''}`
     : undefined;
+
+  let copyBtn: HTMLButtonElement | null = null;
+  copyBtn = h(
+    'button',
+    {
+      className: 'btn btn-small btn-ghost finding-copy-btn',
+      type: 'button',
+      title: 'Copy this finding with file:line and code snippet as Markdown',
+      onClick: async () => {
+        const md = buildFindingMarkdown(report, cat, finding);
+        if (copyBtn && (await copyToClipboard(md))) {
+          flashButtonLabel(copyBtn, 'Copied!');
+        }
+      },
+    },
+    'Copy',
+  );
+
+  const glossaryBtn = hasPaperTerminology(finding)
+    ? h(
+        'button',
+        {
+          className: 'finding-glossary-link',
+          type: 'button',
+          title: 'Open Terminology & Glossary for paper terms referenced in this finding',
+          onClick: () => openGlossaryPanel(),
+        },
+        'Glossary',
+      )
+    : null;
 
   return h(
     'li',
@@ -115,15 +168,21 @@ function renderFindingRow(report: ScorecardReportV1, finding: Finding): HTMLElem
       h('span', { className: `sev-badge sev-${finding.severity}` }, finding.severity.toUpperCase()),
       h('span', { className: 'finding-msg' }, finding.message),
       h(
-        'a',
-        {
-          className: 'dispute-link',
-          href: issueUrl,
-          target: '_blank',
-          rel: 'noopener noreferrer',
-          title: 'Report a false positive or edge case on GitHub',
-        },
-        'Report false positive',
+        'div',
+        { className: 'finding-actions' },
+        copyBtn,
+        glossaryBtn,
+        h(
+          'a',
+          {
+            className: 'dispute-link',
+            href: issueUrl,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+            title: 'Report a false positive or edge case on GitHub',
+          },
+          'Report false positive',
+        ),
       ),
     ),
     locText
@@ -207,7 +266,7 @@ function renderCategoryRow(report: ScorecardReportV1, cat: CategoryVerdict): HTM
         ? h(
             'ul',
             { className: 'findings-list' },
-            ...cat.findings.map((f) => renderFindingRow(report, f)),
+            ...cat.findings.map((f) => renderFindingRow(report, cat, f)),
           )
         : h('p', { className: 'clean-note' }, 'No static issues detected in this category.'),
     ),
@@ -265,6 +324,18 @@ export function renderVerdictCard(
               )
             : h('span', { className: 'target-link' }, targetTitle),
           target.subdir ? h('span', { className: 'subdir-chip' }, `subdir: ${target.subdir}`) : null,
+          !isLocal && target.defaultBranch && !target.isBehindDefaultBranchHead
+            ? h(
+                'button',
+                {
+                  className: 'btn btn-small btn-ghost rerun-latest-btn',
+                  type: 'button',
+                  title: `Pushed fixes to ${target.defaultBranch}? Click to re-audit the latest commit and generate a fresh scorecard.`,
+                  onClick: () => cb.onAuditLatestHead(target.defaultBranch!),
+                },
+                'Re-run on Latest Commit',
+              )
+            : null,
           summary.incompleteScan
             ? h('span', { className: 'status-pill status-warn' }, `Incomplete (${summary.failedFetchCount} skipped)`)
             : null,
@@ -299,16 +370,17 @@ export function renderVerdictCard(
           h(
             'span',
             null,
-            `Viewing pinned commit ${shortSha}. Newer commits exist on ${target.defaultBranch}.`,
+            `Newer commits exist on ${target.defaultBranch} (currently viewing pinned commit ${shortSha}).`,
           ),
           h(
             'button',
             {
-              className: 'btn btn-small btn-secondary',
+              className: 'btn btn-small btn-primary rerun-latest-btn',
               type: 'button',
+              title: `Re-run cLEANsheet on the latest commit of ${target.defaultBranch}`,
               onClick: () => cb.onAuditLatestHead(target.defaultBranch!),
             },
-            `Audit latest ${target.defaultBranch}`,
+            'Re-run on Latest Version',
           ),
         )
       : null,

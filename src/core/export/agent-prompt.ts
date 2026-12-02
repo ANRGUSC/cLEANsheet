@@ -1,4 +1,4 @@
-import type { Finding, RemediationItem, ScorecardReportV1 } from '../types';
+import type { CategoryVerdict, Finding, RemediationItem, ScorecardReportV1 } from '../types';
 
 /**
  * Matches detailed static findings from a report to a specific remediation item
@@ -78,6 +78,38 @@ function formatRemediationBlock(report: ScorecardReportV1, item: RemediationItem
   }
 
   return lines.join('\n');
+}
+
+/**
+ * Formats a single finding row from a grading category as clean Markdown ready
+ * to paste into an AI chat or issue tracker (T9).
+ */
+export function buildFindingMarkdown(
+  report: ScorecardReportV1,
+  category: Pick<CategoryVerdict, 'id' | 'title'>,
+  finding: Finding,
+): string {
+  const sev = finding.severity.toUpperCase();
+  const lines: string[] = [
+    `### [${sev}] Category ${category.id}: ${category.title} (\`${finding.ruleId}\`)`,
+    '',
+    `- **Repository:** ${formatTargetHeader(report)}`,
+    `- **Finding:** ${finding.message}`,
+  ];
+
+  if (finding.path) {
+    const loc = `\`${finding.path}${finding.line ? `:${finding.line}` : ''}\``;
+    const link = finding.githubUrl ? ` ([view on GitHub](${finding.githubUrl}))` : '';
+    lines.push(`- **Location:** ${loc}${link}`);
+  }
+  if (finding.snippet) {
+    lines.push(`- **Code:** \`${finding.snippet.trim().replace(/`/g, "'")}\``);
+  }
+  if (report.target.permalink) {
+    lines.push(`- **Scorecard:** ${report.target.permalink}`);
+  }
+
+  return lines.join('\n') + '\n';
 }
 
 /**

@@ -80,6 +80,12 @@ export function buildGlossaryContent(): HTMLElement {
             null,
             'Awarded only after completing BOTH Step 1 (Static Gold) AND Step 2 (offline clean-room lake build --network=none + Lean.collectAxioms backed by GitHub OIDC + Sigstore attestation).',
           ),
+          h('dt', null, 'Sigstore / Cryptographic Build Attestation'),
+          h(
+            'dd',
+            null,
+            'GitHub Actions signs the clean-room build output using short-lived OIDC identity tokens and Sigstore transparency logs, cryptographically binding the exact commit SHA, offline Docker build result, and Lean.collectAxioms output to the ANRGUSC/cLEANsheet workflow. Reviewers can independently verify the result without having to trust third-party claims.',
+          ),
           h('dt', null, 'Self-Reported Dynamic Result'),
           h(
             'dd',

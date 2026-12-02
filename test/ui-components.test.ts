@@ -4,6 +4,7 @@ import {
   analyzeSnapshot,
   applyDynamicAttestation,
   buildAgentFixPrompt,
+  buildFindingMarkdown,
   type RepoSnapshot,
 } from '../src/core';
 import { safeHref } from '../src/ui/dom';
@@ -13,6 +14,11 @@ import {
   renderStaticHandoffCard,
   renderWorkspaceTabs,
 } from '../src/ui/components/dynamic-panel';
+import {
+  buildVerifiedGoldBadgeMarkdown,
+  renderExamplesFeed,
+  type PublicFeedEntry,
+} from '../src/ui/components/examples-feed';
 import { renderExportBar } from '../src/ui/components/export-bar';
 import { closeHelpModal, openHelpModal } from '../src/ui/components/help-modal';
 import { renderLimitationsPanel } from '../src/ui/components/limitations';
@@ -59,13 +65,23 @@ describe('UI components & XSS safety (happy-dom)', () => {
     ).toContain('ANRGUSC/cLEANsheet/issues/new');
     expect(scorecardEl.querySelectorAll('.cat-row')).toHaveLength(6);
 
-    // Stale-HEAD button triggers callback
+    // Stale-HEAD button triggers callback (T11: upgraded to "Re-run on Latest Version")
     const latestBtn = Array.from(scorecardEl.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Audit latest main'),
+      b.textContent?.includes('Re-run on Latest Version'),
     );
     expect(latestBtn).toBeDefined();
+    expect(scorecardEl.textContent).toContain('Newer commits exist on main');
     latestBtn!.click();
     expect(onLatest).toHaveBeenCalledWith('main');
+
+    // T9: Every finding row across the 6 expandable categories has a Copy button
+    const findingRows = scorecardEl.querySelectorAll('.finding-item');
+    const findingCopyBtns = scorecardEl.querySelectorAll('.finding-copy-btn');
+    expect(findingRows.length).toBeGreaterThan(0);
+    expect(findingCopyBtns.length).toBe(findingRows.length);
+
+    // T10: Paper-term findings include an inline Glossary button
+    expect(scorecardEl.querySelectorAll('.finding-glossary-link').length).toBeGreaterThan(0);
 
     // Action plan renders P0 templates with softened "Recommended Fixes" heading and copy buttons
     const planEl = renderActionPlan(report.remediation);
@@ -210,10 +226,36 @@ describe('UI components & XSS safety (happy-dom)', () => {
     expect(singlePrompt).toContain('`Main.lean:2`');
     expect(singlePrompt).not.toContain('lakefile.toml');
 
-    // Action plan surfaces both header and per-item AI copy buttons when given a full report
+    // Action plan surfaces header AI copy + Download .md buttons and per-item AI copy buttons (T9)
     const planEl = renderActionPlan(report);
     expect(planEl.querySelector('.copy-ai-all-btn')?.textContent).toContain('Copy AI Fix Prompt');
+    expect(planEl.querySelector('.download-ai-md-btn')?.textContent).toContain('Download .md');
     expect(planEl.querySelectorAll('.copy-ai-item-btn').length).toBe(report.remediation.length);
+
+    // T9: Single-finding Markdown formatter includes rule, file:line, snippet, and scorecard link
+    const cat1 = report.categories.find((c) => c.id === 1)!;
+    const sorryFinding = cat1.findings.find((f) => f.ruleId === 'sorry_in_library')!;
+    const findingMd = buildFindingMarkdown(report, cat1, sorryFinding);
+    expect(findingMd).toContain('sorry_in_library');
+    expect(findingMd).toContain('`Main.lean:2`');
+    expect(findingMd).toContain('sorry');
+    expect(findingMd).toContain('https://github.com/alice-lab/draft-proof/blob/');
+
+    // T11: Even when pinned commit equals HEAD, scorecard shows calm "Re-run on Latest Commit" button
+    const onLatestHead = vi.fn();
+    const atHeadCard = renderScorecard(report, { onAuditLatestHead: onLatestHead });
+    const rerunCommitBtn = Array.from(atHeadCard.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Re-run on Latest Commit'),
+    );
+    expect(rerunCommitBtn).toBeDefined();
+    rerunCommitBtn!.click();
+    expect(onLatestHead).toHaveBeenCalledWith('main');
+
+    // T10: Plain-English finding messages avoid opaque survey jargon and keep parenthetical refs
+    const cat4 = report.categories.find((c) => c.id === 4)!;
+    const nonVacuity = cat4.findings.find((f) => f.ruleId === 'missing_non_vacuity_witness');
+    expect(nonVacuity?.message).toContain('vacuously true');
+    expect(nonVacuity?.message).toContain('(Paper: Mode #4)');
   });
 
   it('renders Option C workspace tabs, hand-off card, OR accordion, and async reload-recovery card', () => {
@@ -431,10 +473,13 @@ describe('UI components & XSS safety (happy-dom)', () => {
     expect(fbEl.textContent).not.toContain('Stage 2 of 2: Earn cLEANsheet Verified Gold');
     expect(fbEl.querySelector<HTMLDetailsElement>('#rerun-verification-disclosure')?.open).toBe(false);
 
-    // Help modal opens cleanly in-place, switches tabs, and closes cleanly
+    // Help modal opens cleanly in-place, includes Sigstore glossary entry (T10), switches tabs, and closes cleanly
     openHelpModal('glossary');
     expect(document.getElementById('cleansheet-help-modal')).not.toBeNull();
     expect(document.getElementById('paper-glossary')?.textContent).toContain('Verified Gold');
+    expect(document.getElementById('paper-glossary')?.textContent).toContain(
+      'Sigstore / Cryptographic Build Attestation',
+    );
     openHelpModal('limitations');
     expect(document.getElementById('scope-limitations')?.textContent).toContain(
       'Static Hygiene ≠ Compiling Proof',
@@ -527,5 +572,113 @@ describe('UI components & XSS safety (happy-dom)', () => {
     expect(hazardRow?.open).toBe(false);
     expect(hazardRow?.textContent).toContain('2 review-triage notes (informational)');
     expect(hazardRow?.textContent).toContain('Demo.expected: ENNReal.toReal');
+  });
+
+  it('renders chronological Good Examples to Follow showcase with role filters, 1-click actions, and XSS safety (T13)', () => {
+    const entries: PublicFeedEntry[] = [
+      {
+        id: 'cb2e0a1efc5a3b7003aaf1812cb22e2b0d853dbe314d7797fa8c954e253a23cb',
+        shortId: 'cb2e0a1efc',
+        arxivId: '2611.41065',
+        arxivVersion: 1,
+        arxivUrl: 'https://arxiv.org/abs/2611.41065',
+        isRetroactiveAddition: false,
+        submittedAt: '2026-11-30T10:00:00Z',
+        updatedAt: '2026-11-30T10:00:00Z',
+        discoveredAt: '2026-12-01T03:05:00Z',
+        primaryCategory: 'eess.SP',
+        categories: ['eess.SP'],
+        title: 'Safe DTW <script>alert(1)</script> Verification',
+        authors: ['Hari Maruthachalam'],
+        repoOwner: 'harimaruthachalam',
+        repoName: 'dtw-lean',
+        commitSha: SHA_A,
+        subdir: '',
+        repoUrl: `https://github.com/harimaruthachalam/dtw-lean/tree/${SHA_A}`,
+        leanToolchain: 'leanprover/lean4:v4.20.0',
+        ownedLoc: 1234,
+        ownedLeanFiles: 10,
+        paradigm: 'P1',
+        staticTier: 'Gold',
+        dynamicStatus: 'verified_gold',
+        dynamicVerifierVersion: '2.1.0',
+        checkedTheorems: 119,
+        axiomClean: true,
+        attestationUrl: 'https://github.com/ANRGUSC/cLEANsheet/actions/runs/999',
+        permalinkUrl: `https://anrgusc.github.io/cLEANsheet/?repo=harimaruthachalam%2Fdtw-lean&ref=${SHA_A}`,
+        shortPermalinkUrl: 'https://cleansheet-monitor.northernlightssoftware.workers.dev/s/cb2e0a1efc',
+        role4way: 'eng_algorithmic_proof',
+      },
+      {
+        id: '11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff',
+        shortId: '1122334455',
+        arxivId: '2611.36789',
+        arxivVersion: 1,
+        arxivUrl: 'https://arxiv.org/abs/2611.36789',
+        isRetroactiveAddition: false,
+        submittedAt: '2026-11-29T10:00:00Z',
+        updatedAt: '2026-11-29T10:00:00Z',
+        discoveredAt: '2026-11-30T03:05:00Z',
+        primaryCategory: 'math.PR',
+        categories: ['math.PR'],
+        title: 'Probability Proofs in Lean 4',
+        authors: ['Author B'],
+        repoOwner: 'kuhaizhongdebailanren',
+        repoName: 'AIM272_lean',
+        commitSha: SHA_B,
+        subdir: 'AIM272',
+        repoUrl: `https://github.com/kuhaizhongdebailanren/AIM272_lean/tree/${SHA_B}/AIM272`,
+        leanToolchain: 'leanprover/lean4:v4.20.0',
+        ownedLoc: 8508,
+        ownedLeanFiles: 41,
+        paradigm: 'P1',
+        staticTier: 'Gold',
+        dynamicStatus: 'verified_gold',
+        dynamicVerifierVersion: '2.1.0',
+        checkedTheorems: 419,
+        axiomClean: true,
+        attestationUrl: null,
+        permalinkUrl: `https://anrgusc.github.io/cLEANsheet/?repo=kuhaizhongdebailanren%2FAIM272_lean&ref=${SHA_B}&subdir=AIM272`,
+        shortPermalinkUrl: 'https://cleansheet-monitor.northernlightssoftware.workers.dev/s/1122334455',
+        role4way: 'pure_math_or_tcs',
+      },
+    ];
+
+    const onSelectRole = vi.fn();
+    const onOpenScorecard = vi.fn();
+    const el = renderExamplesFeed(
+      { loading: false, entries, selectedRole: 'all' },
+      {
+        onSelectRole,
+        onOpenScorecard,
+        onRetry: vi.fn(),
+        onBackToAuditor: vi.fn(),
+      },
+    );
+
+    expect(el.querySelector('script')).toBeNull();
+    expect(el.textContent).toContain('Good Examples to Follow');
+    expect(el.textContent).toContain('never a ranking or leaderboard');
+    expect(el.querySelectorAll('.example-card')).toHaveLength(2);
+    expect(el.textContent).toContain('119 audited theorems');
+
+    // Role filter button triggers callback
+    const engFilter = Array.from(el.querySelectorAll<HTMLButtonElement>('.example-filter-btn')).find(
+      (b) => b.textContent?.includes('Engineering & Algorithmic Proofs'),
+    );
+    expect(engFilter).toBeDefined();
+    engFilter!.click();
+    expect(onSelectRole).toHaveBeenCalledWith('eng_algorithmic_proof');
+
+    // Open Scorecard button triggers callback with selected entry
+    const openBtn = el.querySelector<HTMLButtonElement>('.example-open-scorecard-btn');
+    expect(openBtn).not.toBeNull();
+    openBtn!.click();
+    expect(onOpenScorecard).toHaveBeenCalledWith(entries[0]);
+
+    // Badge Markdown links to pinned permalink
+    const badgeMd = buildVerifiedGoldBadgeMarkdown(entries[0]!);
+    expect(badgeMd).toContain('cLEANsheet_Verified-Gold-D4AF37');
+    expect(badgeMd).toContain(entries[0]!.permalinkUrl);
   });
 });

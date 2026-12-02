@@ -33,6 +33,7 @@ jobs:
       - name: Verify and build static site
         env:
           VITE_WORKER_URL: ${{ vars.VITE_WORKER_URL }}
+          VITE_MONITOR_URL: ${{ vars.VITE_MONITOR_URL }}
         run: npm run check
 
       - name: Upload Pages artifact

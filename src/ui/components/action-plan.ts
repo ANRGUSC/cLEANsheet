@@ -1,6 +1,6 @@
 import { buildAgentFixPrompt } from '../../core/export';
 import type { RemediationItem, ScorecardReportV1 } from '../../core/types';
-import { copyToClipboard, flashButtonLabel, h } from '../dom';
+import { copyToClipboard, downloadTextFile, flashButtonLabel, h } from '../dom';
 
 function priorityLabel(p: RemediationItem['priority']): string {
   if (p === 'P0') return 'P0 · Blocker';
@@ -39,7 +39,9 @@ export function renderActionPlan(input: ScorecardReportV1 | RemediationItem[]): 
   const p1Count = items.filter((i) => i.priority === 'P1').length;
 
   let copyAllBtn: HTMLButtonElement | null = null;
+  let downloadMdBtn: HTMLButtonElement | null = null;
   if (report) {
+    const safeRepo = (report.target.repo || 'artifact').replace(/[^A-Za-z0-9_.-]/g, '_');
     copyAllBtn = h(
       'button',
       {
@@ -54,6 +56,22 @@ export function renderActionPlan(input: ScorecardReportV1 | RemediationItem[]): 
         },
       },
       p0Count > 0 ? 'Copy AI Fix Prompt (All)' : 'Copy AI Fix Prompt',
+    );
+    downloadMdBtn = h(
+      'button',
+      {
+        className: 'btn btn-small btn-ghost download-ai-md-btn',
+        type: 'button',
+        title: 'Download all findings and fix guidance as a Markdown file for AI coding agents',
+        onClick: () => {
+          const prompt = buildAgentFixPrompt(report);
+          downloadTextFile(`cleansheet-fixes-${safeRepo}.md`, prompt, 'text/markdown;charset=utf-8');
+          if (downloadMdBtn) {
+            flashButtonLabel(downloadMdBtn, 'Downloaded .md');
+          }
+        },
+      },
+      'Download .md',
     );
   }
 
@@ -78,7 +96,9 @@ export function renderActionPlan(input: ScorecardReportV1 | RemediationItem[]): 
             : null,
         ),
       ),
-      copyAllBtn,
+      copyAllBtn || downloadMdBtn
+        ? h('div', { className: 'section-head-actions' }, copyAllBtn, downloadMdBtn)
+        : null,
     ),
     h(
       'ol',

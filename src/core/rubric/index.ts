@@ -177,7 +177,7 @@ export function evaluateRubric(
     cat1Findings.push({
       ruleId: 'p4_challenge_stub_sorry',
       severity: 'info',
-      message: `Detected ${soundness.p4ChallengeSorryHits.length} Paradigm P4 \`sorry\` stub(s) in \`Challenge.lean\` matched by clean proofs in \`Solution.lean\` and not imported by proof modules (informational; does not block Gold).`,
+      message: `Detected ${soundness.p4ChallengeSorryHits.length} pinned-specification \`sorry\` stub(s) in \`Challenge.lean\` matched by clean proofs in \`Solution.lean\` and not imported by proof modules (Paper: Paradigm P4; informational, does not block Gold).`,
       path: soundness.p4ChallengeSorryHits[0]?.path,
       line: soundness.p4ChallengeSorryHits[0]?.line,
       githubUrl: soundness.p4ChallengeSorryHits[0]
@@ -311,7 +311,8 @@ export function evaluateRubric(
     cat3Findings.push({
       ruleId: 'missing_lean_toolchain',
       severity: 'fail',
-      message: 'Missing `lean-toolchain` file (Mode #12 packaging omission).',
+      message:
+        'Missing `lean-toolchain` file — without a pinned Lean compiler version, others cannot reliably rebuild this repository (Paper: Mode #12).',
     });
   } else if (packaging.leanToolchainIsNightly) {
     cat3Findings.push({
@@ -339,7 +340,7 @@ export function evaluateRubric(
       severity: pinnedStdCoreWithCi ? 'warn' : 'fail',
       message: pinnedStdCoreWithCi
         ? 'Missing `lakefile.toml` or `lakefile.lean` (downgraded to Warn: pinned `lean-toolchain` + zero-Mathlib Core + Lean CI detected; caps tier at Silver).'
-        : 'Missing `lakefile.toml` or `lakefile.lean` (Mode #12 packaging omission).',
+        : 'Missing `lakefile.toml` or `lakefile.lean` — a Lake build manifest is required so `lake build` can reproduce the proofs (Paper: Mode #12).',
     });
   }
 
@@ -361,8 +362,8 @@ export function evaluateRubric(
       ruleId: 'escaping_relative_dep',
       severity: 'fail',
       message: dep.escapesRepoRoot
-        ? `Unbundled relative dependency "${dep.depPath}" escapes repository root (Mode #12).`
-        : `Local relative dependency "${dep.depPath}" does not exist in the repository tree (Mode #12).`,
+        ? `Unbundled relative dependency "${dep.depPath}" points outside this repository root, breaking standalone builds (Paper: Mode #12).`
+        : `Local relative dependency "${dep.depPath}" does not exist inside this repository tree, breaking standalone builds (Paper: Mode #12).`,
       path: dep.sourcePath,
       line: dep.line,
       githubUrl: buildGithubBlobUrl(snapshot, dep.sourcePath, dep.line),
@@ -445,7 +446,7 @@ export function evaluateRubric(
       ruleId: 'operational_core_model',
       severity: 'info',
       message:
-        'Zero-Mathlib operational Lean 4 Core model detected (Survey §2.1): custom definitions are not penalized as definition smuggling.',
+        'Zero-Mathlib Lean 4 Core model detected (common for software, protocol, and hardware verification): custom definitions are expected here and are not flagged as avoiding standard Mathlib definitions (Paper: §2.1).',
     });
   }
   if (scale.ownedLeanFiles > 0 && semantics.nonVacuityWitnessCount === 0) {
@@ -453,7 +454,7 @@ export function evaluateRubric(
       ruleId: 'missing_non_vacuity_witness',
       severity: 'warn',
       message:
-        'No explicit non-vacuity witness (`example ... ∃`) detected; add witnesses to guard against vacuous hypotheses (Mode #4).',
+        'No explicit non-vacuity witness (`example ... ∃`) detected — add a concrete example showing your theorem hypotheses can be satisfied simultaneously so results are not vacuously true (Paper: Mode #4).',
     });
   }
   if (semantics.authoringParadigm === 'P1') {
@@ -461,7 +462,7 @@ export function evaluateRubric(
       ruleId: 'post_hoc_paradigm_p1',
       severity: 'warn',
       message:
-        'Post-hoc formalization signals (Paradigm P1) detected; consider synchronized blueprints (P3) or pinned specs + comparator (P4).',
+        'Repository appears formalized independently of a machine-linked spec or blueprint (Paper: Paradigm P1). To help reviewers check that Lean statements match the paper, consider a Lean blueprint linking LaTeX to declarations (P3) or separating fixed theorem statements in a Spec/Challenge file from proofs (P4).',
     });
   }
   if (
@@ -530,7 +531,7 @@ export function evaluateRubric(
     cat5Findings.push({
       ruleId: 'proof_bloat_over_20k',
       severity: 'warn',
-      message: `Paper-owned codebase (${scale.ownedLoc.toLocaleString()} LoC) exceeds the 20,000 LoC Survey Mode #10 proof-bloat threshold.`,
+      message: `Paper-owned codebase (${scale.ownedLoc.toLocaleString()} LoC) exceeds 20,000 LoC, which makes independent human inspection difficult — consider separating a concise summary of main statements from lengthy proof scripts (Paper: Mode #10).`,
     });
   } else if (scale.exceedsCompactCeiling && !scale.hasCompactSpecModule) {
     cat5Findings.push({
@@ -589,7 +590,7 @@ export function evaluateRubric(
         ruleId: 'missing_correspondence_table',
         severity: 'warn',
         message:
-          'No theorem-to-Lean correspondence table detected in `README` or companion docs (`SCOPE.md`, `THEOREMS.md`, etc.) — helps prevent Mode #2 scope downgrading.',
+          'No table mapping paper theorems to Lean declaration names detected in `README` or companion docs (`SCOPE.md`, `THEOREMS.md`, etc.) — adding one helps reviewers verify that all claimed paper results were actually formalized (Paper: Mode #2).',
       });
     }
     if (!provenance.hasScopeNote) {

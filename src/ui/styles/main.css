@@ -196,9 +196,16 @@ code,
   font-weight: 500;
 }
 
-.anrg-bar-nav a:hover {
+.anrg-bar-nav a:hover,
+.anrg-bar-nav a.is-active {
   color: var(--usc-gold);
   text-decoration: none;
+}
+
+.anrg-bar-nav a.is-active {
+  font-weight: 700;
+  border-bottom: 2px solid var(--usc-gold);
+  padding-bottom: 1px;
 }
 
 /* Main Page Shell */
@@ -956,6 +963,18 @@ code,
   flex-wrap: wrap;
 }
 
+.section-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.rerun-latest-btn {
+  padding: 0.2rem 0.56rem;
+  font-size: 0.74rem;
+}
+
 .action-head-right {
   display: inline-flex;
   align-items: center;
@@ -1258,6 +1277,33 @@ code,
 .finding-msg {
   flex: 1 1 220px;
   font-size: 0.84rem;
+}
+
+.finding-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.finding-copy-btn {
+  padding: 0.14rem 0.48rem;
+  font-size: 0.71rem;
+}
+
+.finding-glossary-link {
+  background: none;
+  border: none;
+  padding: 0;
+  font-family: var(--font-sans);
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.finding-glossary-link:hover {
+  text-decoration: underline;
 }
 
 .dispute-link {
@@ -2620,6 +2666,176 @@ code,
   font-size: 0.82rem;
 }
 
+/* Phase 2: Good Examples to Follow Showcase (T13) */
+.examples-cta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.75rem 1.05rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+
+.examples-cta-text {
+  font-size: 0.86rem;
+  color: var(--text-muted);
+}
+
+.examples-section {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.examples-header-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+  border-left: 5px solid var(--gold-border);
+}
+
+.examples-header-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.85rem;
+}
+
+.examples-heading {
+  margin: 0 0 0.35rem;
+  font-size: 1.35rem;
+  font-weight: 760;
+  letter-spacing: -0.02em;
+}
+
+.examples-intro {
+  margin: 0;
+  max-width: 680px;
+  font-size: 0.9rem;
+  color: var(--text-muted);
+}
+
+.examples-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.examples-footnote {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.examples-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.example-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  border-left: 4px solid var(--gold-border);
+}
+
+.example-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.78rem;
+}
+
+.example-tier-pill {
+  font-size: 0.73rem;
+  padding: 0.16rem 0.58rem;
+}
+
+.example-arxiv-link {
+  font-family: var(--font-mono);
+  font-weight: 650;
+  font-size: 0.78rem;
+}
+
+.example-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.48rem;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  font-size: 0.73rem;
+  color: var(--text-muted);
+}
+
+.example-role-chip {
+  color: var(--text);
+  font-weight: 550;
+}
+
+.example-date {
+  margin-left: auto;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.example-title {
+  margin: 0.1rem 0 0;
+  font-size: 1.02rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.example-authors {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--text-muted);
+}
+
+.example-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.6rem;
+  padding: 0.5rem 0.7rem;
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+
+.example-repo-link {
+  font-size: 0.82rem;
+  font-weight: 650;
+}
+
+.example-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.15rem;
+}
+
+.examples-state-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.examples-state-text {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--text-muted);
+}
+
 @media print {
   body {
     background: #ffffff;
@@ -2638,10 +2854,14 @@ code,
   .export-card,
   .progress-card,
   .dispute-link,
+  .finding-copy-btn,
+  .finding-glossary-link,
+  .rerun-latest-btn,
   .workspace-tabs,
   .handoff-card,
   .copy-ai-all-btn,
-  .copy-ai-item-btn {
+  .copy-ai-item-btn,
+  .download-ai-md-btn {
     display: none;
   }
 
