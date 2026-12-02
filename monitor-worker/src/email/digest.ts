@@ -347,7 +347,7 @@ export function explainNoDraftReason(
 }
 
 const DRAFT_INLINE_TOKEN_RE =
-  /(your permanent cryptographically attested cLEANsheet scorecard \(https?:\/\/[^\s)]+\)|your permanent cLEANsheet scorecard \(https?:\/\/[^\s)]+\)|your cLEANsheet scorecard \(https?:\/\/[^\s)]+\)|Good Examples to Follow showcase \((?:which we add all Verified Gold repos to:\s*)?https?:\/\/[^\s)]+\)|A question for you \(read the rest for context\):|`[^`\n]+`|https?:\/\/[^\s<>()]+|\bcLEANsheet\b)/g;
+  /(your permanent cryptographically attested cLEANsheet scorecard \(https?:\/\/[^\s)]+\)|your permanent cLEANsheet scorecard \(https?:\/\/[^\s)]+\)|your cLEANsheet scorecard \(https?:\/\/[^\s)]+\)|Good Examples to Follow showcase \((?:which we add all Verified Gold repos to:\s*)?https?:\/\/[^\s)]+\)|\(citation instructions:\s*https?:\/\/[^\s)]+\)|A question for you \(read the rest for context\):|`[^`\n]+`|https?:\/\/[^\s<>()]+|\bcLEANsheet\b)/g;
 
 function formatDraftInlineHtml(
   text: string,
@@ -381,6 +381,10 @@ function formatDraftInlineHtml(
       const hasNote = token.includes('which we add all Verified Gold repos to');
       const noteSuffix = hasNote ? ' (which we add all Verified Gold repos to)' : '';
       out += `<a href="${safeHref(showcaseHref)}" style="color:#1d4ed8;text-decoration:underline;">Good Examples to Follow</a> showcase${noteSuffix}`;
+    } else if (token.startsWith('(citation instructions:')) {
+      const urlMatch = token.match(/(https?:\/\/[^\s)]+)\)$/);
+      const citationHref = urlMatch?.[1] ?? `${TOOL_META.repoUrl}#citation`;
+      out += `(<a href="${safeHref(citationHref)}" style="color:#1d4ed8;text-decoration:underline;">citation instructions</a>)`;
     } else if (token === 'A question for you (read the rest for context):') {
       out += `<strong>${escapeHtml(token)}</strong>`;
     } else if (token.startsWith('`') && token.endsWith('`')) {
