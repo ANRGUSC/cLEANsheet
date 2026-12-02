@@ -4,6 +4,8 @@ import type {
   DynamicAttestationV2,
   DynamicBuildStatus,
   DynamicFallbackBuildInfo,
+  DynamicNoncomputableSample,
+  DynamicNoncomputableStatements,
   DynamicRunnerEnvironment,
   DynamicTotalizationHazards,
   DynamicTotalizationSample,
@@ -461,6 +463,72 @@ function parseDynamicTotalizationHazards(raw: unknown): DynamicTotalizationHazar
   };
 }
 
+export function formatAxiomProfile(
+  standardAxiomsUsed?: string[],
+  nonstandardAxioms?: string[],
+): string {
+  const nonStd = [...new Set((nonstandardAxioms ?? []).map((a) => a.trim()).filter(Boolean))].sort();
+  if (nonStd.length > 0) {
+    return `Non-standard axioms (${nonStd.join(', ')})`;
+  }
+  const std = [...new Set((standardAxiomsUsed ?? []).map((a) => a.trim()).filter(Boolean))].sort();
+  if (std.length === 0) {
+    return 'Constructive (0 axioms)';
+  }
+  if (std.includes('Classical.choice')) {
+    return `Standard classical axioms (${std.join(', ')})`;
+  }
+  return `Standard Lean axioms (${std.join(', ')})`;
+}
+
+function parseNonNegInt(value: unknown): number | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return undefined;
+  return Math.floor(n);
+}
+
+function parseDynamicNoncomputableStatements(
+  raw: unknown,
+): DynamicNoncomputableStatements | undefined {
+  const rec = asRecord(raw);
+  if (!rec) return undefined;
+  const constantCount = parseNonNegInt(rec['constantCount']);
+  if (constantCount === undefined) return undefined;
+
+  const constantsRaw = Array.isArray(rec['constants']) ? rec['constants'] : [];
+  const constants = [
+    ...new Set(
+      constantsRaw.filter((c): c is string => typeof c === 'string' && c.trim().length > 0).map((c) => c.trim()),
+    ),
+  ].slice(0, 40);
+
+  const samplesRaw = Array.isArray(rec['samples']) ? rec['samples'] : [];
+  const samples: DynamicNoncomputableSample[] = [];
+  for (const item of samplesRaw) {
+    const s = asRecord(item);
+    const theorem = asString(s?.['theorem']);
+    const sampleConsts = Array.isArray(s?.['constants'])
+      ? s['constants']
+          .filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+          .map((c) => c.trim())
+          .slice(0, 10)
+      : [];
+    if (!theorem || sampleConsts.length === 0) continue;
+    samples.push({ theorem, constants: sampleConsts });
+    if (samples.length >= 40) break;
+  }
+
+  const theoremCount = parseNonNegInt(rec['theoremCount']) ?? samples.length;
+
+  return {
+    constantCount,
+    theoremCount,
+    constants,
+    samples,
+  };
+}
+
 /**
  * Parses and validates either a `cleansheet-dynamic.v2.json` report or an already-normalized
  * `DynamicAttestationV2` object into a strict `DynamicAttestationV2` record.
@@ -550,6 +618,13 @@ export function parseDynamicReportV2(
         ? rawRunner
         : 'local';
 
+    const totalizationHazards = parseDynamicTotalizationHazards(obj['totalizationHazards']);
+    const noncomputableStatements = parseDynamicNoncomputableStatements(obj['noncomputableStatements']);
+    const axiomProfile = asString(axiomsObj['axiomProfile']);
+    const constructiveTheorems = parseNonNegInt(axiomsObj['constructiveTheorems']);
+    const classicalTheorems = parseNonNegInt(axiomsObj['classicalTheorems']);
+    const standardNonClassicalTheorems = parseNonNegInt(axiomsObj['standardNonClassicalTheorems']);
+
     const att: DynamicAttestationV2 = {
       source: defaultSource,
       schemaVersion: 'cleansheet-dynamic.v2',
@@ -571,13 +646,16 @@ export function parseDynamicReportV2(
       standardAxiomsUsed: Array.isArray(axiomsObj['standardAxiomsUsed'])
         ? axiomsObj['standardAxiomsUsed'].filter((a): a is string => typeof a === 'string')
         : undefined,
+      ...(axiomProfile ? { axiomProfile } : {}),
+      ...(constructiveTheorems !== undefined ? { constructiveTheorems } : {}),
+      ...(classicalTheorems !== undefined ? { classicalTheorems } : {}),
+      ...(standardNonClassicalTheorems !== undefined ? { standardNonClassicalTheorems } : {}),
       unexpectedAxioms,
       sorryAxDetected,
       ofReduceBoolDetected,
       trustCompilerDetected,
-      ...(parseDynamicTotalizationHazards(obj['totalizationHazards'])
-        ? { totalizationHazards: parseDynamicTotalizationHazards(obj['totalizationHazards']) }
-        : {}),
+      ...(totalizationHazards ? { totalizationHazards } : {}),
+      ...(noncomputableStatements ? { noncomputableStatements } : {}),
       wallTimeSec: Number.isFinite(Number(buildObj['wallTimeSec']))
         ? Number(buildObj['wallTimeSec'])
         : undefined,
@@ -634,6 +712,13 @@ export function parseDynamicReportV2(
     ? obj['declaredLibs'].filter((l): l is string => typeof l === 'string' && l.trim().length > 0)
     : undefined;
 
+  const totalizationHazards = parseDynamicTotalizationHazards(obj['totalizationHazards']);
+  const noncomputableStatements = parseDynamicNoncomputableStatements(obj['noncomputableStatements']);
+  const axiomProfile = asString(obj['axiomProfile']);
+  const constructiveTheorems = parseNonNegInt(obj['constructiveTheorems']);
+  const classicalTheorems = parseNonNegInt(obj['classicalTheorems']);
+  const standardNonClassicalTheorems = parseNonNegInt(obj['standardNonClassicalTheorems']);
+
   const att: DynamicAttestationV2 = {
     source,
     schemaVersion: 'cleansheet-dynamic.v2',
@@ -657,15 +742,18 @@ export function parseDynamicReportV2(
     standardAxiomsUsed: Array.isArray(obj['standardAxiomsUsed'])
       ? obj['standardAxiomsUsed'].filter((a): a is string => typeof a === 'string')
       : undefined,
+    ...(axiomProfile ? { axiomProfile } : {}),
+    ...(constructiveTheorems !== undefined ? { constructiveTheorems } : {}),
+    ...(classicalTheorems !== undefined ? { classicalTheorems } : {}),
+    ...(standardNonClassicalTheorems !== undefined ? { standardNonClassicalTheorems } : {}),
     unexpectedAxioms,
     sorryAxDetected: typeof obj['sorryAxDetected'] === 'boolean' ? obj['sorryAxDetected'] : undefined,
     ofReduceBoolDetected:
       typeof obj['ofReduceBoolDetected'] === 'boolean' ? obj['ofReduceBoolDetected'] : undefined,
     trustCompilerDetected:
       typeof obj['trustCompilerDetected'] === 'boolean' ? obj['trustCompilerDetected'] : undefined,
-    ...(parseDynamicTotalizationHazards(obj['totalizationHazards'])
-      ? { totalizationHazards: parseDynamicTotalizationHazards(obj['totalizationHazards']) }
-      : {}),
+    ...(totalizationHazards ? { totalizationHazards } : {}),
+    ...(noncomputableStatements ? { noncomputableStatements } : {}),
     wallTimeSec: Number.isFinite(Number(obj['wallTimeSec']))
       ? Number(obj['wallTimeSec'])
       : undefined,

@@ -5,8 +5,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   analyzeSnapshot,
   applyDynamicAttestation,
+  buildAgentFixPrompt,
   buildDynamicBadgeEndpointJson,
   evaluateStaticPreGate,
+  formatAxiomProfile,
   isCryptographicallyVerifiedAttestation,
   isTrustedRunnerProvenance,
   parseDynamicReportV2,
@@ -491,6 +493,77 @@ describe('Frontend v2 Dynamic Bridge (src/github/dynamic-bridge.ts)', () => {
         { decl: 'Pkg.ratio', construct: 'HDiv.hDiv', type: 'Nat' },
       ],
     });
+
+    // Verify constructive-vs-classical axiom profiling and noncomputable statement constants
+    expect(formatAxiomProfile([])).toBe('Constructive (0 axioms)');
+    expect(formatAxiomProfile(['propext'])).toBe('Standard Lean axioms (propext)');
+    expect(formatAxiomProfile(['propext', 'Quot.sound'])).toBe(
+      'Standard Lean axioms (Quot.sound, propext)',
+    );
+    expect(formatAxiomProfile(['propext', 'Classical.choice', 'Quot.sound'])).toBe(
+      'Standard classical axioms (Classical.choice, Quot.sound, propext)',
+    );
+    expect(formatAxiomProfile(['propext'], ['sorryAx'])).toBe('Non-standard axioms (sorryAx)');
+
+    const baseDyn = makeSampleDynamicV2();
+    const withProfileAndNc = parseDynamicReportV2(
+      {
+        ...baseDyn,
+        verifierVersion: '2.1.0',
+        axioms: {
+          ...baseDyn.axioms,
+          axiomProfile: 'Standard classical axioms (Classical.choice, Quot.sound, propext)',
+          constructiveTheorems: 5,
+          classicalTheorems: 6,
+          standardNonClassicalTheorems: 1,
+        },
+        noncomputableStatements: {
+          constantCount: 2,
+          theoremCount: 2,
+          constants: ['Pkg.ncPolicy', 'Pkg.ncBound'],
+          samples: [
+            { theorem: 'Pkg.main_thm', constants: ['Pkg.ncPolicy'] },
+            { theorem: 'Pkg.bound_thm', constants: ['Pkg.ncBound'] },
+          ],
+        },
+      },
+      'worker-verified-cache',
+    );
+    expect(withProfileAndNc.axiomProfile).toBe(
+      'Standard classical axioms (Classical.choice, Quot.sound, propext)',
+    );
+    expect(withProfileAndNc.constructiveTheorems).toBe(5);
+    expect(withProfileAndNc.classicalTheorems).toBe(6);
+    expect(withProfileAndNc.standardNonClassicalTheorems).toBe(1);
+    expect(withProfileAndNc.noncomputableStatements).toEqual({
+      constantCount: 2,
+      theoremCount: 2,
+      constants: ['Pkg.ncPolicy', 'Pkg.ncBound'],
+      samples: [
+        { theorem: 'Pkg.main_thm', constants: ['Pkg.ncPolicy'] },
+        { theorem: 'Pkg.bound_thm', constants: ['Pkg.ncBound'] },
+      ],
+    });
+
+    // Normalized DynamicAttestationV2 round-trip (KV cache) preserves additive fields
+    const reparsedNorm = parseDynamicReportV2(withProfileAndNc, 'worker-verified-cache');
+    expect(reparsedNorm.axiomProfile).toBe(withProfileAndNc.axiomProfile);
+    expect(reparsedNorm.constructiveTheorems).toBe(5);
+    expect(reparsedNorm.noncomputableStatements).toEqual(withProfileAndNc.noncomputableStatements);
+
+    // Legacy cached 2.0.0/2.1.0 entries without the new optional fields continue to parse cleanly
+    expect(cachedAtt.axiomProfile).toBeUndefined();
+    expect(cachedAtt.constructiveTheorems).toBeUndefined();
+    expect(cachedAtt.noncomputableStatements).toBeUndefined();
+    expect(cachedAtt.trustLevel).toBe('verified-gold-eligible');
+
+    // AI fix prompt includes noncomputable statement review notes when present
+    const goldWithNc = applyDynamicAttestation(analyzeSnapshot(makeGoldSnapshot()), withProfileAndNc);
+    expect(goldWithNc.summary.verificationScope).toBe('dynamic-verified');
+    const aiPrompt = buildAgentFixPrompt(goldWithNc);
+    expect(aiPrompt).toContain('Noncomputable Statement Constants');
+    expect(aiPrompt).toContain('`Pkg.ncPolicy`');
+    expect(aiPrompt).toContain('`Pkg.main_thm`');
 
     const quotaFallback = await dispatchWorkerVerification({
       workerUrl: 'https://worker.dev',

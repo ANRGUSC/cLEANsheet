@@ -84,6 +84,18 @@ export interface DynamicTotalizationHazards {
   samples: DynamicTotalizationSample[];
 }
 
+export interface DynamicNoncomputableSample {
+  theorem: string;
+  constants: string[];
+}
+
+export interface DynamicNoncomputableStatements {
+  constantCount: number;
+  theoremCount: number;
+  constants: string[];
+  samples: DynamicNoncomputableSample[];
+}
+
 export interface DynamicAttestationV2 {
   source: DynamicAttestationSource;
   schemaVersion: 'cleansheet-dynamic.v2';
@@ -101,11 +113,16 @@ export interface DynamicAttestationV2 {
   checkedTheorems: number;
   targetModulesCount?: number;
   standardAxiomsUsed?: string[];
+  axiomProfile?: string;
+  constructiveTheorems?: number;
+  classicalTheorems?: number;
+  standardNonClassicalTheorems?: number;
   unexpectedAxioms: Array<{ theorem: string; axioms: string[] }>;
   sorryAxDetected?: boolean;
   ofReduceBoolDetected?: boolean;
   trustCompilerDetected?: boolean;
   totalizationHazards?: DynamicTotalizationHazards;
+  noncomputableStatements?: DynamicNoncomputableStatements;
   wallTimeSec?: number;
   leanToolchain?: string;
   executedAt?: string;
@@ -158,6 +175,10 @@ export interface DynamicVerificationReportV2 {
     checkedTheorems: number;
     standardAxiomsUsed: string[];
     nonstandardAxiomsDetected: string[];
+    axiomProfile?: string;
+    constructiveTheorems?: number;
+    classicalTheorems?: number;
+    standardNonClassicalTheorems?: number;
     sorryAxDetected: boolean;
     ofReduceBoolDetected: boolean;
     trustCompilerDetected: boolean;
@@ -167,6 +188,7 @@ export interface DynamicVerificationReportV2 {
     error?: string;
   };
   totalizationHazards?: DynamicTotalizationHazards;
+  noncomputableStatements?: DynamicNoncomputableStatements;
   comparator?: {
     ran: boolean;
     passed: boolean;

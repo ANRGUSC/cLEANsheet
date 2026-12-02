@@ -68,6 +68,24 @@ def _parse_axioms_json(stdout: str) -> dict[str, Any] | None:
     return None
 
 
+def _axiom_profile_label(
+    total_theorems: int,
+    std_axioms: list[str],
+    nonstd_axioms: list[str],
+) -> str:
+    """Human-readable summary of the project's constructive-vs-classical axiom profile."""
+    if total_theorems <= 0:
+        return ""
+    if nonstd_axioms:
+        return "Non-standard axioms (" + ", ".join(sorted(set(nonstd_axioms))) + ")"
+    if not std_axioms:
+        return "Constructive (0 axioms)"
+    ordered = sorted(set(std_axioms))
+    if "Classical.choice" in ordered:
+        return "Standard classical axioms (" + ", ".join(ordered) + ")"
+    return "Standard Lean axioms (" + ", ".join(ordered) + ")"
+
+
 def _discover_declared_libs(proj_dir: Path) -> list[str]:
     """Best-effort static parse of declared `lean_lib` names from lakefile.toml / lakefile.lean."""
     libs: list[str] = []
@@ -449,6 +467,9 @@ def run_lean_files_mode(args: argparse.Namespace, work_repo: Path, env: dict[str
 
     t_start = time.monotonic()
     total_theorems = 0
+    constructive_theorems = 0
+    classical_theorems = 0
+    std_nonclassical_theorems = 0
     std_axioms: list[str] = []
     nonstd_axioms: list[str] = []
     sorry_det = False
@@ -458,6 +479,9 @@ def run_lean_files_mode(args: argparse.Namespace, work_repo: Path, env: dict[str
     totalization_count = 0
     totalization_by_construct: dict[str, int] = {}
     totalization_samples: list[dict[str, Any]] = []
+    noncomp_consts: list[str] = []
+    noncomp_thm_count = 0
+    noncomp_samples: list[dict[str, Any]] = []
     file_results: list[dict[str, Any]] = []
     overall_rc = 0
     errors: list[str] = []
@@ -506,6 +530,9 @@ def run_lean_files_mode(args: argparse.Namespace, work_repo: Path, env: dict[str
         parsed = _parse_axioms_json(aout)
         if parsed:
             total_theorems += int(parsed.get("total_theorems_checked", 0))
+            constructive_theorems += int(parsed.get("constructive_theorem_count", 0))
+            classical_theorems += int(parsed.get("classical_theorem_count", 0))
+            std_nonclassical_theorems += int(parsed.get("standard_nonclassical_theorem_count", 0))
             for a in parsed.get("standard_axioms_used", []):
                 if a not in std_axioms:
                     std_axioms.append(a)
@@ -527,10 +554,30 @@ def run_lean_files_mode(args: argparse.Namespace, work_repo: Path, env: dict[str
                     if entry.get("decl"):
                         entry["decl"] = f"{fpath.stem}.{entry['decl']}"
                     totalization_samples.append(entry)
+            noncomp_thm_count += int(parsed.get("noncomputable_statement_theorems_count", 0))
+            for c_name in parsed.get("noncomputable_statement_constants") or []:
+                if isinstance(c_name, str) and c_name:
+                    qualified = f"{fpath.stem}.{c_name}"
+                    if qualified not in noncomp_consts:
+                        noncomp_consts.append(qualified)
+            for sample in parsed.get("noncomputable_statement_samples") or []:
+                if len(noncomp_samples) < 40 and isinstance(sample, dict) and sample.get("theorem"):
+                    consts = [
+                        f"{fpath.stem}.{c}"
+                        for c in (sample.get("constants") or [])
+                        if isinstance(c, str) and c
+                    ][:10]
+                    if consts:
+                        noncomp_samples.append(
+                            {"theorem": f"{fpath.stem}.{sample['theorem']}", "constants": consts}
+                        )
         else:
             errors.append(f"axiom audit parse failed for {rel_f}: {_tail(aerr + ' ' + aout, 400)}")
 
     total_dt = time.monotonic() - t_start
+    sorted_std = sorted(std_axioms)
+    sorted_nonstd = sorted(nonstd_axioms)
+    sorted_noncomp = sorted(noncomp_consts)
     return {
         "exit_code": overall_rc,
         "build_status": "pass" if overall_rc == 0 else "fail_build",
@@ -540,8 +587,12 @@ def run_lean_files_mode(args: argparse.Namespace, work_repo: Path, env: dict[str
         "axioms_audit": {
             "target_modules_count": len(file_results),
             "total_theorems_checked": total_theorems,
-            "standard_axioms_used": std_axioms,
-            "nonstandard_axioms_detected": nonstd_axioms,
+            "standard_axioms_used": sorted_std,
+            "nonstandard_axioms_detected": sorted_nonstd,
+            "axiom_profile": _axiom_profile_label(total_theorems, sorted_std, sorted_nonstd),
+            "constructive_theorem_count": constructive_theorems,
+            "classical_theorem_count": classical_theorems,
+            "standard_nonclassical_theorem_count": std_nonclassical_theorems,
             "sorry_ax_detected": sorry_det,
             "of_reduce_bool_detected": of_reduce_det,
             "trust_compiler_detected": trust_comp_det,
@@ -549,6 +600,10 @@ def run_lean_files_mode(args: argparse.Namespace, work_repo: Path, env: dict[str
             "totalization_hazards_count": totalization_count,
             "totalization_hazards_by_construct": totalization_by_construct,
             "totalization_hazards_sample": totalization_samples,
+            "noncomputable_statement_constants_count": len(sorted_noncomp),
+            "noncomputable_statement_theorems_count": noncomp_thm_count,
+            "noncomputable_statement_constants": sorted_noncomp[:40],
+            "noncomputable_statement_samples": noncomp_samples,
         }
         if overall_rc == 0
         else None,

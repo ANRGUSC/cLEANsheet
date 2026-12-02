@@ -91,8 +91,9 @@ export function formatReportMarkdown(report: ScorecardReportV1): string {
       Boolean(att.sorryAxDetected) ||
       Boolean(att.ofReduceBoolDetected) ||
       Boolean(att.trustCompilerDetected);
+    const profileSuffix = att.axiomClean && att.axiomProfile ? ` (${att.axiomProfile})` : '';
     const axiomLabel = att.axiomClean
-      ? `Axiom-Clean (${att.checkedTheorems} theorems${att.auditedViaFallback ? ', via fallback' : ''})`
+      ? `Axiom-Clean (${att.checkedTheorems} theorems${att.auditedViaFallback ? ', via fallback' : ''})${profileSuffix}`
       : hasNonStd
         ? `Non-standard axioms detected (${att.unexpectedAxioms.length})`
         : !att.buildPassed && !att.fallbackBuild?.passed

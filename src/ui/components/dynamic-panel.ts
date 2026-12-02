@@ -1,6 +1,7 @@
 import {
   buildIssueReportUrl,
   evaluateStaticPreGate,
+  formatAxiomProfile,
   isCryptographicallyVerifiedAttestation,
   isTrustedRunnerProvenance,
   TOOL_META,
@@ -807,18 +808,43 @@ function renderAttestationSummary(
 
   if (att.axiomClean) {
     axiomStatus = 'Pass';
-    axiomSummary = `Clean (${att.checkedTheorems} theorems)${att.auditedViaFallback ? ' · via fallback' : ''}`;
-    const stdList =
-      att.standardAxiomsUsed && att.standardAxiomsUsed.length > 0
-        ? att.standardAxiomsUsed.join(', ')
-        : 'none (pure constructive)';
+    const resolvedProfile =
+      att.axiomProfile ??
+      (att.standardAxiomsUsed !== undefined
+        ? formatAxiomProfile(att.standardAxiomsUsed)
+        : undefined);
+    const profileShort =
+      resolvedProfile === 'Constructive (0 axioms)'
+        ? ' · Constructive (0 axioms)'
+        : resolvedProfile?.startsWith('Standard classical axioms')
+          ? ' · Classical'
+          : resolvedProfile?.startsWith('Standard Lean axioms')
+            ? ' · Standard Lean axioms'
+            : '';
+    axiomSummary = `Clean (${att.checkedTheorems} theorems)${att.auditedViaFallback ? ' · via fallback' : ''}${profileShort}`;
     axiomBody.push(
       h(
         'p',
         { className: 'clean-note' },
-        `Audited ${att.checkedTheorems} theorem${att.checkedTheorems === 1 ? '' : 's'}${att.targetModulesCount ? ` across ${att.targetModulesCount} module${att.targetModulesCount === 1 ? '' : 's'}` : ''}${att.auditedViaFallback ? ' (via fallback build targets)' : ''}. Standard axioms used: ${stdList}.`,
+        `Audited ${att.checkedTheorems} theorem${att.checkedTheorems === 1 ? '' : 's'}${att.targetModulesCount ? ` across ${att.targetModulesCount} module${att.targetModulesCount === 1 ? '' : 's'}` : ''}${att.auditedViaFallback ? ' (via fallback build targets)' : ''}. Axiom profile: ${resolvedProfile ?? 'Standard Lean axioms'}.`,
       ),
     );
+    if (att.constructiveTheorems !== undefined) {
+      const parts: string[] = [`${att.constructiveTheorems} constructive (0 axioms)`];
+      if ((att.standardNonClassicalTheorems ?? 0) > 0) {
+        parts.push(`${att.standardNonClassicalTheorems} standard Lean only (propext/Quot.sound)`);
+      }
+      if ((att.classicalTheorems ?? 0) > 0) {
+        parts.push(`${att.classicalTheorems} classical (Classical.choice)`);
+      }
+      axiomBody.push(
+        h(
+          'p',
+          { className: 'dynamic-check-note' },
+          `Per-theorem profile: ${parts.join(', ')}.`,
+        ),
+      );
+    }
   } else if (!buildRanAxioms) {
     axiomStatus = 'Skipped';
     axiomSummary = 'Skipped (build did not produce modules)';
@@ -1022,6 +1048,61 @@ function renderAttestationSummary(
         th.count === 0
           ? 'None detected'
           : `${th.count} review-triage note${th.count === 1 ? '' : 's'} (informational)`,
+      defaultOpen: false,
+      body,
+    });
+  }
+
+  // Optional informational row when kernel-Expr noncomputable statement audit data is present
+  if (att.noncomputableStatements !== undefined) {
+    const nc = att.noncomputableStatements;
+    const body: Array<HTMLElement | string | null> = [];
+    if (nc.constantCount === 0) {
+      body.push(
+        h(
+          'p',
+          { className: 'clean-note' },
+          'Zero local `noncomputable` constants referenced in exported theorem statements (informational check).',
+        ),
+      );
+    } else {
+      const constList = nc.constants.slice(0, 10).join(', ');
+      const moreSuffix = nc.constantCount > 10 ? ` (+${nc.constantCount - 10} more)` : '';
+      body.push(
+        h(
+          'p',
+          { className: 'dynamic-check-note' },
+          `Exported theorem statements reference ${nc.constantCount} local \`noncomputable\` constant${nc.constantCount === 1 ? '' : 's'} across ${nc.theoremCount} theorem${nc.theoremCount === 1 ? '' : 's'} (informational — does not block Verified Gold): ${constList}${moreSuffix}. Useful when prose claims an explicit or algorithmic construction.`,
+        ),
+      );
+      if (nc.samples.length > 0) {
+        body.push(
+          h(
+            'ul',
+            { className: 'findings-list' },
+            ...nc.samples.slice(0, 12).map((s) =>
+              h(
+                'li',
+                { className: 'finding-item finding-info' },
+                h(
+                  'code',
+                  { className: 'snippet-code' },
+                  `${s.theorem}: ${s.constants.join(', ')}`,
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+    }
+    rows.push({
+      id: 'noncomputable-statements',
+      title: `${rows.length + 1}. Noncomputable Statement Constants (Kernel Expr)`,
+      status: nc.constantCount === 0 ? 'Pass' : 'Info',
+      summary:
+        nc.constantCount === 0
+          ? 'None referenced (computable statements)'
+          : `${nc.constantCount} noncomputable constant${nc.constantCount === 1 ? '' : 's'} in ${nc.theoremCount} theorem${nc.theoremCount === 1 ? '' : 's'} (informational)`,
       defaultOpen: false,
       body,
     });

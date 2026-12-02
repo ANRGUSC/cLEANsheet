@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CONTAINER_ENTRY_PATH = path.join(REPO_ROOT, 'v2', 'sandbox', 'container_entry.py');
+const RUN_CLEANROOM_PATH = path.join(REPO_ROOT, 'v2', 'sandbox', 'run_cleanroom.py');
 const CHECK_AXIOMS_PATH = path.join(REPO_ROOT, 'v2', 'sandbox', 'check_axioms.lean');
 
 const tempDirs: string[] = [];
@@ -112,5 +113,99 @@ print(json.dumps({"cleaned": mod._strip_mirror_warnings(payload["sample"])}))
     );
 
     expect(result.cleaned).toBe('Main.lean:12:4: error: unknown identifier foo');
+  });
+
+  it('formats constructive-vs-classical axiomProfile and noncomputableStatements in run_cleanroom.py without breaking legacy payloads', () => {
+    const script = `
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("run_cleanroom", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+constructive = mod._format_v2_report(
+    owner="org", repo="constr", commit_sha="a"*40, subdir="",
+    toolchain="leanprover/lean4:v4.33.1", image="img", runner_env="github-hosted",
+    workflow_ref="ANRGUSC/cLEANsheet/.github/workflows/verify.yml@v2",
+    security_flags=["--network=none"],
+    phase_b_res={
+        "exit_code": 0, "build_status": "pass", "wall_time_sec": 3.5,
+        "axioms_audit": {
+            "target_modules_count": 1, "total_theorems_checked": 4,
+            "standard_axioms_used": [], "nonstandard_axioms_detected": [],
+            "axiom_profile": "Constructive (0 axioms)",
+            "constructive_theorem_count": 4, "classical_theorem_count": 0,
+            "standard_nonclassical_theorem_count": 0,
+            "sorry_ax_detected": False, "of_reduce_bool_detected": False,
+            "trust_compiler_detected": False, "axioms_by_theorem": {"Demo.t": []},
+            "noncomputable_statement_constants_count": 0,
+            "noncomputable_statement_theorems_count": 0,
+            "noncomputable_statement_constants": [],
+            "noncomputable_statement_samples": [],
+        },
+    },
+)
+
+classical = mod._format_v2_report(
+    owner="org", repo="class", commit_sha="b"*40, subdir="",
+    toolchain="leanprover/lean4:v4.33.1", image="img", runner_env="github-hosted",
+    workflow_ref="ANRGUSC/cLEANsheet/.github/workflows/verify.yml@v2",
+    security_flags=["--network=none"],
+    phase_b_res={
+        "exit_code": 0, "build_status": "pass", "wall_time_sec": 6.2,
+        "axioms_audit": {
+            "target_modules_count": 2, "total_theorems_checked": 5,
+            "standard_axioms_used": ["Classical.choice", "Quot.sound", "propext"],
+            "nonstandard_axioms_detected": [],
+            "axiom_profile": "Standard classical axioms (Classical.choice, Quot.sound, propext)",
+            "constructive_theorem_count": 2, "classical_theorem_count": 2,
+            "standard_nonclassical_theorem_count": 1,
+            "sorry_ax_detected": False, "of_reduce_bool_detected": False,
+            "trust_compiler_detected": False, "axioms_by_theorem": {},
+            "noncomputable_statement_constants_count": 1,
+            "noncomputable_statement_theorems_count": 1,
+            "noncomputable_statement_constants": ["Demo.ncPolicy"],
+            "noncomputable_statement_samples": [{"theorem": "Demo.main_thm", "constants": ["Demo.ncPolicy"]}],
+        },
+    },
+)
+print(json.dumps({"constructive": constructive, "classical": classical}))
+`;
+    const stdout = execFileSync('python3', ['-c', script, RUN_CLEANROOM_PATH], {
+      encoding: 'utf8',
+    });
+    const parsed = JSON.parse(stdout) as {
+      constructive: {
+        axioms: Record<string, unknown>;
+        noncomputableStatements: Record<string, unknown>;
+      };
+      classical: {
+        axioms: Record<string, unknown>;
+        noncomputableStatements: Record<string, unknown>;
+      };
+    };
+
+    expect(parsed.constructive.axioms['clean']).toBe(true);
+    expect(parsed.constructive.axioms['axiomProfile']).toBe('Constructive (0 axioms)');
+    expect(parsed.constructive.axioms['constructiveTheorems']).toBe(4);
+    expect(parsed.constructive.noncomputableStatements).toEqual({
+      constantCount: 0,
+      theoremCount: 0,
+      constants: [],
+      samples: [],
+    });
+
+    expect(parsed.classical.axioms['clean']).toBe(true);
+    expect(parsed.classical.axioms['axiomProfile']).toBe(
+      'Standard classical axioms (Classical.choice, Quot.sound, propext)',
+    );
+    expect(parsed.classical.axioms['constructiveTheorems']).toBe(2);
+    expect(parsed.classical.axioms['classicalTheorems']).toBe(2);
+    expect(parsed.classical.axioms['standardNonClassicalTheorems']).toBe(1);
+    expect(parsed.classical.noncomputableStatements).toEqual({
+      constantCount: 1,
+      theoremCount: 1,
+      constants: ['Demo.ncPolicy'],
+      samples: [{ theorem: 'Demo.main_thm', constants: ['Demo.ncPolicy'] }],
+    });
   });
 });

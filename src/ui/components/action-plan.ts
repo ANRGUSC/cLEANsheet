@@ -31,7 +31,8 @@ export function renderActionPlan(input: ScorecardReportV1 | RemediationItem[]): 
     report?.dynamicAttestation &&
       (!report.dynamicAttestation.buildPassed ||
         !report.dynamicAttestation.axiomClean ||
-        (report.dynamicAttestation.totalizationHazards?.count ?? 0) > 0),
+        (report.dynamicAttestation.totalizationHazards?.count ?? 0) > 0 ||
+        (report.dynamicAttestation.noncomputableStatements?.constantCount ?? 0) > 0),
   );
 
   let copyAllBtn: HTMLButtonElement | null = null;

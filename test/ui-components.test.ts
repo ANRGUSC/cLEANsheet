@@ -646,6 +646,97 @@ describe('UI components & XSS safety (happy-dom)', () => {
     expect(hazardRow?.open).toBe(false);
     expect(hazardRow?.textContent).toContain('2 review-triage notes (informational)');
     expect(hazardRow?.textContent).toContain('Demo.expected: ENNReal.toReal');
+
+    // Case 5: Constructive Verified Gold + zero noncomputable statement constants
+    const constructiveGold = applyDynamicAttestation(staticReport, {
+      source: 'worker-verified-cache',
+      schemaVersion: 'cleansheet-dynamic.v2',
+      verifierVersion: '2.1.0',
+      commitSha: SHA_A,
+      buildStatus: 'pass',
+      buildPassed: true,
+      builtModulesCount: 3,
+      axiomClean: true,
+      checkedTheorems: 12,
+      standardAxiomsUsed: [],
+      axiomProfile: 'Constructive (0 axioms)',
+      constructiveTheorems: 12,
+      classicalTheorems: 0,
+      standardNonClassicalTheorems: 0,
+      unexpectedAxioms: [],
+      noncomputableStatements: {
+        constantCount: 0,
+        theoremCount: 0,
+        constants: [],
+        samples: [],
+      },
+      wallTimeSec: 9.4,
+      runnerEnvironment: 'github-hosted',
+      verifiedWorkflowRef: 'ANRGUSC/cLEANsheet/.github/workflows/verify.yml@v2',
+    });
+    const constrEl = renderDynamicPanel(constructiveGold, baseState, noopCb);
+    expect(constrEl.querySelector('#dynamic-result-summary')?.textContent).toContain(
+      'Verified Gold (Sigstore OIDC)',
+    );
+    const constrAxiomRow = constrEl.querySelector<HTMLDetailsElement>(
+      '[data-dynamic-check="axiom-audit"]',
+    );
+    expect(constrAxiomRow?.textContent).toContain('Constructive (0 axioms)');
+    expect(constrAxiomRow?.textContent).toContain('12 constructive (0 axioms)');
+    const constrNcRow = constrEl.querySelector<HTMLDetailsElement>(
+      '[data-dynamic-check="noncomputable-statements"]',
+    );
+    expect(constrNcRow).not.toBeNull();
+    expect(constrNcRow?.open).toBe(false);
+    expect(constrNcRow?.textContent).toContain('None referenced (computable statements)');
+
+    // Case 6: Classical Verified Gold with noncomputable statement constants -> collapsed Info row without blocking Verified Gold
+    const classicalNcGold = applyDynamicAttestation(staticReport, {
+      source: 'worker-verified-cache',
+      schemaVersion: 'cleansheet-dynamic.v2',
+      verifierVersion: '2.1.0',
+      commitSha: SHA_A,
+      buildStatus: 'pass',
+      buildPassed: true,
+      builtModulesCount: 4,
+      axiomClean: true,
+      checkedTheorems: 10,
+      standardAxiomsUsed: ['Classical.choice', 'Quot.sound', 'propext'],
+      axiomProfile: 'Standard classical axioms (Classical.choice, Quot.sound, propext)',
+      constructiveTheorems: 4,
+      classicalTheorems: 5,
+      standardNonClassicalTheorems: 1,
+      unexpectedAxioms: [],
+      noncomputableStatements: {
+        constantCount: 2,
+        theoremCount: 2,
+        constants: ['Demo.exactPolicy', 'Demo.optGain'],
+        samples: [
+          { theorem: 'Demo.main_bound', constants: ['Demo.exactPolicy'] },
+          { theorem: 'Demo.gain_pos', constants: ['Demo.optGain'] },
+        ],
+      },
+      wallTimeSec: 15.1,
+      runnerEnvironment: 'github-hosted',
+      verifiedWorkflowRef: 'ANRGUSC/cLEANsheet/.github/workflows/verify.yml@v2',
+    });
+    const ncEl = renderDynamicPanel(classicalNcGold, baseState, noopCb);
+    expect(ncEl.querySelector('#dynamic-result-summary')?.textContent).toContain(
+      'Verified Gold (Sigstore OIDC)',
+    );
+    const ncAxiomRow = ncEl.querySelector<HTMLDetailsElement>('[data-dynamic-check="axiom-audit"]');
+    expect(ncAxiomRow?.textContent).toContain(
+      'Standard classical axioms (Classical.choice, Quot.sound, propext)',
+    );
+    expect(ncAxiomRow?.textContent).toContain('4 constructive (0 axioms)');
+    expect(ncAxiomRow?.textContent).toContain('5 classical (Classical.choice)');
+    const ncRow = ncEl.querySelector<HTMLDetailsElement>(
+      '[data-dynamic-check="noncomputable-statements"]',
+    );
+    expect(ncRow).not.toBeNull();
+    expect(ncRow?.open).toBe(false);
+    expect(ncRow?.textContent).toContain('2 noncomputable constants in 2 theorems (informational)');
+    expect(ncRow?.textContent).toContain('Demo.main_bound: Demo.exactPolicy');
   });
 
   it('renders chronological Good Examples to Follow showcase with role filters, 1-click actions, and XSS safety (T13)', () => {

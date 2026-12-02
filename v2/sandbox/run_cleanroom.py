@@ -433,6 +433,23 @@ def _run_phase_b(
     )
 
 
+def _axiom_profile_label(
+    total_theorems: int,
+    std_axioms: list[str],
+    nonstd_axioms: list[str],
+) -> str:
+    if total_theorems <= 0:
+        return ""
+    if nonstd_axioms:
+        return "Non-standard axioms (" + ", ".join(sorted(set(nonstd_axioms))) + ")"
+    if not std_axioms:
+        return "Constructive (0 axioms)"
+    ordered = sorted(set(std_axioms))
+    if "Classical.choice" in ordered:
+        return "Standard classical axioms (" + ", ".join(ordered) + ")"
+    return "Standard Lean axioms (" + ", ".join(ordered) + ")"
+
+
 def _format_v2_report(
     *,
     owner: str | None,
@@ -471,10 +488,14 @@ def _format_v2_report(
         }
 
     nonstd_detected = list(ax.get("nonstandard_axioms_detected") or [])
+    std_used = list(ax.get("standard_axioms_used") or [])
     sorry_det = bool(ax.get("sorry_ax_detected", False))
     of_reduce_det = bool(ax.get("of_reduce_bool_detected", False))
     trust_comp_det = bool(ax.get("trust_compiler_detected", False))
     checked_theorems = int(ax.get("total_theorems_checked", 0))
+    axiom_profile = str(ax.get("axiom_profile") or "").strip() or _axiom_profile_label(
+        checked_theorems, std_used, nonstd_detected
+    )
     ax_error = phase_b_res.get("axiom_check_error")
     if (build_passed or fallback_passed) and ax and not ax_error and checked_theorems <= 0:
         ax_error = (
@@ -535,8 +556,24 @@ def _format_v2_report(
             "clean": axiom_clean,
             "targetModulesCount": int(ax.get("target_modules_count", 0)),
             "checkedTheorems": int(ax.get("total_theorems_checked", 0)),
-            "standardAxiomsUsed": list(ax.get("standard_axioms_used") or []),
+            "standardAxiomsUsed": std_used,
             "nonstandardAxiomsDetected": nonstd_detected,
+            **({"axiomProfile": axiom_profile} if axiom_profile else {}),
+            **(
+                {"constructiveTheorems": int(ax["constructive_theorem_count"])}
+                if "constructive_theorem_count" in ax
+                else {}
+            ),
+            **(
+                {"classicalTheorems": int(ax["classical_theorem_count"])}
+                if "classical_theorem_count" in ax
+                else {}
+            ),
+            **(
+                {"standardNonClassicalTheorems": int(ax["standard_nonclassical_theorem_count"])}
+                if "standard_nonclassical_theorem_count" in ax
+                else {}
+            ),
             "sorryAxDetected": sorry_det,
             "ofReduceBoolDetected": of_reduce_det,
             "trustCompilerDetected": trust_comp_det,
@@ -573,6 +610,25 @@ def _format_v2_report(
             "count": int(ax.get("totalization_hazards_count", 0)),
             "byConstruct": by_construct,
             "samples": samples,
+        }
+    if ax and "noncomputable_statement_constants_count" in ax:
+        raw_nc_consts = ax.get("noncomputable_statement_constants") or []
+        nc_consts = [str(c) for c in raw_nc_consts if isinstance(c, str) and c][:40]
+        raw_nc_samples = ax.get("noncomputable_statement_samples") or []
+        nc_samples = []
+        for s in raw_nc_samples:
+            if not isinstance(s, dict) or not s.get("theorem"):
+                continue
+            consts = [str(c) for c in (s.get("constants") or []) if isinstance(c, str) and c][:10]
+            if consts:
+                nc_samples.append({"theorem": str(s["theorem"]), "constants": consts})
+            if len(nc_samples) >= 40:
+                break
+        report["noncomputableStatements"] = {
+            "constantCount": int(ax.get("noncomputable_statement_constants_count", len(nc_consts))),
+            "theoremCount": int(ax.get("noncomputable_statement_theorems_count", len(nc_samples))),
+            "constants": nc_consts,
+            "samples": nc_samples,
         }
     return report
 

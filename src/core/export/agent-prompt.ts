@@ -175,6 +175,19 @@ function buildDynamicReviewLines(report: ScorecardReportV1): string[] {
     }
   }
 
+  if (att.noncomputableStatements && att.noncomputableStatements.constantCount > 0) {
+    const nc = att.noncomputableStatements;
+    const constList = nc.constants.slice(0, 10).map((c) => `\`${c}\``).join(', ');
+    notes.push(
+      `- **Noncomputable Statement Constants (${nc.constantCount} constant(s) in ${nc.theoremCount} theorem(s); informational):** ${constList}. Verify whether any prose claiming an explicit or algorithmic construction relies on a \`noncomputable\` definition:`,
+    );
+    for (const s of nc.samples.slice(0, 15)) {
+      notes.push(
+        `  - \`${s.theorem}\` references ${s.constants.map((c) => `\`${c}\``).join(', ')}`,
+      );
+    }
+  }
+
   if (notes.length === 0) return [];
   return [
     '## Dynamic Clean-Room Verification Notes',
