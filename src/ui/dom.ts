@@ -21,8 +21,10 @@ export interface ElementProps {
   ariaHidden?: string;
   ariaSelected?: string;
   ariaExpanded?: string;
+  ariaPressed?: string;
   role?: string;
   disabled?: boolean;
+  hidden?: boolean;
   open?: boolean;
   autocomplete?: string;
   spellcheck?: boolean;
@@ -79,10 +81,12 @@ export function h<K extends keyof HTMLElementTagNameMap>(
     if (props.ariaHidden !== undefined) el.setAttribute('aria-hidden', props.ariaHidden);
     if (props.ariaSelected !== undefined) el.setAttribute('aria-selected', props.ariaSelected);
     if (props.ariaExpanded !== undefined) el.setAttribute('aria-expanded', props.ariaExpanded);
+    if (props.ariaPressed !== undefined) el.setAttribute('aria-pressed', props.ariaPressed);
     if (props.role) el.setAttribute('role', props.role);
     if (props.autocomplete) el.setAttribute('autocomplete', props.autocomplete);
     if (props.spellcheck !== undefined) el.spellcheck = props.spellcheck;
     if (props.disabled) el.setAttribute('disabled', '');
+    if (props.hidden) el.hidden = true;
     if (props.open) el.setAttribute('open', '');
     if (props.value !== undefined && 'value' in el) {
       (el as HTMLInputElement).value = props.value;

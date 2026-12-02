@@ -1106,6 +1106,194 @@ code,
   line-height: 1.45;
 }
 
+/* Unified Findings & Fixes Card */
+.cat-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.85rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.cat-strip-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.28rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.76rem;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.cat-strip-pill:hover {
+  border-color: var(--accent);
+}
+
+.cat-strip-pill-active {
+  border-color: var(--accent);
+  background: var(--surface-subtle);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.cat-strip-pill .status-pill {
+  font-size: 0.66rem;
+  padding: 0.08rem 0.4rem;
+}
+
+.cat-strip-name {
+  font-weight: 600;
+}
+
+.cat-strip-count {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.cat-filter-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.7rem;
+  padding: 0.4rem 0.65rem;
+  border-radius: 6px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.finding-fix-title-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.hit-count-pill {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 0.1rem 0.4rem;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.cat-tag-pill {
+  font-size: 0.7rem;
+  font-weight: 500;
+  padding: 0.1rem 0.42rem;
+  border-radius: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.finding-locations-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.overflow-locs-drawer {
+  margin-top: 0.1rem;
+}
+
+.overflow-locs-summary {
+  cursor: pointer;
+  font-size: 0.75rem;
+  color: var(--accent);
+  font-weight: 500;
+  list-style: none;
+}
+
+.overflow-locs-summary::-webkit-details-marker {
+  display: none;
+}
+
+.overflow-locs-chips {
+  margin-top: 0.35rem;
+}
+
+.fix-drawer {
+  margin-top: 0.15rem;
+  border-top: 1px dashed var(--border);
+  padding-top: 0.35rem;
+}
+
+.fix-drawer-summary {
+  cursor: pointer;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--accent);
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.fix-drawer-summary::-webkit-details-marker {
+  display: none;
+}
+
+.fix-drawer-summary:hover {
+  text-decoration: underline;
+}
+
+.fix-drawer-body {
+  margin-top: 0.45rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.fix-guidance {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--text);
+  line-height: 1.5;
+}
+
+.info-notes-drawer {
+  margin-top: 0.9rem;
+  padding-top: 0.7rem;
+  border-top: 1px solid var(--border);
+}
+
+.info-notes-summary {
+  cursor: pointer;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  list-style: none;
+}
+
+.info-notes-summary::-webkit-details-marker {
+  display: none;
+}
+
+.info-notes-summary:hover {
+  color: var(--text);
+}
+
+.info-notes-list {
+  margin-top: 0.55rem;
+}
+
+.status-info {
+  background: var(--info-bg);
+  color: var(--info-fg);
+}
+
 /* Hairline 6-Category Breakdown Matrix */
 .cat-matrix {
   display: flex;

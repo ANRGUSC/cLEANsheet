@@ -27,6 +27,13 @@ function findMatchingFindings(report: ScorecardReportV1, item: RemediationItem):
   const category = report.categories.find((c) => c.id === item.categoryId);
   if (!category) return [];
 
+  // 0. Direct rule-group synthetic items (`rule:<ruleId>`)
+  if (item.id.startsWith('rule:')) {
+    const targetRuleId = item.id.slice('rule:'.length);
+    const byDirectRule = category.findings.filter((f) => f.ruleId === targetRuleId);
+    if (byDirectRule.length > 0) return byDirectRule;
+  }
+
   // 1. Prefer exact ruleId mapping for known remediation items (prevents cross-item duplication)
   const mappedRuleIds = REMEDIATION_RULE_IDS[item.id];
   if (mappedRuleIds) {

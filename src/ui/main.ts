@@ -12,7 +12,6 @@ import {
 } from '../github/dynamic-bridge';
 import { parseGithubInput } from '../github/url-parser';
 import type { WorkerRequest, WorkerResponse } from '../worker/protocol';
-import { renderActionPlan } from './components/action-plan';
 import {
   formatElapsedTime,
   renderDynamicPanel,
@@ -23,6 +22,7 @@ import {
   type InFlightDynamicJob,
   type WorkspaceTab,
 } from './components/dynamic-panel';
+import { renderFindingsAndFixes } from './components/findings-panel';
 import { countActiveOptions, renderInputForm, type FormValues } from './components/input-form';
 import {
   fetchVerifiedGoldExamples,
@@ -33,7 +33,7 @@ import {
 import { openGlossaryPanel } from './components/glossary';
 import { openHelpModal } from './components/help-modal';
 import { openLimitationsPanel } from './components/limitations';
-import { renderCategoryMatrix, renderVerdictCard } from './components/scorecard';
+import { renderVerdictCard } from './components/scorecard';
 import { renderSubdirPicker, type SubdirPickerState } from './components/subdir-picker';
 import { clearNode, h } from './dom';
 
@@ -1670,23 +1670,9 @@ function renderApp(): void {
       renderApp();
     };
 
-    const hasAnyReviewableFinding =
-      report.remediation.length > 0 ||
-      report.categories.some((c) => c.findings.length > 0) ||
-      Boolean(
-        report.dynamicAttestation &&
-          (!report.dynamicAttestation.buildPassed ||
-            !report.dynamicAttestation.axiomClean ||
-            (report.dynamicAttestation.totalizationHazards?.count ?? 0) > 0 ||
-            (report.dynamicAttestation.noncomputableStatements?.constantCount ?? 0) > 0),
-      );
-
     const tabContentNodes: Array<HTMLElement | null> =
       activeTab === 'static'
-        ? [
-            hasAnyReviewableFinding ? renderActionPlan(report) : null,
-            renderCategoryMatrix(report),
-          ]
+        ? [renderFindingsAndFixes(report)]
         : [
             renderDynamicPanel(report, dynamicState, {
               onChangeState: (patch, rerender) => {

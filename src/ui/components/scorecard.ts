@@ -3,6 +3,7 @@ import { CITATION_META, TOOL_META } from '../../core/metadata';
 import type { CategoryVerdict, Finding, ScorecardReportV1 } from '../../core/types';
 import { copyToClipboard, flashButtonLabel, h } from '../dom';
 import { renderExportActions } from './export-bar';
+import { renderFindingsAndFixes } from './findings-panel';
 import { openGlossaryPanel } from './glossary';
 import { openLimitationsPanel } from './limitations';
 
@@ -521,7 +522,7 @@ export function renderCategoryMatrix(report: ScorecardReportV1): HTMLElement {
 }
 
 /**
- * Renders both the Verdict Card and the Category Breakdown stacked together.
+ * Renders both the Verdict Card and the unified Findings & Fixes card stacked together.
  */
 export function renderScorecard(
   report: ScorecardReportV1,
@@ -531,6 +532,6 @@ export function renderScorecard(
     'div',
     { className: 'scorecard-stack' },
     renderVerdictCard(report, cb),
-    renderCategoryMatrix(report),
+    renderFindingsAndFixes(report),
   );
 }

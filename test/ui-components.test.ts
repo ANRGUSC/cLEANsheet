@@ -5,6 +5,7 @@ import {
   applyDynamicAttestation,
   buildAgentFixPrompt,
   buildFindingMarkdown,
+  classifyFindingPriority,
   type RepoSnapshot,
 } from '../src/core';
 import { safeHref } from '../src/ui/dom';
@@ -20,6 +21,7 @@ import {
   type PublicFeedEntry,
 } from '../src/ui/components/examples-feed';
 import { renderExportBar } from '../src/ui/components/export-bar';
+import { renderFindingsAndFixes } from '../src/ui/components/findings-panel';
 import { closeHelpModal, openHelpModal } from '../src/ui/components/help-modal';
 import { renderLimitationsPanel } from '../src/ui/components/limitations';
 import { renderScorecard } from '../src/ui/components/scorecard';
@@ -863,5 +865,104 @@ describe('UI components & XSS safety (happy-dom)', () => {
     expect(modal?.querySelector('#cite-copy-text-btn')).not.toBeNull();
     closeHelpModal();
     expect(document.getElementById('cleansheet-help-modal')).toBeNull();
+  });
+
+  it('renders unified Findings & Fixes in P0 -> P1 -> P2 order with exact counts, clickable fix drawers, category filter, and per-finding Copy for AI', async () => {
+    const snap: RepoSnapshot = {
+      sourceKind: 'github-public',
+      owner: 'example-lab',
+      repo: 'silver-eval',
+      commitSha: SHA_A,
+      defaultBranch: 'main',
+      allPaths: ['lean-toolchain', 'lakefile.toml', 'Main.lean', 'README.md'],
+      files: {
+        'lean-toolchain': 'leanprover/lean4:v4.20.0\n',
+        'lakefile.toml': 'name = "silver_eval"\ndefaultTargets = ["Main"]\n[[lean_lib]]\nname = "Main"\n',
+        'Main.lean': [
+          'theorem main_ok : True := trivial',
+          '#eval 1 + 1',
+        ].join('\n'),
+        'README.md': '# Silver Eval\n',
+      },
+      githubLicenseSpdx: null,
+    };
+
+    const report = analyzeSnapshot(snap, '2026-12-02T21:00:00Z');
+    expect(report.summary.tier).toBe('Silver');
+
+    // Priority alignment with Gold gating logic
+    expect(classifyFindingPriority({ ruleId: 'sorry_in_library', severity: 'fail' }, false)).toBe('P0');
+    expect(classifyFindingPriority({ ruleId: 'eval_in_proof_module', severity: 'warn' }, false)).toBe('P1');
+    expect(classifyFindingPriority({ ruleId: 'missing_ci_build', severity: 'warn' }, false)).toBe('P1');
+    expect(classifyFindingPriority({ ruleId: 'missing_ci_build', severity: 'warn' }, true)).toBe('P2');
+    expect(classifyFindingPriority({ ruleId: 'missing_license', severity: 'warn' }, false)).toBe('P2');
+    expect(classifyFindingPriority({ ruleId: 'missing_scope_note', severity: 'info' }, false)).toBe('INFO');
+
+    const panel = renderFindingsAndFixes(report);
+    expect(panel.textContent).toContain('Findings & Fixes');
+
+    // Exact warning count matches total warn findings across all 6 categories
+    const totalWarnFindings = report.categories.reduce(
+      (sum, c) => sum + c.findings.filter((f) => f.severity === 'warn').length,
+      0,
+    );
+    expect(panel.querySelector('.section-head-badges')?.textContent).toContain(
+      `${totalWarnFindings} warning`,
+    );
+
+    // Compact 6-category strip has all 6 categories
+    const catPills = Array.from(panel.querySelectorAll<HTMLButtonElement>('.cat-strip-pill'));
+    expect(catPills).toHaveLength(6);
+
+    // Every warn rule (including eval_in_proof_module and missing_license which previously had no Recommended Fix card) is visible in P0 -> P1 -> P2 order
+    const items = Array.from(panel.querySelectorAll<HTMLLIElement>('.finding-fix-item'));
+    const ruleIds = items.map((li) => li.dataset['ruleId']);
+    expect(ruleIds).toContain('eval_in_proof_module');
+    expect(ruleIds).toContain('missing_license');
+    expect(ruleIds).toContain('missing_ci_build');
+
+    const priorities = items.map((li) => li.dataset['priority']);
+    const rankMap: Record<string, number> = { P0: 0, P1: 1, P2: 2 };
+    for (let i = 1; i < priorities.length; i++) {
+      expect(rankMap[priorities[i]!]!).toBeGreaterThanOrEqual(rankMap[priorities[i - 1]!]!);
+    }
+
+    // Per-finding clickable Fix drawer exists on every item and starts collapsed
+    const fixDrawers = Array.from(panel.querySelectorAll<HTMLDetailsElement>('.fix-drawer'));
+    expect(fixDrawers).toHaveLength(items.length);
+    for (const drawer of fixDrawers) {
+      expect(drawer.open).toBe(false);
+    }
+
+    // Clicking a category pill filters items to that category; clicking again resets
+    const cat2Pill = catPills[1]!;
+    cat2Pill.click();
+    const visibleAfterCat2 = items.filter((li) => !li.hidden);
+    expect(visibleAfterCat2.length).toBeGreaterThan(0);
+    expect(visibleAfterCat2.every((li) => li.dataset['categoryId'] === '2')).toBe(true);
+    cat2Pill.click();
+    expect(items.every((li) => !li.hidden)).toBe(true);
+
+    // Per-finding Copy for AI works even for previously unmapped rules (eval_in_proof_module)
+    const evalItem = items.find((li) => li.dataset['ruleId'] === 'eval_in_proof_module')!;
+    const copiedTexts: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (text: string) => {
+          copiedTexts.push(text);
+        },
+      },
+    });
+    evalItem.querySelector<HTMLButtonElement>('.copy-ai-item-btn')!.click();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(copiedTexts).toHaveLength(1);
+    expect(copiedTexts[0]).toContain('eval_in_proof_module');
+    expect(copiedTexts[0]).toContain('`Main.lean:2`');
+
+    // Informational notes sit in a quiet collapsed drawer at the bottom
+    const infoDrawer = panel.querySelector<HTMLDetailsElement>('.info-notes-drawer');
+    expect(infoDrawer).not.toBeNull();
+    expect(infoDrawer!.open).toBe(false);
   });
 });
