@@ -347,7 +347,7 @@ export function explainNoDraftReason(
 }
 
 const DRAFT_INLINE_TOKEN_RE =
-  /(your permanent cryptographically attested cLEANsheet scorecard \(https?:\/\/[^\s)]+\)|your permanent cLEANsheet scorecard \(https?:\/\/[^\s)]+\)|your cLEANsheet scorecard \(https?:\/\/[^\s)]+\)|Good Examples to Follow showcase \(https?:\/\/[^\s)]+\)|`[^`\n]+`|https?:\/\/[^\s<>()]+|\bcLEANsheet\b)/g;
+  /(your permanent cryptographically attested cLEANsheet scorecard \(https?:\/\/[^\s)]+\)|your permanent cLEANsheet scorecard \(https?:\/\/[^\s)]+\)|your cLEANsheet scorecard \(https?:\/\/[^\s)]+\)|Good Examples to Follow showcase \((?:which we add all Verified Gold repos to:\s*)?https?:\/\/[^\s)]+\)|A question for you \(read the rest for context\):|`[^`\n]+`|https?:\/\/[^\s<>()]+|\bcLEANsheet\b)/g;
 
 function formatDraftInlineHtml(
   text: string,
@@ -376,9 +376,13 @@ function formatDraftInlineHtml(
       const href = urlMatch?.[2] ?? scorecardHref;
       out += `<a href="${safeHref(href)}" style="color:#1d4ed8;text-decoration:underline;">${escapeHtml(label)}</a>`;
     } else if (token.startsWith('Good Examples to Follow showcase (')) {
-      const urlMatch = token.match(/\((https?:\/\/[^\s)]+)\)$/);
+      const urlMatch = token.match(/(https?:\/\/[^\s)]+)\)$/);
       const showcaseHref = urlMatch?.[1] ?? `${TOOL_META.pagesUrl}?view=examples`;
-      out += `<a href="${safeHref(showcaseHref)}" style="color:#1d4ed8;text-decoration:underline;">Good Examples to Follow</a> showcase`;
+      const hasNote = token.includes('which we add all Verified Gold repos to');
+      const noteSuffix = hasNote ? ' (which we add all Verified Gold repos to)' : '';
+      out += `<a href="${safeHref(showcaseHref)}" style="color:#1d4ed8;text-decoration:underline;">Good Examples to Follow</a> showcase${noteSuffix}`;
+    } else if (token === 'A question for you (read the rest for context):') {
+      out += `<strong>${escapeHtml(token)}</strong>`;
     } else if (token.startsWith('`') && token.endsWith('`')) {
       const inner = token.slice(1, -1);
       out += `<code style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;background:#f1f5f9;padding:1px 4px;border-radius:3px;">${escapeHtml(inner)}</code>`;
