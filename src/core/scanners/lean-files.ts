@@ -463,22 +463,54 @@ export function scanLeanCorpus(
       const solPath = resolveModuleInOwned(specDir, spec.solutionModule, ownedPathSet);
       if (!chPath || !solPath) continue;
 
-      const closure = new Set<string>([chPath]);
+      // Walk the reachable import graph from `chPath` (excluding `solPath`), then restrict the
+      // challenge group strictly to files that contain `sorry` or transitively import a `sorry`
+      // file. Clean shared definition modules (e.g., `Definitions.lean` imported by both Challenge
+      // and Solution) stay outside the challenge closure so they do not falsely trigger
+      // `importedByNonChallenge` rejection (T20 / CompactSVGD regression).
+      const reachable = new Set<string>([chPath]);
+      const importedByInReachable = new Map<string, Set<string>>();
       const queue = [chPath];
       while (queue.length > 0) {
         const cur = queue.shift()!;
         for (const mod of extractImportedModules(getCleaned(cur))) {
           const depPath = resolveModuleInOwned(specDir, mod, ownedPathSet);
-          if (depPath && depPath !== solPath && !closure.has(depPath)) {
-            closure.add(depPath);
-            queue.push(depPath);
+          if (depPath && depPath !== solPath) {
+            let parents = importedByInReachable.get(depPath);
+            if (!parents) {
+              parents = new Set<string>();
+              importedByInReachable.set(depPath, parents);
+            }
+            parents.add(cur);
+            if (!reachable.has(depPath)) {
+              reachable.add(depPath);
+              queue.push(depPath);
+            }
           }
         }
       }
 
-      if (Array.from(closure).some((p) => filesWithSorry.has(p))) {
+      const sorryTaintedClosure = new Set<string>();
+      const taintQueue: string[] = [];
+      for (const p of reachable) {
+        if (filesWithSorry.has(p)) {
+          sorryTaintedClosure.add(p);
+          taintQueue.push(p);
+        }
+      }
+      while (taintQueue.length > 0) {
+        const cur = taintQueue.shift()!;
+        for (const parent of importedByInReachable.get(cur) ?? []) {
+          if (!sorryTaintedClosure.has(parent)) {
+            sorryTaintedClosure.add(parent);
+            taintQueue.push(parent);
+          }
+        }
+      }
+
+      if (sorryTaintedClosure.size > 0) {
         candidateChallengeGroups.push({
-          paths: closure,
+          paths: sorryTaintedClosure,
           baseDir: specDir,
           solutionPaths: [solPath],
           explicitTheoremNames: spec.theoremNames.length > 0 ? spec.theoremNames : undefined,

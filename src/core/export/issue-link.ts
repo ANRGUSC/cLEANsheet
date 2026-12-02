@@ -93,6 +93,12 @@ export function buildIssueReportUrl(options: IssueLinkOptions): string {
   }
 
   params.set('title', title);
+  params.set(
+    'report_type',
+    options.errorContext
+      ? 'Fetch / GitHub API / arXiv error'
+      : 'False positive / incorrect grading verdict',
+  );
   if (targetRepo) params.set('target_repo', targetRepo);
   if (permalink) params.set('permalink', permalink);
   params.set('versions', `${TOOL_META.name} ${TOOL_META.version} / rubric ${TOOL_META.rubricVersion}`);

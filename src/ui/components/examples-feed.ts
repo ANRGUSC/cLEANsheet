@@ -333,7 +333,7 @@ export function renderExamplesFeed(
             { className: 'examples-intro' },
             'A chronological showcase of recent arXiv Lean 4 repositories that passed both Stage 1 static hygiene checks and Stage 2 offline clean-room kernel verification (',
             h('strong', null, 'cLEANsheet Verified Gold'),
-            '). Listed strictly in reverse chronological order as practical reference templates — never a ranking or leaderboard.',
+            '). Listed strictly in reverse chronological order as practical reference templates.',
           ),
         ),
         h(

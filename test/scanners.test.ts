@@ -352,4 +352,59 @@ describe('Scope resolution and deterministic scanners', () => {
     expect(hazardFinding?.path).toBe('Opt/Spec.lean');
     expect(hazardFinding?.line).toBe(2);
   });
+
+  it('T20 regression: allows P4 comparator.json challenge & solution modules to share clean Definitions.lean while rejecting sorry-tainted imports', () => {
+    // Reproduces gaetanserre/CompactSVGD layout: Lean 4 module system (`public import`),
+    // `CompactSVGDChallenge/Paper.lean` + `CompactSVGD/Paper.lean` both importing clean `CompactSVGD/Definitions.lean`.
+    const cleanSharedSnap = makeSnapshot({
+      'lean-toolchain': 'leanprover/lean4:v4.37.0-rc1\n',
+      'lakefile.toml':
+        'name = "CompactSVGD"\ndefaultTargets = ["CompactSVGD"]\n[[lean_lib]]\nname = "CompactSVGD"\n[[lean_lib]]\nname = "CompactSVGDChallenge"\n',
+      'lake-manifest.json': JSON.stringify({ packages: [] }),
+      '.github/workflows/ci.yml': 'run: lake build\n',
+      'comparator.json': JSON.stringify({
+        challenge_module: 'CompactSVGDChallenge.Paper',
+        solution_module: 'CompactSVGD.Paper',
+        theorem_names: ['SVGD.TargetAssumption.ae_mem', 'SVGD.convergence_to_target'],
+      }),
+      'CompactSVGD/Definitions.lean': [
+        'module',
+        'def TargetAssumption : Prop := True',
+      ].join('\n'),
+      'CompactSVGDChallenge/Paper.lean': [
+        'module',
+        'public import CompactSVGD.Definitions',
+        'theorem TargetAssumption.ae_mem : TargetAssumption := by sorry',
+        'theorem convergence_to_target : True := by sorry',
+      ].join('\n'),
+      'CompactSVGD/Paper.lean': [
+        'module',
+        'public import CompactSVGD.Definitions',
+        '@[expose] public section',
+        'theorem TargetAssumption.ae_mem : TargetAssumption := trivial',
+        'theorem convergence_to_target : True := trivial',
+        '#print axioms convergence_to_target',
+      ].join('\n'),
+    });
+
+    const cleanReport = analyzeSnapshot(cleanSharedSnap, '2026-12-02T00:00:00.000Z');
+    const cleanCat1 = cleanReport.categories.find((c) => c.id === 1)!;
+    expect(cleanCat1.status).toBe('Pass');
+    expect(cleanCat1.metrics['sorryCount']).toBe(0);
+    expect(cleanCat1.metrics['p4ChallengeStubCount']).toBe(2);
+    expect(cleanCat1.findings.some((f) => f.ruleId === 'p4_challenge_stub_sorry')).toBe(true);
+
+    // Soundness negative guard: if shared Definitions.lean itself contains `sorry`, MUST remain Fail/Bronze!
+    const taintedSharedSnap = makeSnapshot({
+      ...cleanSharedSnap.files,
+      'CompactSVGD/Definitions.lean': [
+        'module',
+        'theorem bad_def : True := by sorry',
+      ].join('\n'),
+    });
+    const taintedReport = analyzeSnapshot(taintedSharedSnap, '2026-12-02T00:00:00.000Z');
+    const taintedCat1 = taintedReport.categories.find((c) => c.id === 1)!;
+    expect(taintedCat1.status).toBe('Fail');
+    expect(taintedReport.summary.tier).toBe('Bronze');
+  });
 });

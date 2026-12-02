@@ -60,10 +60,21 @@ describe('UI components & XSS safety (happy-dom)', () => {
     expect(scorecardEl.textContent).toContain('<img src=x onerror=alert(1)>');
     expect(scorecardEl.textContent).toContain('cLEANsheet Static Bronze');
     expect(scorecardEl.querySelector('.verdict-headline')?.textContent).toContain('blocking issue');
-    expect(
-      scorecardEl.querySelector('.verdict-report-link')?.getAttribute('href'),
-    ).toContain('ANRGUSC/cLEANsheet/issues/new');
+    const verdictReportLink = scorecardEl.querySelector('.verdict-report-link');
+    expect(verdictReportLink?.getAttribute('href')).toContain('ANRGUSC/cLEANsheet/issues/new');
+    expect(verdictReportLink?.getAttribute('href')).toContain('template=bug-report.yml');
+    expect(verdictReportLink?.getAttribute('href')).toContain('report_type=False+positive');
+    expect(verdictReportLink?.getAttribute('title')).toContain('GitHub login required');
     expect(scorecardEl.querySelectorAll('.cat-row')).toHaveLength(6);
+
+    // T19: Per-finding "Report false positive (GitHub ↗)" clarifies GitHub destination & login requirement
+    const disputeLink = scorecardEl.querySelector('.dispute-link');
+    expect(disputeLink?.textContent).toBe('Report false positive (GitHub ↗)');
+    expect(disputeLink?.getAttribute('title')).toContain('ANRGUSC/cLEANsheet');
+    expect(disputeLink?.getAttribute('title')).toContain('GitHub login required');
+    expect(disputeLink?.getAttribute('href')).toContain('template=bug-report.yml');
+    expect(disputeLink?.getAttribute('href')).toContain('labels=bug%2Cfalse-positive');
+    expect(disputeLink?.getAttribute('href')).toContain('report_type=False+positive');
 
     // Stale-HEAD button triggers callback (T11: upgraded to "Re-run on Latest Version")
     const latestBtn = Array.from(scorecardEl.querySelectorAll('button')).find((b) =>
@@ -721,7 +732,8 @@ describe('UI components & XSS safety (happy-dom)', () => {
 
     expect(el.querySelector('script')).toBeNull();
     expect(el.textContent).toContain('Good Examples to Follow');
-    expect(el.textContent).toContain('never a ranking or leaderboard');
+    expect(el.textContent).toContain('practical reference templates.');
+    expect(el.textContent).not.toContain('never a ranking or leaderboard');
     expect(el.querySelectorAll('.example-card')).toHaveLength(2);
     expect(el.textContent).toContain('119 audited theorems');
 

@@ -179,9 +179,10 @@ function renderFindingRow(
             href: issueUrl,
             target: '_blank',
             rel: 'noopener noreferrer',
-            title: 'Report a false positive or edge case on GitHub',
+            title:
+              'Opens a pre-filled GitHub Issue on ANRGUSC/cLEANsheet to report a false positive or edge case (GitHub login required)',
           },
-          'Report false positive',
+          'Report false positive (GitHub ↗)',
         ),
       ),
     ),
@@ -470,9 +471,10 @@ export function renderVerdictCard(
             href: reportIssueUrl,
             target: '_blank',
             rel: 'noopener noreferrer',
-            title: 'Pre-fills this scorecard summary into a GitHub issue on ANRGUSC/cLEANsheet',
+            title:
+              'Opens a pre-filled GitHub Issue on ANRGUSC/cLEANsheet with this scorecard summary (GitHub login required)',
           },
-          'Score look wrong? Report an issue ↗',
+          'Score look wrong? Open GitHub Issue ↗',
         ),
         h('span', { className: 'timestamp-label' }, `Audited ${new Date(report.generatedAt).toLocaleString()}`),
       ),
@@ -504,9 +506,10 @@ export function renderCategoryMatrix(report: ScorecardReportV1): HTMLElement {
           href: reportIssueUrl,
           target: '_blank',
           rel: 'noopener noreferrer',
-          title: 'Report a misclassified category or false positive on GitHub',
+          title:
+            'Opens a pre-filled GitHub Issue on ANRGUSC/cLEANsheet to report a misclassified category or false positive (GitHub login required)',
         },
-        'Spot a false positive? Report it ↗',
+        'Spot a false positive? Open GitHub Issue ↗',
       ),
     ),
     h(
