@@ -14,8 +14,50 @@ export const VALID_ROLE_4WAY_LABELS: ReadonlySet<Role4Way> = new Set<Role4Way>([
   'meta_formalization_system',
 ]);
 
-export const DEFAULT_ROLE_TAGGER_MODEL = 'gemini-2.5-flash';
+export const DEFAULT_ROLE_TAGGER_MODEL = 'gemini-flash-latest';
 const DEFAULT_TIMEOUT_MS = 20_000;
+
+let cachedDiscoveredGeminiModel: string | null = null;
+
+async function discoverGeminiFlashModels(
+  apiKey: string,
+  fetchFn: typeof fetch,
+  signal: AbortSignal,
+): Promise<string[]> {
+  try {
+    const res = await fetchFn(
+      `https://generativelanguage.googleapis.com/v1beta/models?pageSize=100&key=${encodeURIComponent(apiKey)}`,
+      { signal },
+    );
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+    };
+    const supported = (data.models ?? [])
+      .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+      .map((m) => (m.name ?? '').replace(/^models\//, '').trim())
+      .filter((name) => name.startsWith('gemini-') && !name.includes('embedding') && !name.includes('image') && !name.includes('tts') && !name.includes('audio'));
+
+    const scoreModel = (name: string): number => {
+      if (name === 'gemini-flash-latest') return 1000;
+      if (name === 'gemini-flash-lite-latest') return 950;
+      let score = 0;
+      if (name.includes('flash-lite')) score += 500;
+      else if (name.includes('flash')) score += 600;
+      else if (name.includes('pro')) score += 200;
+      const verMatch = /gemini-(\d+)(?:\.(\d+))?/.exec(name);
+      if (verMatch) {
+        score += Number(verMatch[1]) * 50 + Number(verMatch[2] ?? 0) * 5;
+      }
+      if (name.includes('preview') || name.includes('exp')) score -= 10;
+      return score;
+    };
+
+    return supported.sort((a, b) => scoreModel(b) - scoreModel(a)).slice(0, 6);
+  } catch {
+    return [];
+  }
+}
 
 export interface RoleTagInput {
   record: ArxivOaiRecord;
@@ -153,49 +195,112 @@ export async function classifyRole4Way(
       return parseRoleTagJson(text, model);
     }
 
-    // Default: Gemini generateContent REST API
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const makeGeminiReq = (withThinkingBudget: boolean) =>
-      fetchFn(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: ROLE_RUBRIC_SYSTEM_PROMPT }] },
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: withThinkingBudget
-            ? {
-                temperature: 0,
-                responseMimeType: 'application/json',
-                thinkingConfig: { thinkingBudget: 0 },
-              }
-            : {
-                temperature: 0,
-                responseMimeType: 'application/json',
-              },
-        }),
-        signal: controller.signal,
-      });
+    // Default: Gemini generateContent REST API (with automatic model discovery fallback on HTTP 404)
+    const initialModels = Array.from(
+      new Set(
+        [
+          env.ROLE_TAGGER_MODEL?.trim(),
+          cachedDiscoveredGeminiModel,
+          DEFAULT_ROLE_TAGGER_MODEL,
+          'gemini-flash-lite-latest',
+          'gemini-3-flash-preview',
+          'gemini-2.5-flash',
+        ].filter((m): m is string => Boolean(m)),
+      ),
+    );
+    const triedModels = new Set<string>();
+    const queue: string[] = [...initialModels];
+    let discoveredFallbackChecked = false;
+    let lastDiagnostic = '';
 
-    let res = await makeGeminiReq(true);
-    if (res.status === 400) {
-      res = await makeGeminiReq(false);
-    }
-    if (!res.ok) {
-      const errSnippet = (await res.text().catch(() => '')).slice(0, 140);
-      console.warn(`[role-tagger] Gemini HTTP ${res.status}: ${errSnippet}`);
+    while (queue.length > 0) {
+      const activeModel = queue.shift()!;
+      if (triedModels.has(activeModel)) continue;
+      triedModels.add(activeModel);
+
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(activeModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const makeGeminiReq = (withThinkingBudget: boolean) =>
+        fetchFn(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: ROLE_RUBRIC_SYSTEM_PROMPT }] },
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: withThinkingBudget
+              ? {
+                  temperature: 0,
+                  responseMimeType: 'application/json',
+                  thinkingConfig: { thinkingBudget: 0 },
+                }
+              : {
+                  temperature: 0,
+                  responseMimeType: 'application/json',
+                },
+          }),
+          signal: controller.signal,
+        });
+
+      let res = await makeGeminiReq(true);
+      if (res.status === 400) {
+        res = await makeGeminiReq(false);
+      }
+      if (!res.ok) {
+        const rawErr = (await res.text().catch(() => '')).replaceAll(apiKey, '<redacted>');
+        const errSnippet = rawErr.replace(/\s+/g, ' ').slice(0, 220);
+        lastDiagnostic = `Gemini (${activeModel}) HTTP ${res.status}: ${errSnippet}`;
+        console.warn(`[role-tagger] ${lastDiagnostic}`);
+        if (res.status === 404 && !discoveredFallbackChecked) {
+          discoveredFallbackChecked = true;
+          const discovered = await discoverGeminiFlashModels(apiKey, fetchFn, controller.signal);
+          for (const d of discovered) {
+            if (!triedModels.has(d)) queue.push(d);
+          }
+        }
+        if ((res.status === 404 || res.status === 429) && queue.length > 0) {
+          continue;
+        }
+        return {
+          label: 'unclassified',
+          confidence: null,
+          model: null,
+          rationale: lastDiagnostic,
+        };
+      }
+
+      const data = (await res.json()) as {
+        candidates?: Array<{
+          content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+        }>;
+      };
+      const parts = data.candidates?.[0]?.content?.parts ?? [];
+      const nonThoughtText = parts
+        .filter((p) => !p.thought && typeof p.text === 'string')
+        .map((p) => p.text!)
+        .join('\n');
+      const fallbackText = parts
+        .filter((p) => typeof p.text === 'string')
+        .map((p) => p.text!)
+        .join('\n');
+      const parsed = parseRoleTagJson(nonThoughtText || fallbackText, activeModel);
+      if (parsed.label !== 'unclassified') {
+        cachedDiscoveredGeminiModel = activeModel;
+        return parsed;
+      }
+      lastDiagnostic = `Gemini (${activeModel}) unparseable output: ${(nonThoughtText || fallbackText).slice(0, 140)}`;
       return {
         label: 'unclassified',
         confidence: null,
         model: null,
-        rationale: `role-tagger HTTP ${res.status}`,
+        rationale: lastDiagnostic,
       };
     }
 
-    const data = (await res.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    return {
+      label: 'unclassified',
+      confidence: null,
+      model: null,
+      rationale: lastDiagnostic || 'role-tagger failed across candidate models',
     };
-    const text = data.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
-    return parseRoleTagJson(text, model);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.warn(`[role-tagger] error: ${msg}`);

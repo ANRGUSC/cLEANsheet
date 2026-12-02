@@ -100,5 +100,55 @@ describe('P1-M3: optional non-blocking 4-way role tagger', () => {
       },
     );
     expect(errored.label).toBe('unclassified');
+
+    // Handles multi-part Gemini thought responses and 404 model discovery fallback cleanly (T6)
+    let generateCalls = 0;
+    const fallbackOk = await classifyRole4Way(
+      SAMPLE_INPUT,
+      { ROLE_TAGGER_ENABLED: 'true', ROLE_TAGGER_API_KEY: 'test-key', ROLE_TAGGER_MODEL: 'missing-model' },
+      {
+        fetchImpl: async (url) => {
+          const u = String(url);
+          if (u.includes('/v1beta/models?')) {
+            return new Response(
+              JSON.stringify({
+                models: [
+                  { name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] },
+                ],
+              }),
+              { status: 200 },
+            );
+          }
+          generateCalls += 1;
+          if (u.includes('missing-model')) {
+            return new Response('model not found', { status: 404 });
+          }
+          return new Response(
+            JSON.stringify({
+              candidates: [
+                {
+                  content: {
+                    parts: [
+                      { thought: true, text: 'Let me think...' },
+                      {
+                        text: JSON.stringify({
+                          role_4way: 'operational_system_fv',
+                          confidence: 0.88,
+                          rationale: 'Verifies OS scheduler invariants.',
+                        }),
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        },
+      },
+    );
+    expect(generateCalls).toBe(2);
+    expect(fallbackOk.label).toBe('operational_system_fv');
+    expect(fallbackOk.model).toBe('gemini-flash-latest');
   });
 });
