@@ -8,6 +8,7 @@ import {
   type MonitorEnv,
   type MonitorRunRow,
   type OperatorTriageRow,
+  type RepoImpactCheckRow,
   type Role4Way,
   type SnapshotV1,
 } from '../types';
@@ -20,6 +21,13 @@ export interface DigestEntryItem {
   contactHint?: PublicGitHubContactHint | null;
 }
 
+export interface DigestImpactImprovement {
+  check: RepoImpactCheckRow;
+  arxivId?: string | null;
+  title?: string | null;
+  permalinkUrl?: string | null;
+}
+
 export const FINDINGS_TLDR_DISCLAIMER =
   'TL;DR summary only — additional findings, exact file:line references, and remediation details may exist at the cLEANsheet scorecard link above.';
 
@@ -27,7 +35,7 @@ export const REPO_MATCH_FOOTER_LEGEND =
   'Repo Match (0.00–1.00): deterministic arXiv-to-GitHub attribution score (+0.70 exact arXiv ID in README/description, +0.12–0.45 title overlap, +0.25 author match; ≥0.25 accepted).';
 
 export const OUTREACH_DRAFT_POLICY_NOTE =
-  'Outreach draft policy: Author email drafts are auto-generated only for Verified Gold, Clean-Room Passed (Static Silver), and clean repos missing a Lake default target; Bronze, timed-out, failed, or over-cap repos are held for manual review.';
+  'Outreach draft policy: Author email drafts are generated for Verified Gold, Clean-Room Passed (Static Silver), clean repos missing a Lake default target, and as optional learning-oriented Pilot Drafts for Static Bronze repos (clearly badged for operator review before sending); timed-out, failed, incomplete, or over-cap repos are held for manual review.';
 
 export interface RenderedDigest {
   subject: string;
@@ -89,11 +97,13 @@ function parseJsonStringArray(raw: string): string[] {
 
 export function shouldSendDigest(options: {
   entries: readonly DigestEntryItem[];
+  impactImprovements?: readonly DigestImpactImprovement[];
   now?: Date;
   forceSend?: boolean;
 }): boolean {
   if (options.forceSend) return true;
   if (options.entries.length > 0) return true;
+  if ((options.impactImprovements?.length ?? 0) > 0) return true;
   const now = options.now ?? new Date();
   // Send a compact weekly heartbeat on Fridays UTC even if quiet
   return now.getUTCDay() === 5;
@@ -337,7 +347,7 @@ export function explainNoDraftReason(
 }
 
 const DRAFT_INLINE_TOKEN_RE =
-  /(Good Examples to Follow showcase \(https?:\/\/[^\s)]+\)|`[^`\n]+`|https?:\/\/[^\s<>()]+|\bcLEANsheet\b)/g;
+  /(your permanent cryptographically attested cLEANsheet scorecard \(https?:\/\/[^\s)]+\)|your permanent cLEANsheet scorecard \(https?:\/\/[^\s)]+\)|your cLEANsheet scorecard \(https?:\/\/[^\s)]+\)|Good Examples to Follow showcase \(https?:\/\/[^\s)]+\)|`[^`\n]+`|https?:\/\/[^\s<>()]+|\bcLEANsheet\b)/g;
 
 function formatDraftInlineHtml(
   text: string,
@@ -356,7 +366,16 @@ function formatDraftInlineHtml(
       out += escapeHtml(text.slice(lastIdx, start));
     }
 
-    if (token.startsWith('Good Examples to Follow showcase (')) {
+    if (
+      token.startsWith('your permanent cryptographically attested cLEANsheet scorecard (') ||
+      token.startsWith('your permanent cLEANsheet scorecard (') ||
+      token.startsWith('your cLEANsheet scorecard (')
+    ) {
+      const urlMatch = token.match(/^(.+?)\s+\((https?:\/\/[^\s)]+)\)$/);
+      const label = urlMatch?.[1] ?? 'your permanent cLEANsheet scorecard';
+      const href = urlMatch?.[2] ?? scorecardHref;
+      out += `<a href="${safeHref(href)}" style="color:#1d4ed8;text-decoration:underline;">${escapeHtml(label)}</a>`;
+    } else if (token.startsWith('Good Examples to Follow showcase (')) {
       const urlMatch = token.match(/\((https?:\/\/[^\s)]+)\)$/);
       const showcaseHref = urlMatch?.[1] ?? `${TOOL_META.pagesUrl}?view=examples`;
       out += `<a href="${safeHref(showcaseHref)}" style="color:#1d4ed8;text-decoration:underline;">Good Examples to Follow</a> showcase`;
@@ -502,18 +521,24 @@ export function renderRichOutreachDraftHtml(
 export function renderOperatorDigestEmail(options: {
   run: MonitorRunRow;
   entries: readonly DigestEntryItem[];
+  impactImprovements?: readonly DigestImpactImprovement[];
   now?: Date;
   shortLinkBaseUrl?: string;
 }): RenderedDigest {
   const { run, entries } = options;
+  const impactImprovements = options.impactImprovements ?? [];
   const dateLabel = (options.now ?? new Date()).toISOString().slice(0, 10);
   const verifiedCount = entries.filter((x) => x.entry.dynamic_status === 'verified_gold').length;
   const retroactiveCount = entries.filter((x) => x.entry.is_retroactive_addition === 1).length;
 
+  const impactSubjectSuffix =
+    impactImprovements.length > 0
+      ? ` · ${impactImprovements.length} Author Improvement${impactImprovements.length === 1 ? '' : 's'}`
+      : '';
   const subject =
     entries.length === 0
-      ? `[cLEANsheet Monitor] ${dateLabel} Heartbeat — 0 new Lean 4 repos (${run.records_scanned} arXiv papers scanned)`
-      : `[cLEANsheet Monitor] ${dateLabel} — ${entries.length} Lean 4 repo${entries.length === 1 ? '' : 's'} (${verifiedCount} Verified Gold)`;
+      ? `[cLEANsheet Monitor] ${dateLabel} Heartbeat — 0 new Lean 4 repos (${run.records_scanned} arXiv papers scanned)${impactSubjectSuffix}`
+      : `[cLEANsheet Monitor] ${dateLabel} — ${entries.length} Lean 4 repo${entries.length === 1 ? '' : 's'} (${verifiedCount} Verified Gold)${impactSubjectSuffix}`;
 
   const grouped = new Map<Role4Way, DigestEntryItem[]>();
   for (const role of ROLE_GROUP_ORDER) {
@@ -531,6 +556,22 @@ export function renderOperatorDigestEmail(options: {
     `Scanned: ${run.records_scanned} papers | Candidates: ${run.candidates_screened} | Audited: ${entries.length} | Verified Gold: ${verifiedCount} | Retroactive v2+: ${retroactiveCount}`,
     '',
   ];
+
+  if (impactImprovements.length > 0) {
+    textLines.push(`=== Author Improvements Detected (${impactImprovements.length}) ===`);
+    for (const imp of impactImprovements) {
+      const c = imp.check;
+      const repoLabel = `${c.repo_owner}/${c.repo_name}${c.subdir ? `/${c.subdir}` : ''}`;
+      const arxivPart = imp.arxivId ? ` [arXiv:${imp.arxivId}]` : '';
+      textLines.push(
+        `- ${repoLabel}${arxivPart}: ${c.baseline_commit_sha.slice(0, 7)} -> ${c.latest_commit_sha.slice(0, 7)} | ${c.improvement_summary ?? `${c.baseline_static_tier} -> ${c.latest_static_tier}`}`,
+      );
+      if (imp.permalinkUrl) {
+        textLines.push(`  Latest Scorecard: ${imp.permalinkUrl}`);
+      }
+    }
+    textLines.push('');
+  }
 
   if (entries.length === 0) {
     textLines.push('No new verified Lean 4 GitHub repositories detected in this window.');
@@ -570,7 +611,11 @@ export function renderOperatorDigestEmail(options: {
         }
         textLines.push(`  Public Contact Hint (Operator Only): ${formatContactHintText(entry, contactHint)}`);
         if (triage?.draft_outreach_kind && triage.draft_email_body) {
-          textLines.push(`  Draft Outreach (${triage.draft_outreach_kind}):`);
+          const isPilotBronze = triage.draft_outreach_kind === 'pilot_bronze_feedback';
+          const draftHeader = isPilotBronze
+            ? 'Optional Pilot Draft (Bronze — review before sending)'
+            : `Draft Outreach (${triage.draft_outreach_kind})`;
+          textLines.push(`  ${draftHeader}:`);
           textLines.push(`    Subject: ${triage.draft_email_subject ?? ''}`);
           textLines.push(
             triage.draft_email_body
@@ -635,10 +680,17 @@ export function renderOperatorDigestEmail(options: {
             entry.is_retroactive_addition === 1
               ? ' <span style="background:#fef3c7;color:#92400e;padding:2px 6px;border-radius:4px;font-size:11px;font-weight:600;">Retroactive v2+</span>'
               : '';
+          const isPilotBronze = triage?.draft_outreach_kind === 'pilot_bronze_feedback';
+          const draftHeaderHtml = isPilotBronze
+            ? `<span style="display:inline-block;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:700;margin-right:6px;">Optional Pilot Draft (Bronze — review before sending)</span><span style="font-weight:400;color:#64748b;">select &amp; copy box below directly into Gmail / Apple Mail</span>`
+            : `Draft Author Email (${escapeHtml(triage?.draft_outreach_kind ?? 'draft')}) — <span style="font-weight:400;color:#64748b;">select &amp; copy box below directly into Gmail / Apple Mail</span>`;
+          const draftContainerStyle = isPilotBronze
+            ? 'margin-top:10px;padding:10px 12px;background:#fffbeb;border:1px solid #fcd34d;border-radius:6px;'
+            : 'margin-top:10px;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;';
           const draftBlock =
             triage?.draft_email_body
-              ? `<div style="margin-top:10px;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">
-                  <div style="font-size:12px;font-weight:600;color:#334155;">Draft Author Email (${escapeHtml(triage.draft_outreach_kind ?? 'draft')}) — <span style="font-weight:400;color:#64748b;">select &amp; copy box below directly into Gmail / Apple Mail</span></div>
+              ? `<div style="${draftContainerStyle}">
+                  <div style="font-size:12px;font-weight:600;color:#334155;">${draftHeaderHtml}</div>
                   <div style="font-size:12px;color:#334155;margin-top:3px;"><strong>Subject:</strong> ${escapeHtml(triage.draft_email_subject ?? '')}</div>
                   <div class="outreach-copy-card" style="margin-top:8px;padding:12px 14px;background:#ffffff;border:1px solid #cbd5e1;border-radius:6px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:13px;line-height:1.55;color:#1e293b;">
                     ${renderRichOutreachDraftHtml(triage.draft_email_body, entry, options.shortLinkBaseUrl)}
@@ -677,6 +729,27 @@ export function renderOperatorDigestEmail(options: {
     }
   }
 
+  const impactSummaryHtml =
+    impactImprovements.length > 0
+      ? `<div style="margin:14px 0 18px 0;padding:12px 14px;background:#ecfdf5;border:1px solid #6ee7b7;border-radius:8px;">
+          <div style="font-size:14px;font-weight:700;color:#065f46;margin-bottom:6px;">Author Improvements Detected (${impactImprovements.length})</div>
+          <ul style="margin:0 0 0 18px;padding:0;font-size:13px;color:#064e3b;line-height:1.5;">
+            ${impactImprovements
+              .map((imp) => {
+                const c = imp.check;
+                const repoLabel = `${c.repo_owner}/${c.repo_name}${c.subdir ? `/${c.subdir}` : ''}`;
+                const arxivPart = imp.arxivId ? ` (arXiv:${escapeHtml(imp.arxivId)})` : '';
+                const summary = c.improvement_summary ?? `${c.baseline_static_tier} → ${c.latest_static_tier}`;
+                const linkPart = imp.permalinkUrl
+                  ? ` — <a href="${safeHref(imp.permalinkUrl)}" style="color:#047857;font-weight:600;">Scorecard →</a>`
+                  : '';
+                return `<li style="margin:3px 0;"><strong>${escapeHtml(repoLabel)}</strong>${arxivPart}: <code>${escapeHtml(c.baseline_commit_sha.slice(0, 7))}</code> → <code>${escapeHtml(c.latest_commit_sha.slice(0, 7))}</code> · <strong>${escapeHtml(summary)}</strong>${linkPart}</li>`;
+              })
+              .join('')}
+          </ul>
+        </div>`
+      : '';
+
   const html = `<!doctype html>
 <html>
 <body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f1f5f9;margin:0;padding:20px;color:#0f172a;">
@@ -689,6 +762,7 @@ export function renderOperatorDigestEmail(options: {
       Audited: <strong>${entries.length}</strong> ·
       Verified Gold: <strong>${verifiedCount}</strong>
     </div>
+    ${impactSummaryHtml}
     ${sectionsHtml.join('\n')}
     <hr style="border:none;border-top:1px solid #e2e8f0;margin:24px 0 12px 0;" />
     <div style="font-size:11px;color:#64748b;margin-bottom:6px;">
@@ -716,6 +790,7 @@ export async function sendOperatorDigest(
   options: {
     run: MonitorRunRow;
     entries: readonly DigestEntryItem[];
+    impactImprovements?: readonly DigestImpactImprovement[];
     now?: Date;
     forceSend?: boolean;
     dryRun?: boolean;
@@ -724,11 +799,19 @@ export async function sendOperatorDigest(
   const rendered = renderOperatorDigestEmail({
     run: options.run,
     entries: options.entries,
+    impactImprovements: options.impactImprovements,
     now: options.now,
     shortLinkBaseUrl: env.SHORT_LINK_BASE_URL,
   });
 
-  if (!shouldSendDigest({ entries: options.entries, now: options.now, forceSend: options.forceSend })) {
+  if (
+    !shouldSendDigest({
+      entries: options.entries,
+      impactImprovements: options.impactImprovements,
+      now: options.now,
+      forceSend: options.forceSend,
+    })
+  ) {
     return { sent: false, reason: 'Quiet day (0 new/reconciled entries, not Friday heartbeat).', rendered };
   }
 

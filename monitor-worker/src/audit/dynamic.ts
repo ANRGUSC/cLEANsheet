@@ -2,6 +2,7 @@ import {
   buildDynamicCacheKey,
   COMPACT_AUDIT_CEILING_LOC,
   evaluateStaticPreGate,
+  TOOL_META,
   type DynamicAttestationV2,
   type ScorecardReportV1,
 } from '../../../src/core';
@@ -61,6 +62,8 @@ export function deriveDynamicMonitorStatus(
   return 'build_failed';
 }
 
+const LEGACY_PASSING_VERIFIER_VERSIONS: readonly string[] = ['2.0.0'];
+
 export async function lookupSharedVerifyCache(
   kv: WorkerKvStore | undefined,
   owner: string,
@@ -71,14 +74,37 @@ export async function lookupSharedVerifyCache(
   if (!kv) return null;
   const key = buildDynamicCacheKey(owner, repo, commitSha, subdir);
   const raw = await kv.get(`result:${key}`);
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as CachedVerifyRecord;
-    if (parsed && parsed.status === 'cached' && parsed.attestation) {
-      return parsed;
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as CachedVerifyRecord;
+      if (parsed && parsed.status === 'cached' && parsed.attestation) {
+        return parsed;
+      }
+    } catch {
+      // Ignore malformed cache entry
     }
-  } catch {
-    // Ignore malformed cache entry
+  }
+  // Keep previously cached Verified Gold / passing results warm across verifier bumps
+  // (mirrors cloudflare-worker/src/verify.ts lookupCachedResult).
+  for (const legacyVer of LEGACY_PASSING_VERIFIER_VERSIONS) {
+    if (legacyVer === TOOL_META.verifierVersion) continue;
+    const legacyKey = buildDynamicCacheKey(owner, repo, commitSha, subdir, legacyVer);
+    const legacyRaw = await kv.get(`result:${legacyKey}`);
+    if (!legacyRaw) continue;
+    try {
+      const parsed = JSON.parse(legacyRaw) as CachedVerifyRecord;
+      if (
+        parsed &&
+        parsed.status === 'cached' &&
+        parsed.attestation?.buildPassed &&
+        parsed.attestation?.axiomClean &&
+        (parsed.attestation?.checkedTheorems ?? 0) > 0
+      ) {
+        return parsed;
+      }
+    } catch {
+      // Ignore malformed legacy cache entry
+    }
   }
   return null;
 }

@@ -1,7 +1,17 @@
 import { TOOL_META } from '../../src/core';
 import {
+  loadImpactChecksFromDb,
+  runImpactCheckJob,
+} from './audit/impact';
+import {
+  seedHistoricalEntries,
+  type SeedTargetInput,
+} from './audit/seed';
+import { buildCleanSheetPermalink } from './audit/static';
+import {
   renderOperatorDigestEmail,
   type DigestEntryItem,
+  type DigestImpactImprovement,
 } from './email/digest';
 import { buildShortScorecardUrl, SHORT_ID_LENGTH } from './email/drafts';
 import {
@@ -12,6 +22,7 @@ import {
 import {
   DEFAULT_BOT_MAX_DAILY_BUILDS,
   DEFAULT_BOT_MAX_OWNED_LOC,
+  DEFAULT_CLEANSHEET_WEB_URL,
   parseMonitorCategories,
   parsePositiveInt,
   type DynamicMonitorStatus,
@@ -25,6 +36,13 @@ import {
 
 export * from './types';
 export { runDailyMonitorPipeline, type MonitorRunParams, type PipelineRunSummary } from './workflow';
+export { seedHistoricalEntries, seedHistoricalEntry, type SeedTargetInput, type SeedEntryOutcome } from './audit/seed';
+export {
+  computeImpactDelta,
+  loadImpactChecksFromDb,
+  runImpactCheckJob,
+  type ImpactCheckSummary,
+} from './audit/impact';
 
 const PUBLIC_FEED_CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -363,6 +381,80 @@ export async function handleMonitorRequest(
       return jsonResponse({ runs: results });
     }
 
+    if (request.method === 'POST' && url.pathname === '/admin/seed') {
+      if (!env.MONITOR_DB) {
+        return jsonResponse({ error: 'MONITOR_DB binding not configured.' }, 503);
+      }
+      let body: { entries?: SeedTargetInput[]; forceUpdate?: boolean } = {};
+      try {
+        const text = await request.text();
+        if (text.trim()) {
+          body = JSON.parse(text) as { entries?: SeedTargetInput[]; forceUpdate?: boolean };
+        }
+      } catch {
+        return jsonResponse({ error: 'Invalid JSON request body.' }, 400);
+      }
+      if (!Array.isArray(body.entries) || body.entries.length === 0) {
+        return jsonResponse({ error: 'Expected non-empty `entries` array.' }, 400);
+      }
+      const results = await seedHistoricalEntries(body.entries, env, {
+        fetchImpl: deps.fetchImpl,
+        now: deps.now ? deps.now() : undefined,
+        forceUpdate: Boolean(body.forceUpdate),
+      });
+      return jsonResponse({
+        status: 'completed',
+        seededCount: results.filter((r) => r.status === 'seeded').length,
+        updatedCount: results.filter((r) => r.status === 'updated').length,
+        skippedCount: results.filter((r) => r.status === 'skipped_existing').length,
+        errorCount: results.filter((r) => r.status === 'error').length,
+        results,
+      });
+    }
+
+    if (request.method === 'POST' && url.pathname === '/admin/check-impact') {
+      if (!env.MONITOR_DB) {
+        return jsonResponse({ error: 'MONITOR_DB binding not configured.' }, 503);
+      }
+      let body: { limit?: number } = {};
+      try {
+        const text = await request.text();
+        if (text.trim()) {
+          body = JSON.parse(text) as { limit?: number };
+        }
+      } catch {
+        return jsonResponse({ error: 'Invalid JSON request body.' }, 400);
+      }
+      const summary = await runImpactCheckJob(env, {
+        limit: body.limit,
+        fetchImpl: deps.fetchImpl,
+        now: deps.now ? deps.now() : undefined,
+      });
+      return jsonResponse({
+        status: 'completed',
+        checked: summary.checked,
+        commitsChanged: summary.commitsChanged,
+        improvedCount: summary.improvedCount,
+        results: summary.results,
+      });
+    }
+
+    if (request.method === 'GET' && url.pathname === '/admin/impact') {
+      if (!env.MONITOR_DB) {
+        return jsonResponse({ error: 'MONITOR_DB binding not configured.' }, 503);
+      }
+      const onlyImproved = url.searchParams.get('onlyImproved') === 'true';
+      const rawLimit = Number.parseInt(url.searchParams.get('limit') ?? '50', 10);
+      const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, rawLimit)) : 50;
+      const rows = await loadImpactChecksFromDb(env.MONITOR_DB, { onlyImproved, limit });
+      return jsonResponse({
+        totalChecked: rows.length,
+        commitsChanged: rows.filter((r) => r.commits_changed === 1).length,
+        improvedCount: rows.filter((r) => r.improved === 1).length,
+        checks: rows,
+      });
+    }
+
     if (request.method === 'GET' && url.pathname === '/admin/preview-digest') {
       if (!env.MONITOR_DB) {
         return jsonResponse({ error: 'MONITOR_DB binding not configured.' }, 503);
@@ -401,9 +493,33 @@ export async function handleMonitorRequest(
         items.push({ entry, triage, snapshot });
       }
 
+      const impactChecks = await loadImpactChecksFromDb(env.MONITOR_DB, {
+        onlyImproved: true,
+        limit: 20,
+      });
+      const entryById = new Map(entryRows.map((e) => [e.id, e]));
+      const webBaseUrl = env.CLEANSHEET_WEB_URL?.trim() || DEFAULT_CLEANSHEET_WEB_URL;
+      const impactImprovements: DigestImpactImprovement[] = impactChecks.map((check) => {
+        const matched = entryById.get(check.entry_id);
+        return {
+          check,
+          arxivId: matched?.arxiv_id ?? null,
+          title: matched?.title ?? null,
+          permalinkUrl: buildCleanSheetPermalink(
+            webBaseUrl,
+            check.repo_owner,
+            check.repo_name,
+            check.latest_commit_sha,
+            check.subdir,
+            matched?.arxiv_id ?? '',
+          ),
+        };
+      });
+
       const rendered = renderOperatorDigestEmail({
         run,
         entries: items,
+        impactImprovements,
         shortLinkBaseUrl: env.SHORT_LINK_BASE_URL,
       });
       return new Response(rendered.html, {

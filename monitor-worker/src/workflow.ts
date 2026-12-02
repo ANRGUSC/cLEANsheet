@@ -13,6 +13,7 @@ import {
   evaluateAndDispatchCleanRoom,
   lookupSharedVerifyCache,
 } from './audit/dynamic';
+import { runImpactCheckJob } from './audit/impact';
 import { reconcileQueuedEntries } from './audit/reconcile';
 import { classifyRole4Way, persistRoleTag } from './audit/role-tagger';
 import {
@@ -26,6 +27,7 @@ import {
 import {
   sendOperatorDigest,
   type DigestEntryItem,
+  type DigestImpactImprovement,
   type SendDigestOutcome,
 } from './email/digest';
 import { buildOutreachDraft, persistOutreachDraft } from './email/drafts';
@@ -56,6 +58,7 @@ export interface MonitorRunParams {
   forceSendDigest?: boolean;
   reconcileOnly?: boolean;
   backfillOnly?: boolean;
+  checkImpact?: boolean;
   maxPollAttempts?: number;
   pollIntervalMs?: number;
   oaiDelayMs?: number;
@@ -450,6 +453,25 @@ export async function runDailyMonitorPipeline(
 
     run.builds_reconciled += reconciledIds.length;
 
+    // 7b. Weekly Friday (or explicitly requested) automatic feedback-impact check (T18)
+    const shouldCheckImpact =
+      params.checkImpact === true ||
+      (params.checkImpact !== false && !params.backfillOnly && nowFn().getUTCDay() === 5);
+    const impactImprovements: DigestImpactImprovement[] = shouldCheckImpact
+      ? await runStep('weekly-impact-check', async () => {
+          try {
+            const impact = await runImpactCheckJob(env, {
+              fetchImpl: fetchFn,
+              now: nowFn(),
+            });
+            return impact.improvements;
+          } catch {
+            // Non-fatal: never block daily digest if impact table or GitHub check fails
+            return [];
+          }
+        })
+      : [];
+
     // 8. Load all unemailed entries (or all entries in backfillOnly mode),
     //    refresh unclassified roles, re-align dynamic statuses & positive-first drafts, and send operator digest.
     const digest = await runStep('finalize-and-send-digest', async () => {
@@ -642,6 +664,7 @@ export async function runDailyMonitorPipeline(
       const sendOutcome = await sendOperatorDigest(env, {
         run,
         entries: digestItems,
+        impactImprovements,
         now: nowFn(),
         forceSend: params.forceSendDigest,
         dryRun: Boolean(params.dryRun || params.skipEmail || params.backfillOnly),

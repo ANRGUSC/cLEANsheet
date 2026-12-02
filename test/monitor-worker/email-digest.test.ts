@@ -74,17 +74,23 @@ function makeEntry(overrides: Partial<FeedEntryRow> = {}): FeedEntryRow {
 }
 
 describe('P1-M5: outreach drafts & daily operator digest email', () => {
-  it('generates positive-first softened drafts, never claims Verified Gold on Silver or 0-thm repos, and calls out static warnings', () => {
+  it('generates concise 3-paragraph outreach drafts with early scorecard links, zero warning bullet walls, and optional Bronze pilot drafts (T14 & T15)', () => {
     const goldDraft = buildOutreachDraft(makeEntry({ dynamic_status: 'verified_gold', checked_theorems: 88 }));
     expect(goldDraft.kind).toBe('celebrate_verified_gold');
     expect(goldDraft.body).toContain('Dear Alice and co-authors,');
     expect(goldDraft.body).toContain('leading edge of Lean theorem proving in our domains');
     expect(goldDraft.body).toContain('cLEANsheet Verified Gold');
     expect(goldDraft.body).toContain('88 audited theorems');
-    expect(goldDraft.body).toContain('cryptographically attested scorecard link');
+    expect(goldDraft.body).toContain('cryptographically attested cLEANsheet scorecard');
     expect(goldDraft.body).not.toContain('Sigstore-backed');
+    expect(goldDraft.body).toContain('1-click AI fix prompt');
     expect(goldDraft.body).toContain('Re-run on Latest Commit');
     expect(goldDraft.body).toContain('highlighted on our chronological Good Examples to Follow showcase');
+    // T14: Concise (greeting + 3 body paragraphs + signature = 5 blocks) and scorecard link in paragraph 2 (block index 2)
+    const goldBlocks = goldDraft.body!.trim().split(/\n\s*\n/);
+    expect(goldBlocks).toHaveLength(5);
+    expect(goldBlocks[2]).toContain('https://anrgusc.github.io/cLEANsheet/');
+    expect(goldDraft.body).not.toContain('\n- Category ');
 
     // T7: Hex SHA-256 entry IDs produce compact /s/<10-char> short URLs in plain-text drafts
     const hexId = 'cb2e0a1efc5a3b7003aaf1812cb22e2b0d853dbe314d7797fa8c954e253a23cb';
@@ -95,7 +101,7 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     );
     expect(hexGoldDraft.body).toContain(shortUrl);
 
-    // T1: Silver repo passing clean-room build NEVER claims Verified Gold and lists static warnings
+    // T1 & T14: Silver repo passing clean-room build NEVER claims Verified Gold, puts scorecard link in paragraph 2, and omits inline warning bullet wall
     const silverDraft = buildOutreachDraft(
       makeEntry({
         authors_json: JSON.stringify(['Elliot Hariri']),
@@ -115,9 +121,13 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     expect(silverDraft.body).toContain('leading edge of Lean theorem proving in our domains');
     expect(silverDraft.body).toContain('cLEANsheet Static Silver');
     expect(silverDraft.body).not.toContain('earned cLEANsheet Verified Gold');
-    expect(silverDraft.body).toContain('Category 2: Compile-time `#eval`');
+    expect(silverDraft.body).not.toContain('- Category 2:');
+    expect(silverDraft.body).toContain('1-click AI fix prompt');
     expect(silverDraft.body).toContain('browse our chronological Good Examples to Follow showcase');
     expect(silverDraft.body).toContain('Re-run on Latest Commit');
+    const silverBlocks = silverDraft.body!.trim().split(/\n\s*\n/);
+    expect(silverBlocks).toHaveLength(5);
+    expect(silverBlocks[2]).toContain('https://anrgusc.github.io/cLEANsheet/');
 
     // T2: 0-theorem run NEVER gets celebrate_verified_gold
     const zeroThmDraft = buildOutreachDraft(
@@ -142,10 +152,22 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     expect(tipDraft.kind).toBe('surgical_packaging_tip');
     expect(tipDraft.body).toContain('@[default_target]');
     expect(tipDraft.body).toContain('leading edge of Lean theorem proving in our domains');
+    expect(tipDraft.body!.trim().split(/\n\s*\n/)).toHaveLength(5);
+    expect(tipDraft.body!.trim().split(/\n\s*\n/)[2]).toContain('https://anrgusc.github.io/cLEANsheet/');
 
-    const bronzeDraft = buildOutreachDraft(makeEntry({ static_tier: 'Bronze', dynamic_status: 'skipped_pregate' }));
-    expect(bronzeDraft.kind).toBe('review_manually');
-    expect(bronzeDraft.body).toBeNull();
+    // T15: Static Bronze generates optional humble learning-oriented pilot draft
+    const bronzeDraft = buildOutreachDraft(
+      makeEntry({ id: hexId, static_tier: 'Bronze', dynamic_status: 'skipped_pregate' }),
+    );
+    expect(bronzeDraft.kind).toBe('pilot_bronze_feedback');
+    expect(bronzeDraft.subject).toContain('Feedback check on Lean 4 audit');
+    expect(bronzeDraft.body).toContain('cLEANsheet Static Bronze');
+    expect(bronzeDraft.body).toContain(shortUrl);
+    expect(bronzeDraft.body).toContain('did we miss part of your proof structure or layout');
+    expect(bronzeDraft.body).toContain('Report false positive');
+    expect(bronzeDraft.body).toContain('Re-run on Latest Commit');
+    expect(bronzeDraft.body!.trim().split(/\n\s*\n/)).toHaveLength(5);
+    expect(bronzeDraft.body!.trim().split(/\n\s*\n/)[2]).toContain(shortUrl);
   });
 
   it('escapes untrusted paper titles and groups eng_algorithmic_proof before pure_math_or_tcs', () => {
@@ -264,7 +286,7 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     expect(rendered.text).toContain(OUTREACH_DRAFT_POLICY_NOTE);
   });
 
-  it('renders rich-HTML copyable outreach cards with linked cLEANsheet, anchored scorecard URL, bullets, and XSS escaping (T7 & T8)', () => {
+  it('renders rich-HTML copyable outreach cards, Bronze pilot badges, and Author Improvements Detected summaries (T7, T8, T14, T15, T18)', () => {
     const hexEntry = makeEntry({
       id: 'cb2e0a1efc5a3b7003aaf1812cb22e2b0d853dbe314d7797fa8c954e253a23cb',
       title: 'Robust <img src=x onerror=alert(1)> Bounds',
@@ -291,8 +313,19 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     expect(richHtml).toContain('>your permanent cLEANsheet scorecard</a>');
     expect(richHtml).toContain('href="https://anrgusc.github.io/cLEANsheet/?view=examples"');
     expect(richHtml).toContain('>Good Examples to Follow</a>');
-    expect(richHtml).toContain('<ul ');
-    expect(richHtml).toContain('<li ');
+    expect(richHtml).not.toContain('<ul ');
+
+    const bronzeEntry = makeEntry({
+      id: '99887766554433221100aabbccddeeff99887766554433221100aabbccddeeff',
+      arxiv_id: '2611.39596',
+      repo_owner: 'LeGenAI',
+      repo_name: 'nmds-four-designs',
+      static_tier: 'Bronze',
+      dynamic_status: 'skipped_pregate',
+      checked_theorems: null,
+    });
+    const bronzeDraft = buildOutreachDraft(bronzeEntry);
+    expect(bronzeDraft.kind).toBe('pilot_bronze_feedback');
 
     const rendered = renderOperatorDigestEmail({
       run: SAMPLE_RUN,
@@ -306,8 +339,43 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
           },
         },
         {
+          entry: bronzeEntry,
+          triage: {
+            draft_outreach_kind: bronzeDraft.kind,
+            draft_email_subject: bronzeDraft.subject,
+            draft_email_body: bronzeDraft.body,
+          },
+        },
+        {
           entry: makeEntry({ id: 'id-timeout', dynamic_status: 'runner_failed' }),
           triage: { draft_outreach_kind: 'review_manually' },
+        },
+      ],
+      impactImprovements: [
+        {
+          check: {
+            entry_id: hexEntry.id,
+            repo_owner: 'ehariri',
+            repo_name: 'optimal-matrix-completion',
+            subdir: '',
+            baseline_commit_sha: 'a'.repeat(40),
+            baseline_static_tier: 'Silver',
+            baseline_dynamic_status: 'build_passed_static_silver',
+            baseline_blocker_count: 0,
+            baseline_warning_count: 3,
+            latest_commit_sha: 'b'.repeat(40),
+            latest_static_tier: 'Gold',
+            latest_dynamic_status: 'verified_gold',
+            latest_blocker_count: 0,
+            latest_warning_count: 0,
+            commits_changed: 1,
+            improved: 1,
+            improvement_summary: 'Static Silver → Verified Gold, -3 warnings',
+            last_checked_at: '2026-12-04T03:10:00Z',
+            first_improved_at: '2026-12-04T03:10:00Z',
+          },
+          arxivId: '2611.40571',
+          permalinkUrl: 'https://anrgusc.github.io/cLEANsheet/?repo=ehariri%2Foptimal-matrix-completion',
         },
       ],
       now: new Date('2026-12-02T00:00:00Z'),
@@ -315,7 +383,15 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
 
     expect(rendered.html).toContain('class="outreach-copy-card"');
     expect(rendered.html).not.toContain('<pre ');
+    expect(rendered.html).toContain('Optional Pilot Draft (Bronze — review before sending)');
+    expect(rendered.text).toContain('Optional Pilot Draft (Bronze — review before sending)');
+    expect(rendered.html).toContain('Author Improvements Detected (1)');
+    expect(rendered.html).toContain('ehariri/optimal-matrix-completion');
+    expect(rendered.html).toContain('Static Silver → Verified Gold, -3 warnings');
+    expect(rendered.text).toContain('=== Author Improvements Detected (1) ===');
+    expect(rendered.subject).toContain('1 Author Improvement');
     expect(rendered.html).toContain('No author draft generated — clean-room GitHub Actions runner failed or timed out');
+    expect(OUTREACH_DRAFT_POLICY_NOTE).toContain('Pilot Drafts for Static Bronze');
     expect(
       explainNoDraftReason(makeEntry({ dynamic_status: 'axiom_failed', checked_theorems: 0 })),
     ).toContain('audited 0 theorems');

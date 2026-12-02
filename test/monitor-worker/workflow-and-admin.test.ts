@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildDynamicCacheKey, type DynamicAttestationV2 } from '../../src/core';
 import type { WorkerKvStore } from '../../cloudflare-worker/src/verify';
 import {
+  computeImpactDelta,
   handleMonitorRequest,
   handleMonitorScheduled,
   runDailyMonitorPipeline,
@@ -11,6 +12,8 @@ import type {
   MonitorD1Database,
   MonitorEmailPayload,
   MonitorR2Bucket,
+  OperatorTriageRow,
+  RepoImpactCheckRow,
   SnapshotV1,
 } from '../../monitor-worker/src/types';
 
@@ -41,13 +44,19 @@ const EMPTY_OAI_XML = `<OAI-PMH><error code="noRecordsMatch">none</error></OAI-P
 
 function makeInMemoryD1(): MonitorD1Database & {
   feedEntries: Map<string, FeedEntryRow>;
+  triageRows: Map<string, OperatorTriageRow>;
+  impactChecks: Map<string, RepoImpactCheckRow>;
   runsCount: number;
 } {
   const feedEntries = new Map<string, FeedEntryRow>();
+  const triageRows = new Map<string, OperatorTriageRow>();
+  const impactChecks = new Map<string, RepoImpactCheckRow>();
   const state = { runsCount: 0 };
 
   return {
     feedEntries,
+    triageRows,
+    impactChecks,
     get runsCount() {
       return state.runsCount;
     },
@@ -66,6 +75,14 @@ function makeInMemoryD1(): MonitorD1Database & {
           return null;
         },
         async all<T>() {
+          if (sql.includes('FROM repo_impact_checks')) {
+            let rows = Array.from(impactChecks.values());
+            if (sql.includes('WHERE improved = 1')) {
+              rows = rows.filter((r) => r.improved === 1);
+            }
+            const limit = Number(args[0] ?? 50);
+            return { results: rows.slice(0, limit) as T[] };
+          }
           if (sql.includes("WHERE dynamic_status = 'queued'")) {
             return {
               results: Array.from(feedEntries.values()).filter((e) => e.dynamic_status === 'queued') as T[],
@@ -139,9 +156,49 @@ function makeInMemoryD1(): MonitorD1Database & {
                 role_4way: args[28] as FeedEntryRow['role_4way'],
                 role_confidence: (args[29] as number | null) ?? null,
                 role_model: (args[30] as string | null) ?? null,
-                visibility: 'public',
+                visibility: (args[31] as 'public' | 'hidden') ?? 'public',
               });
             }
+          } else if (sql.includes('INSERT OR IGNORE INTO operator_triage')) {
+            const id = String(args[0]);
+            if (!triageRows.has(id)) {
+              triageRows.set(id, {
+                entry_id: id,
+                first_digest_run_id: (args[1] as string | null) ?? null,
+                digest_emailed_at: (args[2] as string | null) ?? null,
+                attribution_score: Number(args[3]),
+                attribution_signals: String(args[4]),
+                draft_outreach_kind: (args[5] as OperatorTriageRow['draft_outreach_kind']) ?? null,
+                draft_email_subject: (args[6] as string | null) ?? null,
+                draft_email_body: (args[7] as string | null) ?? null,
+                operator_status: (args[8] as OperatorTriageRow['operator_status']) ?? 'pending',
+                debug_notes: (args[9] as string | null) ?? null,
+              });
+            }
+          } else if (sql.includes('INSERT INTO repo_impact_checks')) {
+            const id = String(args[0]);
+            const existing = impactChecks.get(id);
+            impactChecks.set(id, {
+              entry_id: id,
+              repo_owner: String(args[1]),
+              repo_name: String(args[2]),
+              subdir: String(args[3]),
+              baseline_commit_sha: String(args[4]),
+              baseline_static_tier: String(args[5]),
+              baseline_dynamic_status: args[6] as FeedEntryRow['dynamic_status'],
+              baseline_blocker_count: Number(args[7]),
+              baseline_warning_count: Number(args[8]),
+              latest_commit_sha: String(args[9]),
+              latest_static_tier: String(args[10]),
+              latest_dynamic_status: args[11] as FeedEntryRow['dynamic_status'],
+              latest_blocker_count: Number(args[12]),
+              latest_warning_count: Number(args[13]),
+              commits_changed: Number(args[14]),
+              improved: Number(args[15]),
+              improvement_summary: (args[16] as string | null) ?? null,
+              last_checked_at: String(args[17]),
+              first_improved_at: existing?.first_improved_at ?? ((args[18] as string | null) ?? null),
+            });
           } else if (sql.includes('UPDATE feed_entries') && sql.includes('SET dynamic_status = ?')) {
             const id = String(args[5]);
             const row = feedEntries.get(id);
@@ -151,6 +208,14 @@ function makeInMemoryD1(): MonitorD1Database & {
               row.checked_theorems = (args[2] as number | null) ?? null;
               row.axiom_clean = (args[3] as number | null) ?? null;
               row.attestation_url = (args[4] as string | null) ?? null;
+            }
+          } else if (sql.includes('UPDATE feed_entries') && sql.includes('SET role_4way = ?')) {
+            const id = String(args[3]);
+            const row = feedEntries.get(id);
+            if (row) {
+              row.role_4way = args[0] as FeedEntryRow['role_4way'];
+              row.role_confidence = (args[1] as number | null) ?? null;
+              row.role_model = (args[2] as string | null) ?? null;
             }
           }
           return { success: true };
@@ -459,5 +524,329 @@ describe('P1-M6: end-to-end daily monitor pipeline, Workflow & admin routes', ()
     expect(feedJson.entries[0]).not.toHaveProperty('attribution_score');
     expect(feedJson.entries[0]).not.toHaveProperty('debug_notes');
     expect(JSON.stringify(feedJson)).not.toContain('Hidden Entry Must Not Leak');
+  });
+
+  it('T17: idempotently seeds historical Verified Gold repos from legacy 2.0.0 VERIFY_CACHE KV without re-emailing', async () => {
+    const db = makeInMemoryD1();
+    const r2Map = new Map<string, string>();
+    const r2: MonitorR2Bucket = {
+      async get(key) {
+        const raw = r2Map.get(key);
+        if (!raw) return null;
+        return { text: async () => raw, json: async <T>() => JSON.parse(raw) as T };
+      },
+      async put(key, val) {
+        r2Map.set(key, typeof val === 'string' ? val : '');
+      },
+    };
+    const kvStore = new Map<string, string>();
+    const kv: WorkerKvStore = {
+      async get(key) {
+        return kvStore.get(key) ?? null;
+      },
+      async put(key, val) {
+        kvStore.set(key, val);
+      },
+    };
+
+    const seedSha = '94cc56f0efcfa8c83605123613f70c916dc3dd75';
+    const legacyKey = buildDynamicCacheKey(
+      'electronjoe',
+      'lifo-backpressure-lean',
+      seedSha,
+      '',
+      '2.0.0',
+    );
+    await kv.put(
+      `result:${legacyKey}`,
+      JSON.stringify({
+        status: 'cached',
+        cachedAt: '2026-11-29T04:54:11Z',
+        attestation: {
+          source: 'worker-verified-cache',
+          schemaVersion: 'cleansheet-dynamic.v2',
+          verifierVersion: '2.0.0',
+          commitSha: seedSha,
+          buildStatus: 'pass',
+          buildPassed: true,
+          axiomClean: true,
+          checkedTheorems: 122,
+          unexpectedAxioms: [],
+          executedAt: '2026-11-29T04:54:08Z',
+          runnerEnvironment: 'github-hosted',
+          verifiedWorkflowRef: 'ANRGUSC/cLEANsheet/.github/workflows/verify.yml@refs/heads/main',
+          checkRunUrl: 'https://github.com/ANRGUSC/cLEANsheet/actions/runs/46226359760',
+        } satisfies DynamicAttestationV2,
+      }),
+    );
+
+    const rawFiles: Record<string, string> = {
+      'README.md':
+        '# LIFO Backpressure\n| Paper | Lean |\n| :--- | :--- |\n| Thm 1 | `stable` |\nScope: theorems 1-4. AI assistance disclosed.\n',
+      LICENSE: 'MIT\n',
+      'lean-toolchain': 'leanprover/lean4:v4.33.1\n',
+      'lakefile.toml': 'name = "lifo"\ndefaultTargets = ["Lifo"]\n[[lean_lib]]\nname = "Lifo"\n',
+      'lake-manifest.json': JSON.stringify({
+        packages: [{ type: 'git', name: 'mathlib', rev: DEP_SHA }],
+      }),
+      'Lifo.lean': [
+        'theorem stable : True := trivial',
+        'example : ∃ x : Nat, x = 0 := ⟨0, rfl⟩',
+        '#print axioms stable',
+      ].join('\n'),
+      '.github/workflows/ci.yml': 'steps:\n  - run: lake build\n',
+    };
+
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url === 'https://api.github.com/repos/electronjoe/lifo-backpressure-lean') {
+        return new Response(
+          JSON.stringify({
+            owner: { login: 'electronjoe' },
+            name: 'lifo-backpressure-lean',
+            default_branch: 'main',
+            description: 'LIFO-Backpressure Lean 4 formalization',
+            created_at: '2026-11-25T21:51:08Z',
+            pushed_at: '2026-11-29T22:22:10Z',
+            private: false,
+            fork: false,
+            license: { spdx_id: 'MIT' },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes(`/git/trees/${seedSha}`)) {
+        return new Response(
+          JSON.stringify({
+            tree: Object.entries(rawFiles).map(([p, content]) => ({
+              path: p,
+              type: 'blob',
+              size: content.length,
+            })),
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith(`https://raw.githubusercontent.com/electronjoe/lifo-backpressure-lean/${seedSha}/`)) {
+        const rel = decodeURIComponent(
+          url.slice(`https://raw.githubusercontent.com/electronjoe/lifo-backpressure-lean/${seedSha}/`.length),
+        );
+        return rel in rawFiles ? new Response(rawFiles[rel], { status: 200 }) : new Response('404', { status: 404 });
+      }
+      return new Response(`Unexpected URL: ${url}`, { status: 500 });
+    };
+
+    const env = {
+      ADMIN_TOKEN: 'seed-secret',
+      MONITOR_DB: db,
+      SNAPSHOT_BUCKET: r2,
+      VERIFY_CACHE: kv,
+    };
+    const payload = {
+      entries: [
+        {
+          owner: 'electronjoe',
+          repo: 'lifo-backpressure-lean',
+          commitSha: seedSha,
+          subdir: '',
+          arxivId: '1008.4895',
+          arxivVersion: 2,
+          title: 'LIFO-Backpressure Achieves Near-Optimal Utility-Delay Tradeoff',
+          authors: ['Longbo Huang', 'Scott Moeller', 'Michael J. Neely', 'Bhaskar Krishnamachari'],
+          primaryCategory: 'cs.NI',
+          categories: ['cs.NI'],
+          role4way: 'eng_algorithmic_proof',
+        },
+      ],
+    };
+
+    const res1 = await handleMonitorRequest(
+      new Request('https://monitor.example.com/admin/seed', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer seed-secret', 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }),
+      env,
+      { fetchImpl: fakeFetch, now: () => new Date('2026-12-02T01:00:00Z') },
+    );
+    expect(res1.status).toBe(200);
+    const json1 = (await res1.json()) as {
+      seededCount: number;
+      results: Array<{ status: string; dynamicStatus: string; checkedTheorems: number }>;
+    };
+    expect(json1.seededCount).toBe(1);
+    expect(json1.results[0]?.status).toBe('seeded');
+    expect(json1.results[0]?.dynamicStatus).toBe('verified_gold');
+    expect(json1.results[0]?.checkedTheorems).toBe(122);
+
+    // Seeded entry has digest_emailed_at populated so it will never be re-emailed
+    const triage = Array.from(db.triageRows.values())[0];
+    expect(triage?.digest_emailed_at).toBe('2026-12-02T01:00:00Z');
+    expect(triage?.operator_status).toBe('sent');
+
+    // Second identical seed call is idempotent (skipped_existing)
+    const res2 = await handleMonitorRequest(
+      new Request('https://monitor.example.com/admin/seed', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer seed-secret', 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }),
+      env,
+      { fetchImpl: fakeFetch, now: () => new Date('2026-12-02T01:05:00Z') },
+    );
+    const json2 = (await res2.json()) as { skippedCount: number; seededCount: number };
+    expect(json2.seededCount).toBe(0);
+    expect(json2.skippedCount).toBe(1);
+
+    // Immediately visible in GET /feed.json?status=verified_gold
+    const feedRes = await handleMonitorRequest(
+      new Request('https://monitor.example.com/feed.json?status=verified_gold'),
+      env,
+    );
+    const feedJson = (await feedRes.json()) as { count: number; entries: Array<{ repoName: string; checkedTheorems: number }> };
+    expect(feedJson.count).toBe(1);
+    expect(feedJson.entries[0]?.repoName).toBe('lifo-backpressure-lean');
+    expect(feedJson.entries[0]?.checkedTheorems).toBe(122);
+  });
+
+  it('T18: computes impact deltas and tracks author improvements via POST /admin/check-impact & GET /admin/impact', async () => {
+    expect(
+      computeImpactDelta(
+        { staticTier: 'Bronze', dynamicStatus: 'skipped_pregate', blockers: 4, warnings: 3 },
+        { staticTier: 'Silver', dynamicStatus: 'skipped_pregate', blockers: 0, warnings: 2 },
+      ),
+    ).toEqual({ improved: true, summary: 'Bronze → Silver, -4 blockers, -1 warning' });
+
+    expect(
+      computeImpactDelta(
+        { staticTier: 'Silver', dynamicStatus: 'build_passed_static_silver', blockers: 0, warnings: 2 },
+        { staticTier: 'Gold', dynamicStatus: 'verified_gold', blockers: 0, warnings: 0 },
+      ),
+    ).toEqual({ improved: true, summary: 'Static Silver → Verified Gold, -2 warnings' });
+
+    expect(
+      computeImpactDelta(
+        { staticTier: 'Silver', dynamicStatus: 'skipped_pregate', blockers: 0, warnings: 2 },
+        { staticTier: 'Silver', dynamicStatus: 'skipped_pregate', blockers: 0, warnings: 2 },
+      ),
+    ).toEqual({ improved: false, summary: null });
+
+    const db = makeInMemoryD1();
+    const oldSha = '1'.repeat(40);
+    const newSha = '2'.repeat(40);
+    const entryId = 'abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890';
+    db.feedEntries.set(entryId, {
+      id: entryId,
+      arxiv_id: '2611.39596',
+      arxiv_version: 1,
+      is_retroactive_addition: 0,
+      submitted_at: '2026-11-30T10:00:00Z',
+      updated_at: '2026-11-30T10:00:00Z',
+      discovered_at: '2026-12-01T03:05:00Z',
+      primary_category: 'cs.IT',
+      categories_json: JSON.stringify(['cs.IT']),
+      title: 'Author Improvement Demo',
+      authors_json: JSON.stringify(['Jane Doe']),
+      repo_owner: 'jane-lab',
+      repo_name: 'demo-lean',
+      commit_sha: oldSha,
+      subdir: '',
+      lean_toolchain: 'leanprover/lean4:v4.20.0',
+      owned_loc: 500,
+      owned_lean_files: 2,
+      paradigm: 'P1',
+      static_tier: 'Bronze',
+      static_summary_json: JSON.stringify({
+        categories: [
+          { id: 1, status: 'Fail', findingCount: 2 },
+          { id: 3, status: 'Warn', findingCount: 1 },
+        ],
+      }),
+      dynamic_status: 'skipped_pregate',
+      dynamic_verifier_version: null,
+      checked_theorems: null,
+      axiom_clean: null,
+      attestation_url: null,
+      permalink_url: `https://anrgusc.github.io/cLEANsheet/?repo=jane-lab%2Fdemo-lean&ref=${oldSha}`,
+      snapshot_r2_key: 'snapshots/2611.39596/v1/key.v1.json',
+      role_4way: 'eng_algorithmic_proof',
+      role_confidence: 0.9,
+      role_model: 'gemini-flash-latest',
+      visibility: 'public',
+    });
+
+    const improvedFiles: Record<string, string> = {
+      'README.md': '# Demo\n| Paper | Lean |\n| :--- | :--- |\n| Thm 1 | `ok` |\nScope noted. AI disclosed.\n',
+      LICENSE: 'MIT\n',
+      'lean-toolchain': 'leanprover/lean4:v4.20.0\n',
+      'lakefile.toml': 'name = "demo"\ndefaultTargets = ["Demo"]\n[[lean_lib]]\nname = "Demo"\n',
+      'lake-manifest.json': JSON.stringify({ packages: [{ type: 'git', name: 'mathlib', rev: DEP_SHA }] }),
+      'Demo.lean': 'theorem ok : True := trivial\nexample : ∃ x : Nat, x = 0 := ⟨0, rfl⟩\n#print axioms ok\n',
+      '.github/workflows/ci.yml': 'steps:\n  - run: lake build\n',
+    };
+
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url === 'https://api.github.com/repos/jane-lab/demo-lean') {
+        return new Response(
+          JSON.stringify({ default_branch: 'main', private: false, license: { spdx_id: 'MIT' } }),
+          { status: 200 },
+        );
+      }
+      if (url === 'https://api.github.com/repos/jane-lab/demo-lean/commits/main') {
+        return new Response(JSON.stringify({ sha: newSha }), { status: 200 });
+      }
+      if (url.includes(`/git/trees/${newSha}`)) {
+        return new Response(
+          JSON.stringify({
+            tree: Object.entries(improvedFiles).map(([p, c]) => ({ path: p, type: 'blob', size: c.length })),
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith(`https://raw.githubusercontent.com/jane-lab/demo-lean/${newSha}/`)) {
+        const rel = decodeURIComponent(
+          url.slice(`https://raw.githubusercontent.com/jane-lab/demo-lean/${newSha}/`.length),
+        );
+        return rel in improvedFiles
+          ? new Response(improvedFiles[rel], { status: 200 })
+          : new Response('404', { status: 404 });
+      }
+      return new Response(`Unexpected URL: ${url}`, { status: 500 });
+    };
+
+    const env = { ADMIN_TOKEN: 'impact-secret', MONITOR_DB: db };
+    const checkRes = await handleMonitorRequest(
+      new Request('https://monitor.example.com/admin/check-impact', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer impact-secret', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ limit: 10 }),
+      }),
+      env,
+      { fetchImpl: fakeFetch, now: () => new Date('2026-12-04T03:00:00Z') },
+    );
+    expect(checkRes.status).toBe(200);
+    const checkJson = (await checkRes.json()) as {
+      checked: number;
+      commitsChanged: number;
+      improvedCount: number;
+      results: RepoImpactCheckRow[];
+    };
+    expect(checkJson.checked).toBe(1);
+    expect(checkJson.commitsChanged).toBe(1);
+    expect(checkJson.improvedCount).toBe(1);
+    expect(checkJson.results[0]?.latest_static_tier).toBe('Gold');
+    expect(checkJson.results[0]?.improvement_summary).toContain('Bronze → Gold');
+
+    const getRes = await handleMonitorRequest(
+      new Request('https://monitor.example.com/admin/impact?onlyImproved=true', {
+        headers: { Authorization: 'Bearer impact-secret' },
+      }),
+      env,
+    );
+    expect(getRes.status).toBe(200);
+    const getJson = (await getRes.json()) as { improvedCount: number; checks: RepoImpactCheckRow[] };
+    expect(getJson.improvedCount).toBe(1);
+    expect(getJson.checks[0]?.latest_commit_sha).toBe(newSha);
   });
 });

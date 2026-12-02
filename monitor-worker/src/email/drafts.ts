@@ -38,53 +38,6 @@ export function buildShortScorecardUrl(
   return entry.permalink_url;
 }
 
-function extractStaticWarningSummaries(
-  entry: FeedEntryRow,
-  staticReport?: ScorecardReportV1 | null,
-): string[] {
-  const warnings: string[] = [];
-  if (staticReport) {
-    for (const cat of staticReport.categories) {
-      for (const finding of cat.findings) {
-        if (finding.severity === 'warn' || finding.severity === 'fail') {
-          const label = `Category ${cat.id} (${cat.title}): ${finding.message}`;
-          if (!warnings.includes(label)) {
-            warnings.push(label);
-          }
-        }
-      }
-    }
-    return warnings.slice(0, 4);
-  }
-
-  try {
-    const parsed = JSON.parse(entry.static_summary_json) as {
-      topFindings?: Array<{ categoryId: number; severity: string; title: string }>;
-      categories?: Array<{ id: number; title?: string; status: string; findingCount: number }>;
-    };
-    if (parsed.topFindings && parsed.topFindings.length > 0) {
-      for (const f of parsed.topFindings) {
-        if (f.severity === 'warn' || f.severity === 'fail') {
-          warnings.push(`Category ${f.categoryId}: ${f.title}`);
-        }
-      }
-      return warnings.slice(0, 4);
-    }
-    if (parsed.categories) {
-      for (const c of parsed.categories) {
-        if (c.status === 'Warn' || c.status === 'Fail') {
-          warnings.push(
-            `Category ${c.id} (${c.title ?? `Category ${c.id}`}): ${c.findingCount} warning${c.findingCount === 1 ? '' : 's'}`,
-          );
-        }
-      }
-    }
-  } catch {
-    // Ignore malformed static_summary_json
-  }
-  return warnings.slice(0, 4);
-}
-
 function buildAuthorGreeting(authorsJson: string): string {
   try {
     const parsed = JSON.parse(authorsJson) as unknown;
@@ -112,29 +65,23 @@ const GOOD_EXAMPLES_URL = 'https://anrgusc.github.io/cLEANsheet/?view=examples';
 const APPRECIATION_OPENING =
   'We appreciate that you are on the leading edge of Lean theorem proving in our domains — and very much appreciate what you are accomplishing.';
 
-function formatStaticWarningsNote(warnings: readonly string[]): string[] {
-  if (warnings.length === 0) {
-    return [
-      `Full audit details, file:line references, and any informational notes are available at the scorecard link below.`,
-    ];
-  }
-  const bulletLines = warnings.map((w) => `- ${w}`);
-  return [
-    `A few optional static hygiene warning${warnings.length === 1 ? '' : 's'} worth reviewing at the scorecard link:`,
-    ...bulletLines,
-    `(Additional findings, file:line references, and recommended fixes may also appear on the full scorecard.)`,
-  ];
-}
+const SIGNATURE_LINES = [
+  'Best regards,',
+  'Scott Moeller',
+  'Autonomous Networks Research Group (ANRG), USC',
+  'https://anrgusc.github.io/cLEANsheet/',
+];
 
 /**
- * Generates an operator-reviewable, positive-first draft outreach suggestion.
+ * Generates concise (3-4 paragraph), operator-reviewable, positive-first draft outreach suggestions.
+ * Scorecard link is placed up front in paragraph 2 alongside the verdict (no inline warning bullet walls).
  * Never auto-sent in Phase 1; never claims Verified Gold on non-Gold static repos or 0-theorem runs;
- * Bronze or unclear failures always route to `review_manually`.
+ * Static Bronze repos generate an optional learning-oriented pilot draft (`pilot_bronze_feedback`).
  */
 export function buildOutreachDraft(
   entry: FeedEntryRow,
   dynamicAttestation?: DynamicAttestationV2 | null,
-  staticReport?: ScorecardReportV1 | null,
+  _staticReport?: ScorecardReportV1 | null,
   options?: BuildOutreachDraftOptions,
 ): OutreachDraft {
   const repoLabel = `${entry.repo_owner}/${entry.repo_name}${entry.subdir ? ` (${entry.subdir})` : ''}`;
@@ -145,8 +92,8 @@ export function buildOutreachDraft(
 
   const greeting = buildAuthorGreeting(entry.authors_json);
   const thmCount = entry.checked_theorems ?? dynamicAttestation?.checkedTheorems ?? 0;
-  const staticWarnings = extractStaticWarningSummaries(entry, staticReport);
   const scorecardUrl = buildShortScorecardUrl(entry, options?.shortLinkBaseUrl);
+  const shortSha = entry.commit_sha.slice(0, 7);
 
   if (
     entry.dynamic_status === 'verified_gold' &&
@@ -158,23 +105,13 @@ export function buildOutreachDraft(
     const body = [
       greeting,
       ``,
-      APPRECIATION_OPENING,
+      `${APPRECIATION_OPENING} I saw your new arXiv preprint "${entry.title}" (arXiv:${entry.arxiv_id}) and ran ${repoLabel} (@ ${shortSha}) through cLEANsheet, an open-source static + clean-room Lean 4 verifier we maintain at USC's Autonomous Networks Research Group (ANRG).`,
       ``,
-      `I saw your new arXiv preprint "${entry.title}" (arXiv:${entry.arxiv_id}) and ran its Lean 4 repository (${repoLabel} @ ${entry.commit_sha.slice(0, 7)}) through cLEANsheet, an open-source static + clean-room Lean 4 artifact verifier we maintain at USC's Autonomous Networks Research Group (ANRG).`,
+      `Great news: your repository compiled cleanly in an offline --network=none Lean 4 container and earned cLEANsheet Verified Gold${thmPhrase} — here is your permanent cryptographically attested cLEANsheet scorecard (${scorecardUrl}) with full findings, fix templates, and a 1-click AI fix prompt if helpful for your README or artifact evaluation.`,
       ``,
-      `Great news: your repository compiled cleanly in an offline --network=none Lean 4 container and earned cLEANsheet Verified Gold${thmPhrase}.`,
+      `Your repository is also highlighted on our chronological Good Examples to Follow showcase (${GOOD_EXAMPLES_URL}). If you later push updates, you can click "Re-run on Latest Commit" directly on the scorecard page anytime to audit the latest version.`,
       ``,
-      ...formatStaticWarningsNote(staticWarnings),
-      ``,
-      `If it is useful for your README or artifact evaluation, here is your permanent cryptographically attested scorecard link:`,
-      scorecardUrl,
-      ``,
-      `Your repository is also highlighted on our chronological Good Examples to Follow showcase (${GOOD_EXAMPLES_URL}) alongside other Verified Gold Lean 4 artifacts. If you later push updates to the repository, you can click "Re-run on Latest Commit" directly on the scorecard page at any time to audit the latest version.`,
-      ``,
-      `Best regards,`,
-      `Scott Moeller`,
-      `Autonomous Networks Research Group (ANRG), USC`,
-      `https://anrgusc.github.io/cLEANsheet/`,
+      ...SIGNATURE_LINES,
     ].join('\n');
 
     return {
@@ -195,27 +132,13 @@ export function buildOutreachDraft(
     const body = [
       greeting,
       ``,
-      APPRECIATION_OPENING,
+      `${APPRECIATION_OPENING} I saw your new arXiv preprint "${entry.title}" (arXiv:${entry.arxiv_id}) and ran ${repoLabel} (@ ${shortSha}) through cLEANsheet, an open-source static + clean-room Lean 4 verifier we maintain at USC's Autonomous Networks Research Group (ANRG).`,
       ``,
-      `I saw your new arXiv preprint "${entry.title}" (arXiv:${entry.arxiv_id}) and ran its Lean 4 repository (${repoLabel} @ ${entry.commit_sha.slice(0, 7)}) through cLEANsheet, an open-source static + clean-room Lean 4 artifact verifier we maintain at USC's Autonomous Networks Research Group (ANRG).`,
+      `Great news on the clean-room build: your repository compiled cleanly offline with ${thmCount.toLocaleString()} audited theorem${thmCount === 1 ? '' : 's'} using standard Lean axioms only. Here is your permanent cLEANsheet scorecard (${scorecardUrl}) — it currently sits at cLEANsheet Static Silver due to a few optional static hygiene notes, and includes full findings, fix templates, and a 1-click AI fix prompt.`,
       ``,
-      `Great news on the clean-room build: your repository compiled cleanly in an offline --network=none Lean 4 container with ${thmCount.toLocaleString()} audited theorem${thmCount === 1 ? '' : 's'} using standard Lean axioms only.`,
+      `You can also browse our chronological Good Examples to Follow showcase (${GOOD_EXAMPLES_URL}) for reference Lean 4 repos — once your repo reaches Verified Gold, it can appear there too. If you push updates, click "Re-run on Latest Commit" on the scorecard page anytime to generate a fresh scorecard.`,
       ``,
-      `The scorecard currently sits at cLEANsheet Static Silver (rather than Verified Gold) due to a few static hygiene warnings that may be helpful to review:`,
-      ...(staticWarnings.length > 0
-        ? staticWarnings.map((w) => `- ${w}`)
-        : ['- Review the Category 2–6 static hygiene warnings listed on the scorecard.']),
-      `(Full findings, file:line references, and recommended fixes are available at the scorecard link below.)`,
-      ``,
-      `If it is helpful for your README or artifact evaluation, here is your permanent scorecard link:`,
-      scorecardUrl,
-      ``,
-      `You can also browse our chronological Good Examples to Follow showcase (${GOOD_EXAMPLES_URL}) for reference Lean 4 repos (CI workflows, README theorem tables, and Lake configs) — once your repo reaches Verified Gold, it can appear there too. If you push updates to address any of these notes, you can click "Re-run on Latest Commit" right on the scorecard page to generate a fresh scorecard for your latest version.`,
-      ``,
-      `Best regards,`,
-      `Scott Moeller`,
-      `Autonomous Networks Research Group (ANRG), USC`,
-      `https://anrgusc.github.io/cLEANsheet/`,
+      ...SIGNATURE_LINES,
     ].join('\n');
 
     return {
@@ -234,25 +157,39 @@ export function buildOutreachDraft(
     const body = [
       greeting,
       ``,
-      APPRECIATION_OPENING,
+      `${APPRECIATION_OPENING} I saw your new arXiv preprint "${entry.title}" (arXiv:${entry.arxiv_id}) and ran ${repoLabel} (@ ${shortSha}) through cLEANsheet, an open-source static + clean-room Lean 4 verifier we maintain at USC's Autonomous Networks Research Group (ANRG).`,
       ``,
-      `I saw your new arXiv preprint "${entry.title}" (arXiv:${entry.arxiv_id}) and tried compiling ${repoLabel} (@ ${entry.commit_sha.slice(0, 7)}) in a clean-room offline Lean 4 container using cLEANsheet (USC ANRG).`,
+      `Your static proof hygiene has zero blocking soundness issues and your libraries compiled in fallback mode — the only small snag was that bare \`lake build\` had no default target (adding \`@[default_target]\` or \`defaultTargets = [...]\` fixes it). Here is your permanent cLEANsheet scorecard (${scorecardUrl}) with full findings, fix templates, and a 1-click AI fix prompt.`,
       ``,
-      `Your static proof hygiene has zero blocking soundness bypasses, and your declared libraries compiled in fallback mode — the main small snag was that bare \`lake build\` produced no default target. Adding \`@[default_target]\` (or \`defaultTargets = [...]\` in lakefile.toml) makes it reproduce out of the box for reviewers:`,
-      scorecardUrl,
+      `You can also browse our chronological Good Examples to Follow showcase (${GOOD_EXAMPLES_URL}) for reference Lean 4 repos — once your repo reaches Verified Gold, it can appear there too. Once you push an update, click "Re-run on Latest Commit" on the scorecard page to re-audit your latest version.`,
       ``,
-      ...formatStaticWarningsNote(staticWarnings),
-      ``,
-      `You can also browse our chronological Good Examples to Follow showcase (${GOOD_EXAMPLES_URL}) for reference Lean 4 repos (CI workflows, README theorem tables, and Lake configs) — once your repo reaches Verified Gold, it can appear there too. Once you push an update, you can click "Re-run on Latest Commit" on the scorecard page to re-audit your latest version.`,
-      ``,
-      `Best regards,`,
-      `Scott Moeller`,
-      `Autonomous Networks Research Group (ANRG), USC`,
-      `https://anrgusc.github.io/cLEANsheet/`,
+      ...SIGNATURE_LINES,
     ].join('\n');
 
     return {
       kind: 'surgical_packaging_tip',
+      subject,
+      body,
+    };
+  }
+
+  // Optional humble, learning-oriented pilot draft for Static Bronze repos (operator reviews before sending)
+  if (entry.static_tier === 'Bronze') {
+    const subject = `Feedback check on Lean 4 audit for arXiv:${entry.arxiv_id} (${repoLabel})`;
+    const body = [
+      greeting,
+      ``,
+      `${APPRECIATION_OPENING} I saw your new arXiv preprint "${entry.title}" (arXiv:${entry.arxiv_id}) and ran ${repoLabel} (@ ${shortSha}) through cLEANsheet, an open-source Lean 4 artifact verifier we are developing at USC's Autonomous Networks Research Group (ANRG).`,
+      ``,
+      `Our automated static scan currently graded the repository cLEANsheet Static Bronze — here is your permanent cLEANsheet scorecard (${scorecardUrl}) with the flagged findings, fix templates, and a 1-click AI fix prompt.`,
+      ``,
+      `Because we are still refining cLEANsheet across diverse Lean 4 repository layouts, we would love to learn from you: are these findings helpful, or did we miss part of your proof structure or layout? If anything looks like a false positive, please click "Report false positive" on any finding (or reply here), and if you push updates you can click "Re-run on Latest Commit" on the scorecard page anytime.`,
+      ``,
+      ...SIGNATURE_LINES,
+    ].join('\n');
+
+    return {
+      kind: 'pilot_bronze_feedback',
       subject,
       body,
     };

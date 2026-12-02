@@ -53,8 +53,31 @@ export type DraftOutreachKind =
   | 'celebrate_verified_gold'
   | 'celebrate_build_passed_silver'
   | 'surgical_packaging_tip'
+  | 'pilot_bronze_feedback'
   | 'review_manually'
   | 'skip';
+
+export interface RepoImpactCheckRow {
+  entry_id: string;
+  repo_owner: string;
+  repo_name: string;
+  subdir: string;
+  baseline_commit_sha: string;
+  baseline_static_tier: string;
+  baseline_dynamic_status: DynamicMonitorStatus;
+  baseline_blocker_count: number;
+  baseline_warning_count: number;
+  latest_commit_sha: string;
+  latest_static_tier: string;
+  latest_dynamic_status: DynamicMonitorStatus;
+  latest_blocker_count: number;
+  latest_warning_count: number;
+  commits_changed: number;
+  improved: number;
+  improvement_summary: string | null;
+  last_checked_at: string;
+  first_improved_at: string | null;
+}
 
 export interface MonitorD1PreparedStatement {
   bind(...values: unknown[]): MonitorD1PreparedStatement;
