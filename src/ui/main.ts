@@ -1450,6 +1450,18 @@ function renderFooter(): HTMLElement {
       h(
         'a',
         {
+          href: TOOL_META.proofAtlasRepoUrl,
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          title:
+            'Proof Atlas: companion agent skill for statement-locked Lean 4 formalization, interactive Folio readers, and human statement-correspondence review',
+        },
+        'Companion Tool: Proof Atlas ↗',
+      ),
+      ' · ',
+      h(
+        'a',
+        {
           id: 'footer-cite-link',
           href: '#cite',
           onClick: (e) => {

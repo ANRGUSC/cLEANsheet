@@ -5,10 +5,12 @@ type: software
 authors:
   - family-names: Moeller
     given-names: Scott
-    affiliation: "Autonomous Networks Research Group (ANRG), University of Southern California"
+    affiliation: "Independent Researcher"
+    region: "Rhode Island"
+    country: "US"
   - family-names: Krishnamachari
     given-names: Bhaskar
-    affiliation: "Autonomous Networks Research Group (ANRG), University of Southern California"
+    affiliation: "Autonomous Networks Research Group (ANRG), Ming Hsieh Department of Electrical and Computer Engineering, Viterbi School of Engineering, University of Southern California"
 repository-code: "https://github.com/ANRGUSC/cLEANsheet"
 url: "https://anrgusc.github.io/cLEANsheet/"
 license: BSD-3-Clause
@@ -19,10 +21,12 @@ preferred-citation:
   authors:
     - family-names: Moeller
       given-names: Scott
-      affiliation: "Autonomous Networks Research Group (ANRG), University of Southern California"
+      affiliation: "Independent Researcher"
+      region: "Rhode Island"
+      country: "US"
     - family-names: Krishnamachari
       given-names: Bhaskar
-      affiliation: "Autonomous Networks Research Group (ANRG), University of Southern California"
+      affiliation: "Autonomous Networks Research Group (ANRG), Ming Hsieh Department of Electrical and Computer Engineering, Viterbi School of Engineering, University of Southern California"
   year: 2026
   url: "https://github.com/ANRGUSC/lean-engineering-study/releases/download/papers-latest/lean-adoption-2026.pdf"
-  notes: "Working paper, Autonomous Networks Research Group (ANRG), University of Southern California"
+  notes: "Working paper; replication archive at https://github.com/ANRGUSC/lean-engineering-study"

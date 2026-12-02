@@ -18,6 +18,8 @@ export const TOOL_META = {
   anrgUrl: 'https://anrg.usc.edu/',
   pagesUrl: 'https://anrgusc.github.io/cLEANsheet/',
   citeUrl: 'https://anrgusc.github.io/cLEANsheet/?cite=1',
+  proofAtlasRepoUrl: 'https://github.com/ANRGUSC/proof-atlas',
+  proofAtlasDemoUrl: 'https://anrgusc.github.io/markov-block-hierarchy-proof-atlas/',
   studyRepoUrl: 'https://github.com/ANRGUSC/lean-engineering-study',
   paperPdfUrl:
     'https://github.com/ANRGUSC/lean-engineering-study/releases/download/papers-latest/lean-adoption-2026.pdf',
@@ -33,7 +35,6 @@ export const CITATION_META = {
   shortTitle: 'Lean Adoption in Engineering Research',
   title:
     'Lean Adoption in Engineering Research: A Longitudinal Empirical Study of arXiv Preprints and Formal Proof Artifacts',
-  affiliation: 'Autonomous Networks Research Group (ANRG), University of Southern California',
   year: 2026,
   /** Direct CI-built rolling PDF release until arXiv posting is finalized. */
   paperPdfUrl: TOOL_META.paperPdfUrl,
@@ -41,7 +42,7 @@ export const CITATION_META = {
 } as const;
 
 export function formatPlainTextCitation(): string {
-  return `${CITATION_META.authors} (${CITATION_META.year}). "${CITATION_META.title}." Working paper, ${CITATION_META.affiliation}. ${CITATION_META.paperPdfUrl}`;
+  return `${CITATION_META.authors} (${CITATION_META.year}). "${CITATION_META.title}." Working paper. ${CITATION_META.paperPdfUrl}`;
 }
 
 export function formatBibtexCitation(): string {
@@ -50,7 +51,7 @@ export function formatBibtexCitation(): string {
     `  author       = {${CITATION_META.bibtexAuthors}},`,
     `  title        = {${CITATION_META.title}},`,
     `  year         = {${CITATION_META.year}},`,
-    `  howpublished = {Working paper, ${CITATION_META.affiliation}},`,
+    '  howpublished = {Working paper},',
     `  url          = {${CITATION_META.paperPdfUrl}}`,
     '}',
   ].join('\n');

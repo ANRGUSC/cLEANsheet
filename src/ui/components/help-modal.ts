@@ -61,6 +61,17 @@ export function buildGlossaryContent(): HTMLElement {
           },
           'Replication Repo ↗',
         ),
+        h(
+          'a',
+          {
+            className: 'btn btn-small btn-ghost',
+            href: TOOL_META.proofAtlasRepoUrl,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+            title: 'Companion skill for statement-locked formalization and Folio proof explorers',
+          },
+          'Proof Atlas ↗',
+        ),
       ),
     ),
     h(
@@ -209,7 +220,13 @@ export function buildLimitationsContent(): HTMLElement {
         'li',
         null,
         h('strong', null, 'Clean Kernel ≠ Semantic Fidelity (Layer A Boundary): '),
-        'Even a compiling, axiom-clean Gold repository can exhibit Type (i) autoformalization drift—proving a weakened theorem or silently strengthening hypotheses relative to manuscript prose (Moeller & Krishnamachari, 2026; Bastounis et al., 2026). cLEANsheet grades structural proxies (Mathlib anchoring, non-vacuity witnesses, P3/P4 blueprint or spec-lock adoption, and README correspondence tables), but human or blueprint-synchronized statement review remains indispensable.',
+        'Even a compiling, axiom-clean Gold repository can exhibit Type (i) autoformalization drift—proving a weakened theorem or silently strengthening hypotheses relative to manuscript prose (Moeller & Krishnamachari, 2026; Bastounis et al., 2026). cLEANsheet grades structural proxies (Mathlib anchoring, non-vacuity witnesses, P3/P4 blueprint or spec-lock adoption, and README correspondence tables), while human or blueprint-synchronized statement review remains indispensable—see our companion authoring & review workflow ',
+        h(
+          'a',
+          { href: TOOL_META.proofAtlasRepoUrl, target: '_blank', rel: 'noopener noreferrer' },
+          'Proof Atlas ↗',
+        ),
+        '.',
       ),
       h(
         'li',
