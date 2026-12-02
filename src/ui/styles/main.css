@@ -929,7 +929,7 @@ code,
   white-space: nowrap;
 }
 
-/* Action Plan ("What to Fix First") */
+/* Action Plan ("Recommended Fixes") */
 .section-head-row {
   display: flex;
   flex-wrap: wrap;

@@ -67,8 +67,10 @@ describe('UI components & XSS safety (happy-dom)', () => {
     latestBtn!.click();
     expect(onLatest).toHaveBeenCalledWith('main');
 
-    // Action plan renders P0 templates with copy buttons
+    // Action plan renders P0 templates with softened "Recommended Fixes" heading and copy buttons
     const planEl = renderActionPlan(report.remediation);
+    expect(planEl.textContent).toContain('Recommended Fixes');
+    expect(planEl.textContent).not.toContain('What to Fix First');
     expect(planEl.querySelectorAll('.action-item').length).toBeGreaterThanOrEqual(3);
     expect(planEl.textContent).toContain('lean-toolchain');
 

@@ -13,7 +13,7 @@ function isReport(input: ScorecardReportV1 | RemediationItem[]): input is Scorec
 }
 
 /**
- * Renders the priority-ordered "What to Fix First" remediation list.
+ * Renders the priority-ordered "Recommended Fixes" remediation list.
  * When given the full `ScorecardReportV1`, surfaces a compact `Copy AI Fix Prompt`
  * button in the header and a `Copy for AI` button on each item so authors can paste
  * exact file:line findings, snippets, and templates directly into an AI coding agent.
@@ -25,8 +25,8 @@ export function renderActionPlan(input: ScorecardReportV1 | RemediationItem[]): 
   if (items.length === 0) {
     return h(
       'section',
-      { className: 'card', ariaLabel: 'Path to a cLEANsheet' },
-      h('h2', null, 'What to Fix First'),
+      { className: 'card', ariaLabel: 'Recommended Fixes' },
+      h('h2', null, 'Recommended Fixes'),
       h(
         'p',
         { className: 'clean-note' },
@@ -59,14 +59,14 @@ export function renderActionPlan(input: ScorecardReportV1 | RemediationItem[]): 
 
   return h(
     'section',
-    { className: 'card action-card', ariaLabel: 'Path to a cLEANsheet' },
+    { className: 'card action-card', ariaLabel: 'Recommended Fixes' },
     h(
       'div',
       { className: 'section-head-row' },
       h(
         'div',
         { className: 'section-head-title-group' },
-        h('h2', null, 'What to Fix First'),
+        h('h2', null, 'Recommended Fixes'),
         h(
           'div',
           { className: 'section-head-badges' },
