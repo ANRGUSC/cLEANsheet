@@ -279,9 +279,14 @@ def run_lake_mode(args: argparse.Namespace, work_repo: Path, env: dict[str, str]
         return result
 
     declared_libs = _discover_declared_libs(proj_dir)
-    prefixes = args.module_prefixes or args.lake_targets or declared_libs
-    built_mods = _discover_built_modules(proj_dir, prefixes)
-    if not built_mods:
+    explicit_prefixes = args.module_prefixes or args.lake_targets
+    # When no explicit module_prefixes/lake_targets are passed, discover ALL .olean modules
+    # built inside the project's own .lake/build/lib/ directory (dependencies live under
+    # .lake/packages/<dep>/.lake/build/ and are never inside proj_dir/.lake/build/).
+    # This handles lean_lib targets whose explicit `roots` use names outside the library
+    # prefix (e.g. `lean_lib AIM272 where roots := #[`AIM272, `AIM272_Main, ...]`).
+    built_mods = _discover_built_modules(proj_dir, explicit_prefixes)
+    if not built_mods and explicit_prefixes:
         # Fallback: scan all built .olean modules in the project build dir
         built_mods = _discover_built_modules(proj_dir, [])
 
@@ -312,8 +317,8 @@ def run_lake_mode(args: argparse.Namespace, work_repo: Path, env: dict[str, str]
             )
             fb_clean_err = _strip_mirror_warnings(fb_err)
             fb_clean_out = _strip_mirror_warnings(fb_out)
-            fb_mods = _discover_built_modules(proj_dir, prefixes)
-            if not fb_mods:
+            fb_mods = _discover_built_modules(proj_dir, explicit_prefixes)
+            if not fb_mods and explicit_prefixes:
                 fb_mods = _discover_built_modules(proj_dir, [])
             fb_passed = (fb_rc == 0) and (not fb_timed_out) and (len(fb_mods) > 0)
             fb_entry: dict[str, Any] = {
@@ -343,12 +348,14 @@ def run_lake_mode(args: argparse.Namespace, work_repo: Path, env: dict[str, str]
     built_mods = _filter_p4_challenge_modules(built_mods)
 
     if built_mods:
-        effective_prefixes = (
-            [p for p in prefixes if p != "Challenge"] if any(m == "Solution" or m.endswith(".Solution") for m in built_mods)
-            else (prefixes if prefixes else sorted({m.split(".")[0] for m in built_mods}))
-        )
+        derived_prefixes = sorted({m.split(".")[0] for m in built_mods})
+        base_prefixes = list(explicit_prefixes) if explicit_prefixes else derived_prefixes
+        if any(m == "Solution" or m.endswith(".Solution") for m in built_mods):
+            effective_prefixes = [p for p in base_prefixes if p != "Challenge"]
+        else:
+            effective_prefixes = base_prefixes
         if not effective_prefixes:
-            effective_prefixes = sorted({m.split(".")[0] for m in built_mods})
+            effective_prefixes = derived_prefixes
         driver_src = _make_axiom_driver(built_mods, effective_prefixes)
         driver_path = proj_dir / "_CleanSheetAxiomAudit.lean"
         driver_path.write_text(driver_src, encoding="utf-8")

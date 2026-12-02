@@ -307,6 +307,50 @@ describe('v2 Dynamic Clean-Room Core (pre-gate, Sigstore provenance, attestation
     expect(buildDynamicBadgeEndpointJson(withNoDefault, noDefaultDyn).message).toBe(
       'Missing Default Target',
     );
+
+    // 5. Zero-theorem build (T2 regression): buildPassed=true & axiomClean=true with checkedTheorems=0 NEVER gets Verified Gold
+    const zeroThmDyn = makeSampleDynamicV2({
+      build: {
+        status: 'pass',
+        exitCode: 0,
+        passed: true,
+        wallTimeSec: 12.1,
+        builtModulesCount: 1,
+        declaredLibs: ['AIM272'],
+      },
+      axioms: {
+        clean: true,
+        targetModulesCount: 1,
+        checkedTheorems: 0,
+        standardAxiomsUsed: [],
+        nonstandardAxiomsDetected: [],
+        sorryAxDetected: false,
+        ofReduceBoolDetected: false,
+        trustCompilerDetected: false,
+        unexpectedAxioms: [],
+      },
+    });
+    const zeroThmAtt = parseDynamicReportV2(zeroThmDyn, 'worker-verified-cache');
+    expect(zeroThmAtt.checkedTheorems).toBe(0);
+    expect(zeroThmAtt.axiomClean).toBe(false);
+    expect(zeroThmAtt.axiomCheckError).toContain('0 theorems');
+    expect(zeroThmAtt.trustLevel).toBe('self-reported');
+    expect(isCryptographicallyVerifiedAttestation(zeroThmAtt, SHA_1)).toBe(false);
+
+    // Even a legacy cached attestation with axiomClean:true and checkedTheorems:0 is rejected by applyDynamicAttestation
+    const legacyZeroAtt = {
+      ...zeroThmAtt,
+      axiomClean: true,
+      axiomCheckError: undefined,
+      errorSummary: undefined,
+    };
+    expect(isCryptographicallyVerifiedAttestation(legacyZeroAtt, SHA_1)).toBe(false);
+    const withZeroThm = applyDynamicAttestation(staticGold, legacyZeroAtt);
+    expect(withZeroThm.summary.verificationScope).toBe('static');
+    expect(withZeroThm.summary.badgeLabel).toBe('cLEANsheet Static Gold');
+    expect(withZeroThm.dynamicAttestation?.axiomClean).toBe(false);
+    expect(withZeroThm.dynamicAttestation?.axiomCheckError).toContain('0 audited theorems');
+    expect(buildDynamicBadgeEndpointJson(withZeroThm, zeroThmDyn).message).toBe('Axiom Audit Error');
   });
 
   it('emits an informational default-target note in Stage 1 Category 3 without blocking Static Gold', () => {

@@ -58,14 +58,17 @@ export function isTrustedRunnerProvenance(
 /**
  * Returns true strictly when a dynamic attestation provides cryptographic or edge-verified
  * proof that ANRG's unmodified clean-room verifier ran on a GitHub-hosted runner for the
- * exact commit SHA and succeeded with zero non-standard axioms.
+ * exact commit SHA, compiled cleanly, audited at least one theorem, and used zero non-standard axioms.
  */
 export function isCryptographicallyVerifiedAttestation(
   att: DynamicAttestationV2 | undefined,
   expectedCommitSha: string,
 ): boolean {
   return Boolean(
-    isTrustedRunnerProvenance(att, expectedCommitSha) && att?.buildPassed && att?.axiomClean,
+    isTrustedRunnerProvenance(att, expectedCommitSha) &&
+      att?.buildPassed &&
+      att?.axiomClean &&
+      (att?.checkedTheorems ?? 0) > 0,
   );
 }
 
@@ -517,15 +520,24 @@ export function parseDynamicReportV2(
       if (theorem) unexpectedAxioms.push({ theorem, axioms });
     }
 
-    const checkedTheorems = Number(axiomsObj['checkedTheorems'] ?? 0);
+    const rawCheckedTheorems = Number(axiomsObj['checkedTheorems'] ?? 0);
+    const checkedTheoremsCount = Number.isFinite(rawCheckedTheorems)
+      ? Math.max(0, Math.floor(rawCheckedTheorems))
+      : 0;
     const sorryAxDetected = Boolean(axiomsObj['sorryAxDetected']);
     const ofReduceBoolDetected = Boolean(axiomsObj['ofReduceBoolDetected']);
     const trustCompilerDetected = Boolean(axiomsObj['trustCompilerDetected']);
     const auditedViaFallback = Boolean(axiomsObj['auditedViaFallback']);
-    const axiomCheckError = asString(axiomsObj['error']);
+    const rawAxiomCheckError = asString(axiomsObj['error']);
+    const axiomCheckError =
+      rawAxiomCheckError ??
+      ((buildPassed || Boolean(fallbackBuild?.passed)) && checkedTheoremsCount === 0
+        ? 'Clean-room build succeeded, but Lean.collectAxioms audited 0 theorems (default build target compiled zero theorem declarations).'
+        : undefined);
     const axiomClean =
       (buildPassed || Boolean(fallbackBuild?.passed)) &&
       Boolean(axiomsObj['clean']) &&
+      checkedTheoremsCount > 0 &&
       !axiomCheckError &&
       !sorryAxDetected &&
       !ofReduceBoolDetected &&
@@ -552,7 +564,7 @@ export function parseDynamicReportV2(
       axiomClean,
       ...(auditedViaFallback ? { auditedViaFallback: true } : {}),
       ...(axiomCheckError ? { axiomCheckError } : {}),
-      checkedTheorems: Number.isFinite(checkedTheorems) ? Math.max(0, Math.floor(checkedTheorems)) : 0,
+      checkedTheorems: checkedTheoremsCount,
       targetModulesCount: Number.isFinite(Number(axiomsObj['targetModulesCount']))
         ? Number(axiomsObj['targetModulesCount'])
         : undefined,
@@ -682,16 +694,33 @@ export function applyDynamicAttestation(
   report: ScorecardReportV1,
   attestation: DynamicAttestationV2,
 ): ScorecardReportV1 {
+  const zeroTheoremMismatch =
+    attestation.buildPassed &&
+    attestation.checkedTheorems === 0 &&
+    report.summary.theoremCount > 0 &&
+    (attestation.axiomClean || (!attestation.axiomCheckError && !attestation.errorSummary));
+  const zeroTheoremDiagnostic = zeroTheoremMismatch
+    ? `Clean-room build compiled ${attestation.builtModulesCount ?? 0} module(s) with 0 audited theorems, while static analysis found ${report.summary.theoremCount.toLocaleString()} theorem(s). Ensure theorem modules are built by default Lake targets.`
+    : undefined;
+
+  const effectiveAtt: DynamicAttestationV2 = zeroTheoremMismatch
+    ? {
+        ...attestation,
+        axiomClean: false,
+        axiomCheckError: attestation.axiomCheckError ?? zeroTheoremDiagnostic,
+        errorSummary: attestation.errorSummary ?? zeroTheoremDiagnostic,
+      }
+    : attestation;
+
+  const eligible = isCryptographicallyVerifiedAttestation(effectiveAtt, report.target.commitSha);
   const verified =
     report.summary.tier === 'Gold' &&
     !report.summary.incompleteScan &&
-    isCryptographicallyVerifiedAttestation(attestation, report.target.commitSha);
+    eligible;
 
   const normalizedAtt: DynamicAttestationV2 = {
-    ...attestation,
-    trustLevel: isCryptographicallyVerifiedAttestation(attestation, report.target.commitSha)
-      ? 'verified-gold-eligible'
-      : 'self-reported',
+    ...effectiveAtt,
+    trustLevel: eligible ? 'verified-gold-eligible' : 'self-reported',
   };
 
   const verificationScope = verified ? 'dynamic-verified' : 'static';
@@ -743,14 +772,19 @@ export function buildDynamicBadgeEndpointJson(
       color: BADGE_TIER_COLORS.Gold,
     };
   }
-  if (dynamic && (!dynamic.build.passed || !dynamic.axioms.clean)) {
+  if (
+    dynamic &&
+    (!dynamic.build.passed || !dynamic.axioms.clean || (dynamic.axioms.checkedTheorems ?? 0) <= 0)
+  ) {
     const message = !dynamic.build.passed
       ? dynamic.build.status === 'fail_no_default_target'
         ? 'Missing Default Target'
         : 'Build Failed'
-      : dynamic.axioms.error && dynamic.axioms.unexpectedAxioms.length === 0
+      : (dynamic.axioms.checkedTheorems ?? 0) <= 0 && dynamic.axioms.unexpectedAxioms.length === 0
         ? 'Axiom Audit Error'
-        : 'Axiom Check Failed';
+        : dynamic.axioms.error && dynamic.axioms.unexpectedAxioms.length === 0
+          ? 'Axiom Audit Error'
+          : 'Axiom Check Failed';
     return {
       schemaVersion: 1,
       label: 'cLEANsheet Dynamic',

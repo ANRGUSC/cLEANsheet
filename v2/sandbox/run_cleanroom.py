@@ -474,12 +474,19 @@ def _format_v2_report(
     sorry_det = bool(ax.get("sorry_ax_detected", False))
     of_reduce_det = bool(ax.get("of_reduce_bool_detected", False))
     trust_comp_det = bool(ax.get("trust_compiler_detected", False))
+    checked_theorems = int(ax.get("total_theorems_checked", 0))
     ax_error = phase_b_res.get("axiom_check_error")
+    if (build_passed or fallback_passed) and ax and not ax_error and checked_theorems <= 0:
+        ax_error = (
+            "Clean-room build succeeded, but Lean.collectAxioms audited 0 theorems "
+            "(ensure theorem modules are built by default Lake targets and imported)."
+        )
     audited_via_fallback = bool(phase_b_res.get("audited_via_fallback", False))
     axiom_clean = (
         (build_passed or fallback_passed)
         and ax is not None
         and bool(ax)
+        and checked_theorems > 0
         and not ax_error
         and len(nonstd_detected) == 0
         and len(unexpected_axioms) == 0
