@@ -740,7 +740,7 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
     await bronzePage.goto('http://127.0.0.1:4173/cLEANsheet/?repo=alice-lab/draft-lean&ref=main');
     await expect(bronzePage.locator('.tier-bronze')).toHaveText('cLEANsheet Static Bronze');
     await bronzePage.locator('.copy-ai-all-btn').click();
-    await expect(bronzePage.locator('.copy-ai-all-btn')).toHaveText('AI Prompt Copied!');
+    await expect(bronzePage.locator('.copy-ai-all-btn')).toHaveText('All Findings Copied!');
 
     const copiedPrompt = await bronzePage.evaluate(() => navigator.clipboard.readText());
     expect(copiedPrompt).toContain('alice-lab/draft-lean@fffffff');
