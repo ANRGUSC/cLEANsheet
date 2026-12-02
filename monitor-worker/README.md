@@ -2,9 +2,10 @@
 
 Isolated Cloudflare Worker for polite daily monitoring of arXiv preprints with Lean 4 formalizations across the 15 engineering & applied-theory categories studied in [`ANRGUSC/lean-engineering-study`](https://github.com/ANRGUSC/lean-engineering-study).
 
-- **Live Worker URL:** `https://cleansheet-monitor.northernlightssoftware.workers.dev` (`0 3 * * 1-5` UTC Mon–Fri)
+- **Live Worker URL:** `https://cleansheet-monitor.northernlightssoftware.workers.dev` (`0 3 * * 1-5` UTC Mon–Fri; includes automatic weekly Friday feedback-impact re-checks)
 - **Public Read-Only Routes:** `GET /health` · `GET /feed.json?status=verified_gold&role=...&limit=50` (CORS-enabled, 10-min edge cache, strictly querying public `feed_entries`) · `GET /s/:shortId` (`302` redirect to commit-pinned cLEANsheet scorecard)
-- **Live Resources:** D1 `cleansheet-monitor-db` (`73079056-e45e-4d03-8035-bfdaf8cf643a`) · R2 `cleansheet-monitor-snapshots` · Shared KV `VERIFY_CACHE` · Email Sending `scotthmoeller.com` (`electronjoe@gmail.com,bkrishna@usc.edu`)
+- **Admin Routes (`Authorization: Bearer <ADMIN_TOKEN>`):** `POST /admin/run` · `GET /admin/runs` · `GET /admin/preview-digest` · `POST /admin/seed` (idempotent historical showcase backfill) · `POST /admin/check-impact` · `GET /admin/impact`
+- **Live Resources:** D1 `cleansheet-monitor-db` (`73079056-e45e-4d03-8035-bfdaf8cf643a`, migrations `0001_init.sql` + `0002_impact_tracking.sql`) · R2 `cleansheet-monitor-snapshots` · Shared KV `VERIFY_CACHE` (reads both `2.1.0` and legacy `2.0.0` passing attestations) · Email Sending `scotthmoeller.com` (`electronjoe@gmail.com,bkrishna@usc.edu`)
 - **Design Proposal:** [docs/arxiv-monitor-proposal.md](../docs/arxiv-monitor-proposal.md)
 - **Phase 1 Plan (Phase 2–Ready):** [docs/arxiv-monitor-phase1-plan.md](../docs/arxiv-monitor-phase1-plan.md)
 - **Interactive Web App Worker (Separate):** [cloudflare-worker/README.md](../cloudflare-worker/README.md)
