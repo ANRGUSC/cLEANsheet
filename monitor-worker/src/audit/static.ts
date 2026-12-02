@@ -89,38 +89,47 @@ export function isRetroactiveLeanAddition(
   return true;
 }
 
+const COMPANION_DOC_BASENAMES = new Set([
+  'readme.md',
+  'license',
+  'license.md',
+  'license.txt',
+  'scope.md',
+  'correspondence.md',
+  'reproducibility.md',
+  'theorems.md',
+  'coverage.md',
+  'audit.md',
+]);
+
+const MANIFEST_BASENAMES = new Set([
+  'lean-toolchain',
+  'lakefile.toml',
+  'lakefile.lean',
+  'lake-manifest.json',
+  'comparator.json',
+  'comparator-config.json',
+]);
+
 function isAuditRelevantPath(filePath: string, subdirPrefix: string): boolean {
   const low = filePath.toLowerCase();
+  const base = low.split('/').pop() ?? low;
   if (low.startsWith('.github/workflows/') && (low.endsWith('.yml') || low.endsWith('.yaml'))) {
     return true;
   }
-  if (
-    low === 'readme.md' ||
-    low === 'license' ||
-    low === 'license.md' ||
-    low === 'license.txt' ||
-    low === 'scope.md' ||
-    low === 'correspondence.md'
-  ) {
+  if (COMPANION_DOC_BASENAMES.has(low)) {
     return true;
   }
   if (subdirPrefix && !filePath.startsWith(subdirPrefix)) return false;
   const rel = subdirPrefix ? filePath.slice(subdirPrefix.length) : filePath;
   if (classifyExcludedPath(rel)) return false;
 
-  const relLow = rel.toLowerCase();
   return (
-    relLow.endsWith('.lean') ||
-    relLow === 'lean-toolchain' ||
-    relLow === 'lakefile.toml' ||
-    relLow === 'lakefile.lean' ||
-    relLow === 'lake-manifest.json' ||
-    relLow === 'readme.md' ||
-    relLow === 'scope.md' ||
-    relLow === 'correspondence.md' ||
-    relLow === 'comparator.json' ||
-    relLow.endsWith('.sh') ||
-    relLow.endsWith('.py')
+    base.endsWith('.lean') ||
+    MANIFEST_BASENAMES.has(base) ||
+    COMPANION_DOC_BASENAMES.has(base) ||
+    base.endsWith('.sh') ||
+    base.endsWith('.py')
   );
 }
 
