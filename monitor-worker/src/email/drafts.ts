@@ -64,7 +64,7 @@ const GOOD_EXAMPLES_URL = 'https://anrgusc.github.io/cLEANsheet/?view=examples';
 const CITATION_URL = 'https://anrgusc.github.io/cLEANsheet/?cite=1';
 
 const APPRECIATION_OPENING =
-  'We appreciate that you are on the leading edge of Lean theorem proving in our domains — and very much appreciate what you are accomplishing.';
+  'We appreciate that you are on the leading edge of Lean theorem proving in our domains - and very much appreciate what you are accomplishing.';
 
 const AUTHOR_QUESTION_GOLD =
   'A question for you (read the rest for context): It would be insightful for our team if we had some background on how you personally went about this Lean formalization. Did you use any agentic tools? How did you determine best practices (clearly you did some homework to achieve the Gold rating below)? Any insight would help us understand the landscape better!';
@@ -73,10 +73,10 @@ const AUTHOR_QUESTION_GENERAL =
   'A question for you (read the rest for context): It would be insightful for our team if we had some background on how you personally went about this Lean formalization. Did you use any agentic tools, and how did you determine best practices for structuring your proofs and build? Any insight would help us understand the landscape better!';
 
 const FEEDBACK_AND_CITATION_CLOSING =
-  `If you find this helpful — and especially if you make changes to your Lean repo as a result — please let us know; we would love to hear about it! Likewise, if any of the findings are in error, please let us know about that too as we continuously improve cLEANsheet to handle the diverse repos we see. If cLEANsheet proves useful for your work, you are also welcome to cite it (citation instructions: ${CITATION_URL}).`;
+  `If you find this helpful - and especially if you make changes to your Lean repo as a result - please let us know; we would love to hear about it! Likewise, if any of the findings are in error, please let us know about that too as we continuously improve cLEANsheet to handle the diverse repos we see. If cLEANsheet proves useful for your work, you are also welcome to cite it (citation instructions: ${CITATION_URL}).`;
 
 const BRONZE_FEEDBACK_AND_CITATION_CLOSING =
-  `If you find this helpful and make changes to your Lean repo as a result, please let us know — we would love to hear about it! And if cLEANsheet proves useful for your work, you are also welcome to cite it (citation instructions: ${CITATION_URL}).`;
+  `If you find this helpful and make changes to your Lean repo as a result, please let us know - we would love to hear about it! And if cLEANsheet proves useful for your work, you are also welcome to cite it (citation instructions: ${CITATION_URL}).`;
 
 const SIGNATURE_LINES = [
   'Best regards,',
@@ -127,10 +127,10 @@ function countMinorImprovements(
 
 function buildMinorImprovementsNote(count: number): string {
   if (count === 1) {
-    return ' Note that cLEANsheet tooling did highlight one minor improvement worth a quick look — see the link above.';
+    return ' Note that cLEANsheet tooling did highlight one minor improvement worth a quick look - see the link above.';
   }
   if (count >= 2) {
-    return ' Note that cLEANsheet tooling did highlight a few minor improvements worth a quick look — see the link above.';
+    return ' Note that cLEANsheet tooling did highlight a few minor improvements worth a quick look - see the link above.';
   }
   return '';
 }
@@ -174,7 +174,7 @@ export function buildOutreachDraft(
       ``,
       AUTHOR_QUESTION_GOLD,
       ``,
-      `Great news: your repository compiled cleanly in an offline --network=none Lean 4 container and earned cLEANsheet Verified Gold${thmPhrase} — here is your permanent cryptographically attested cLEANsheet scorecard (${scorecardUrl}) with full findings, fix templates, and a 1-click AI fix prompt if helpful for your README or artifact evaluation.${minorImprovementsNote}`,
+      `Great news: your repository compiled cleanly in an offline --network=none Lean 4 container and earned cLEANsheet Verified Gold${thmPhrase} - here is your permanent cryptographically attested cLEANsheet scorecard (${scorecardUrl}) with full findings, fix templates, and a 1-click AI fix prompt if helpful for your README or artifact evaluation.${minorImprovementsNote}`,
       ``,
       `Your repository is also highlighted on our chronological Good Examples to Follow showcase (which we add all Verified Gold repos to: ${GOOD_EXAMPLES_URL}). If you later push updates, you can click "Re-run on Latest Commit" directly on the scorecard page anytime to audit the latest version.`,
       ``,
@@ -205,9 +205,9 @@ export function buildOutreachDraft(
       ``,
       AUTHOR_QUESTION_GENERAL,
       ``,
-      `Great news on the clean-room build: your repository compiled cleanly offline with ${thmCount.toLocaleString()} audited theorem${thmCount === 1 ? '' : 's'} using standard Lean axioms only. Here is your permanent cLEANsheet scorecard (${scorecardUrl}) — it currently sits at cLEANsheet Static Silver due to a few optional static hygiene notes, and includes full findings, fix templates, and a 1-click AI fix prompt.${minorImprovementsNote}`,
+      `Great news on the clean-room build: your repository compiled cleanly offline with ${thmCount.toLocaleString()} audited theorem${thmCount === 1 ? '' : 's'} using standard Lean axioms only. Here is your permanent cLEANsheet scorecard (${scorecardUrl}) - it currently sits at cLEANsheet Static Silver due to a few optional static hygiene notes, and includes full findings, fix templates, and a 1-click AI fix prompt.${minorImprovementsNote}`,
       ``,
-      `You can also browse our chronological Good Examples to Follow showcase (which we add all Verified Gold repos to: ${GOOD_EXAMPLES_URL}). Once your repo reaches Verified Gold, it can appear there too — and if you push updates, click "Re-run on Latest Commit" on the scorecard page anytime to generate a fresh scorecard.`,
+      `You can also browse our chronological Good Examples to Follow showcase (which we add all Verified Gold repos to: ${GOOD_EXAMPLES_URL}). Once your repo reaches Verified Gold, it can appear there too - and if you push updates, click "Re-run on Latest Commit" on the scorecard page anytime to generate a fresh scorecard.`,
       ``,
       FEEDBACK_AND_CITATION_CLOSING,
       ``,
@@ -234,9 +234,9 @@ export function buildOutreachDraft(
       ``,
       AUTHOR_QUESTION_GENERAL,
       ``,
-      `Your static proof hygiene has zero blocking soundness issues and your libraries compiled in fallback mode — the only small snag was that bare \`lake build\` had no default target (adding \`@[default_target]\` or \`defaultTargets = [...]\` fixes it). Here is your permanent cLEANsheet scorecard (${scorecardUrl}) with full findings, fix templates, and a 1-click AI fix prompt.${minorImprovementsNote}`,
+      `Your static proof hygiene has zero blocking soundness issues and your libraries compiled in fallback mode - the only small snag was that bare \`lake build\` had no default target (adding \`@[default_target]\` or \`defaultTargets = [...]\` fixes it). Here is your permanent cLEANsheet scorecard (${scorecardUrl}) with full findings, fix templates, and a 1-click AI fix prompt.${minorImprovementsNote}`,
       ``,
-      `You can also browse our chronological Good Examples to Follow showcase (which we add all Verified Gold repos to: ${GOOD_EXAMPLES_URL}). Once your repo reaches Verified Gold, it can appear there too — and once you push an update, click "Re-run on Latest Commit" on the scorecard page to re-audit your latest version.`,
+      `You can also browse our chronological Good Examples to Follow showcase (which we add all Verified Gold repos to: ${GOOD_EXAMPLES_URL}). Once your repo reaches Verified Gold, it can appear there too - and once you push an update, click "Re-run on Latest Commit" on the scorecard page to re-audit your latest version.`,
       ``,
       FEEDBACK_AND_CITATION_CLOSING,
       ``,
@@ -260,7 +260,7 @@ export function buildOutreachDraft(
       ``,
       AUTHOR_QUESTION_GENERAL,
       ``,
-      `Our automated static scan currently graded the repository cLEANsheet Static Bronze — here is your permanent cLEANsheet scorecard (${scorecardUrl}) with the flagged findings, fix templates, and a 1-click AI fix prompt.`,
+      `Our automated static scan currently graded the repository cLEANsheet Static Bronze - here is your permanent cLEANsheet scorecard (${scorecardUrl}) with the flagged findings, fix templates, and a 1-click AI fix prompt.`,
       ``,
       `Because we are still refining cLEANsheet across diverse Lean 4 repository layouts, we would love to learn from you: are these findings helpful, or did we miss part of your proof structure or layout? If anything looks like a false positive, please click "Report false positive" on any finding (or reply here), and if you push updates you can click "Re-run on Latest Commit" on the scorecard page anytime.`,
       ``,

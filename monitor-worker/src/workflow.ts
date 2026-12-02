@@ -575,7 +575,7 @@ export async function runDailyMonitorPipeline(
           entry.owned_lean_files > MAX_BOT_STATIC_FILES &&
           env.MONITOR_DB
         ) {
-          const megaNote = `Mega-repo: ${entry.owned_lean_files.toLocaleString()} .lean files exceeded the ${MAX_BOT_STATIC_FILES}-file Worker scan cap — audit via web/CLI.`;
+          const megaNote = `Mega-repo: ${entry.owned_lean_files.toLocaleString()} .lean files exceeded the ${MAX_BOT_STATIC_FILES}-file Worker scan cap - audit via web/CLI.`;
           if (item.triage?.debug_notes !== megaNote) {
             await env.MONITOR_DB.prepare('UPDATE operator_triage SET debug_notes = ? WHERE entry_id = ?')
               .bind(megaNote, entry.id)

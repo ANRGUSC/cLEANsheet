@@ -134,7 +134,7 @@ export async function evaluateAndDispatchCleanRoom(
       staticReport.summary.incompleteScan &&
       staticReport.summary.ownedLeanFiles > MAX_BOT_STATIC_FILES;
     const reason = isMegaRepoCap
-      ? `Mega-repo: ${staticReport.summary.ownedLeanFiles.toLocaleString()} .lean files exceeded the ${MAX_BOT_STATIC_FILES}-file Worker scan cap — audit via web/CLI.`
+      ? `Mega-repo: ${staticReport.summary.ownedLeanFiles.toLocaleString()} .lean files exceeded the ${MAX_BOT_STATIC_FILES}-file Worker scan cap - audit via web/CLI.`
       : preGate.reasons.join(' ');
     return {
       status: onlyOverCap ? 'static_only_over_cap' : 'skipped_pregate',

@@ -217,6 +217,12 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     expect(bronzeDraft.body!.trim().split(/\n\s*\n/)[3]).toContain(shortUrl);
     expect(bronzeDraft.body!.trim().split(/\n\s*\n/)[5]).toContain('make changes to your Lean repo as a result');
     expect(bronzeDraft.body!.trim().split(/\n\s*\n/)[5]).toContain('https://anrgusc.github.io/cLEANsheet/?cite=1');
+
+    // Never emit em-dashes in author outreach drafts
+    for (const d of [goldDraft, multiWarnGoldDraft, hexGoldDraft, silverDraft, tipDraft, bronzeDraft]) {
+      expect(d.subject).not.toContain('—');
+      expect(d.body).not.toContain('—');
+    }
   });
 
   it('escapes untrusted paper titles and groups eng_algorithmic_proof before pure_math_or_tcs', () => {
@@ -324,13 +330,13 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     expect(rendered.html).toContain('2,023 .lean files &gt; 800-file Worker cap');
     expect(rendered.html).not.toContain('· 0 LoC ·');
     expect(rendered.html).toContain('Pre-gate note: Contains 6 live soundness bypass finding(s)');
-    expect(rendered.html).toContain('Clean-Room Passed (Static Silver — review warnings · 305 thms)');
+    expect(rendered.html).toContain('Clean-Room Passed (Static Silver - review warnings · 305 thms)');
     expect(rendered.text).toContain('2,023 .lean files > 800-file Worker cap');
     expect(rendered.text).toContain('Pre-gate note: Contains 6 live soundness bypass finding(s)');
     // T8: Clear 1-line no-draft explanations instead of terse "Operator triage: review_manually"
     expect(rendered.html).not.toContain('Operator triage: <strong>review_manually</strong>');
-    expect(rendered.html).toContain('No author draft generated — mega-repo exceeded the 800-file Worker scan cap');
-    expect(rendered.html).toContain('No author draft generated — Static Bronze (Contains 6 live soundness bypass finding(s)');
+    expect(rendered.html).toContain('No author draft generated - mega-repo exceeded the 800-file Worker scan cap');
+    expect(rendered.html).toContain('No author draft generated - Static Bronze (Contains 6 live soundness bypass finding(s)');
     expect(rendered.html).toContain(escapeHtml(OUTREACH_DRAFT_POLICY_NOTE));
     expect(rendered.text).toContain(OUTREACH_DRAFT_POLICY_NOTE);
   });
@@ -434,14 +440,17 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
 
     expect(rendered.html).toContain('class="outreach-copy-card"');
     expect(rendered.html).not.toContain('<pre ');
-    expect(rendered.html).toContain('Optional Pilot Draft (Bronze — review before sending)');
-    expect(rendered.text).toContain('Optional Pilot Draft (Bronze — review before sending)');
+    expect(rendered.html).toContain('Optional Pilot Draft (Bronze - review before sending)');
+    expect(rendered.text).toContain('Optional Pilot Draft (Bronze - review before sending)');
     expect(rendered.html).toContain('Author Improvements Detected (1)');
     expect(rendered.html).toContain('ehariri/optimal-matrix-completion');
     expect(rendered.html).toContain('Static Silver → Verified Gold, -3 warnings');
     expect(rendered.text).toContain('=== Author Improvements Detected (1) ===');
     expect(rendered.subject).toContain('1 Author Improvement');
-    expect(rendered.html).toContain('No author draft generated — clean-room GitHub Actions runner failed or timed out');
+    expect(rendered.html).toContain('No author draft generated - clean-room GitHub Actions runner failed or timed out');
+    expect(rendered.subject).not.toContain('—');
+    expect(rendered.text).not.toContain('—');
+    expect(rendered.html).not.toContain('—');
     expect(OUTREACH_DRAFT_POLICY_NOTE).toContain('Pilot Drafts for Static Bronze');
     expect(
       explainNoDraftReason(makeEntry({ dynamic_status: 'axiom_failed', checked_theorems: 0 })),

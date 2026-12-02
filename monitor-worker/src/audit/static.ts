@@ -310,7 +310,7 @@ export async function runWorkerStaticAudit(
     draft_email_body: null,
     operator_status: 'pending',
     debug_notes: overWorkerFetchBudget
-      ? `Mega-repo: ${leanBlobCount.toLocaleString()} .lean files exceeded the ${MAX_BOT_STATIC_FILES}-file Worker scan cap — audit via web/CLI.`
+      ? `Mega-repo: ${leanBlobCount.toLocaleString()} .lean files exceeded the ${MAX_BOT_STATIC_FILES}-file Worker scan cap - audit via web/CLI.`
       : null,
   };
 

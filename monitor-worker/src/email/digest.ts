@@ -29,7 +29,7 @@ export interface DigestImpactImprovement {
 }
 
 export const FINDINGS_TLDR_DISCLAIMER =
-  'TL;DR summary only — additional findings, exact file:line references, and remediation details may exist at the cLEANsheet scorecard link above.';
+  'TL;DR summary only - additional findings, exact file:line references, and remediation details may exist at the cLEANsheet scorecard link above.';
 
 export const REPO_MATCH_FOOTER_LEGEND =
   'Repo Match (0.00–1.00): deterministic arXiv-to-GitHub attribution score (+0.70 exact arXiv ID in README/description, +0.12–0.45 title overlap, +0.25 author match; ≥0.25 accepted).';
@@ -122,7 +122,7 @@ function formatSizeMetric(entry: FeedEntryRow): string {
 
 function formatStaticTierLabel(entry: FeedEntryRow): string {
   if (isMegaRepoWorkerCap(entry)) {
-    return `Incomplete (${entry.owned_lean_files.toLocaleString()} .lean files > ${MAX_BOT_STATIC_FILES}-file Worker cap — audit via web/CLI)`;
+    return `Incomplete (${entry.owned_lean_files.toLocaleString()} .lean files > ${MAX_BOT_STATIC_FILES}-file Worker cap - audit via web/CLI)`;
   }
   return entry.static_tier;
 }
@@ -144,7 +144,7 @@ function parseFindingsTldr(
   const dyn = snapshot?.dynamicAttestation;
   if (isMegaRepoWorkerCap(entry)) {
     pushUnique(
-      `Mega-repo: ${entry.owned_lean_files.toLocaleString()} .lean files exceeded the ${MAX_BOT_STATIC_FILES}-file Worker scan cap — audit via the cLEANsheet web app or local CLI.`,
+      `Mega-repo: ${entry.owned_lean_files.toLocaleString()} .lean files exceeded the ${MAX_BOT_STATIC_FILES}-file Worker scan cap - audit via the cLEANsheet web app or local CLI.`,
     );
   } else if (entry.dynamic_status === 'verified_gold') {
     const thms = entry.checked_theorems ?? dyn?.checkedTheorems ?? 0;
@@ -154,7 +154,7 @@ function parseFindingsTldr(
   } else if (entry.dynamic_status === 'build_passed_static_silver') {
     const thms = entry.checked_theorems ?? dyn?.checkedTheorems ?? 0;
     pushUnique(
-      `Clean-room offline lake build passed with ${thms.toLocaleString()} audited theorem${thms === 1 ? '' : 's'} (standard Lean axioms only), but Static tier is ${entry.static_tier} — review warnings below.`,
+      `Clean-room offline lake build passed with ${thms.toLocaleString()} audited theorem${thms === 1 ? '' : 's'} (standard Lean axioms only), but Static tier is ${entry.static_tier} - review warnings below.`,
     );
   } else if (entry.dynamic_status === 'build_failed') {
     const statusLabel = dyn?.buildStatus ? ` (${dyn.buildStatus})` : '';
@@ -277,7 +277,7 @@ function formatDynamicBadge(entry: FeedEntryRow): string {
     }
     case 'build_passed_static_silver': {
       const thms = entry.checked_theorems !== null ? ` · ${entry.checked_theorems.toLocaleString()} thms` : '';
-      return `Clean-Room Passed (Static Silver — review warnings${thms})`;
+      return `Clean-Room Passed (Static Silver - review warnings${thms})`;
     }
     case 'build_failed':
       return 'Clean-Room Build Issues';
@@ -308,42 +308,42 @@ export function explainNoDraftReason(
   const debugNote = triage?.debug_notes?.trim();
 
   if (isMegaRepoWorkerCap(entry)) {
-    return `No author draft generated — mega-repo exceeded the ${MAX_BOT_STATIC_FILES}-file Worker scan cap (${entry.owned_lean_files.toLocaleString()} .lean files); audit via web/CLI before outreach.`;
+    return `No author draft generated - mega-repo exceeded the ${MAX_BOT_STATIC_FILES}-file Worker scan cap (${entry.owned_lean_files.toLocaleString()} .lean files); audit via web/CLI before outreach.`;
   }
   if (entry.dynamic_status === 'queued') {
-    return 'No author draft generated yet — clean-room verification is still queued; a draft will be prepared once the build completes.';
+    return 'No author draft generated yet - clean-room verification is still queued; a draft will be prepared once the build completes.';
   }
   if (entry.dynamic_status === 'runner_failed') {
-    return 'No author draft generated — clean-room GitHub Actions runner failed or timed out; manual review recommended.';
+    return 'No author draft generated - clean-room GitHub Actions runner failed or timed out; manual review recommended.';
   }
   if (entry.dynamic_status === 'static_only_over_cap') {
-    return `No author draft generated — repository (${entry.owned_loc.toLocaleString()} owned LoC) exceeded the bot clean-room LoC cap; manual review recommended.`;
+    return `No author draft generated - repository (${entry.owned_loc.toLocaleString()} owned LoC) exceeded the bot clean-room LoC cap; manual review recommended.`;
   }
   if (entry.static_tier === 'Bronze') {
     const conciseDetail = debugNote
       ? debugNote.replace(/\.+$/, '').slice(0, 140)
       : 'blocking soundness or packaging issues';
-    return `No author draft generated — Static Bronze (${conciseDetail}); manual review recommended.`;
+    return `No author draft generated - Static Bronze (${conciseDetail}); manual review recommended.`;
   }
   if (entry.dynamic_status === 'axiom_failed') {
     const zeroThms = (entry.checked_theorems ?? snapshot?.dynamicAttestation?.checkedTheorems ?? 0) === 0;
     return zeroThms
-      ? 'No author draft generated — clean-room build audited 0 theorems (axiom audit error); manual review recommended.'
-      : 'No author draft generated — clean-room axiom audit flagged non-standard axioms; manual review recommended.';
+      ? 'No author draft generated - clean-room build audited 0 theorems (axiom audit error); manual review recommended.'
+      : 'No author draft generated - clean-room axiom audit flagged non-standard axioms; manual review recommended.';
   }
   if (entry.dynamic_status === 'build_failed') {
-    return 'No author draft generated — clean-room offline build failed without a single-line packaging fix; manual review recommended.';
+    return 'No author draft generated - clean-room offline build failed without a single-line packaging fix; manual review recommended.';
   }
   if (entry.dynamic_status === 'skipped_pregate') {
     const conciseDetail = debugNote
       ? debugNote.replace(/\.+$/, '').slice(0, 140)
       : 'did not pass clean-room pre-gate';
-    return `No author draft generated — skipped clean-room pre-gate (${conciseDetail}); manual review recommended.`;
+    return `No author draft generated - skipped clean-room pre-gate (${conciseDetail}); manual review recommended.`;
   }
   if (entry.static_tier === 'Incomplete') {
-    return 'No author draft generated — static scan was incomplete; manual review recommended.';
+    return 'No author draft generated - static scan was incomplete; manual review recommended.';
   }
-  return 'No author draft generated — flagged for manual review before considering outreach.';
+  return 'No author draft generated - flagged for manual review before considering outreach.';
 }
 
 const DRAFT_INLINE_TOKEN_RE =
@@ -498,7 +498,7 @@ export function renderRichOutreachDraftHtml(
           mergedHtml = `${formatDraftInlineHtml(prefix, state, targetHref)}here is <a href="${safeHref(targetHref)}" style="color:#1d4ed8;text-decoration:underline;">your permanent cLEANsheet scorecard</a>.`;
         } else if (reviewerLeadRe.test(trimmedLine)) {
           const prefix = trimmedLine.replace(reviewerLeadRe, '');
-          mergedHtml = `${formatDraftInlineHtml(prefix, state, targetHref)}out of the box for reviewers — see <a href="${safeHref(targetHref)}" style="color:#1d4ed8;text-decoration:underline;">your permanent cLEANsheet scorecard</a>.`;
+          mergedHtml = `${formatDraftInlineHtml(prefix, state, targetHref)}out of the box for reviewers - see <a href="${safeHref(targetHref)}" style="color:#1d4ed8;text-decoration:underline;">your permanent cLEANsheet scorecard</a>.`;
         } else {
           mergedHtml = `${formatDraftInlineHtml(trimmedLine, state, targetHref)} <a href="${safeHref(targetHref)}" style="color:#1d4ed8;text-decoration:underline;">your permanent cLEANsheet scorecard</a>`;
         }
@@ -545,8 +545,8 @@ export function renderOperatorDigestEmail(options: {
       : '';
   const subject =
     entries.length === 0
-      ? `[cLEANsheet Monitor] ${dateLabel} Heartbeat — 0 new Lean 4 repos (${run.records_scanned} arXiv papers scanned)${impactSubjectSuffix}`
-      : `[cLEANsheet Monitor] ${dateLabel} — ${entries.length} Lean 4 repo${entries.length === 1 ? '' : 's'} (${verifiedCount} Verified Gold)${impactSubjectSuffix}`;
+      ? `[cLEANsheet Monitor] ${dateLabel} Heartbeat - 0 new Lean 4 repos (${run.records_scanned} arXiv papers scanned)${impactSubjectSuffix}`
+      : `[cLEANsheet Monitor] ${dateLabel} - ${entries.length} Lean 4 repo${entries.length === 1 ? '' : 's'} (${verifiedCount} Verified Gold)${impactSubjectSuffix}`;
 
   const grouped = new Map<Role4Way, DigestEntryItem[]>();
   for (const role of ROLE_GROUP_ORDER) {
@@ -621,7 +621,7 @@ export function renderOperatorDigestEmail(options: {
         if (triage?.draft_outreach_kind && triage.draft_email_body) {
           const isPilotBronze = triage.draft_outreach_kind === 'pilot_bronze_feedback';
           const draftHeader = isPilotBronze
-            ? 'Optional Pilot Draft (Bronze — review before sending)'
+            ? 'Optional Pilot Draft (Bronze - review before sending)'
             : `Draft Outreach (${triage.draft_outreach_kind})`;
           textLines.push(`  ${draftHeader}:`);
           textLines.push(`    Subject: ${triage.draft_email_subject ?? ''}`);
@@ -638,7 +638,7 @@ export function renderOperatorDigestEmail(options: {
       }
     }
   }
-  textLines.push(`Legend — ${REPO_MATCH_FOOTER_LEGEND}`);
+  textLines.push(`Legend - ${REPO_MATCH_FOOTER_LEGEND}`);
   textLines.push(OUTREACH_DRAFT_POLICY_NOTE);
 
   // HTML rendering (strictly escaped)
@@ -690,8 +690,8 @@ export function renderOperatorDigestEmail(options: {
               : '';
           const isPilotBronze = triage?.draft_outreach_kind === 'pilot_bronze_feedback';
           const draftHeaderHtml = isPilotBronze
-            ? `<span style="display:inline-block;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:700;margin-right:6px;">Optional Pilot Draft (Bronze — review before sending)</span><span style="font-weight:400;color:#64748b;">select &amp; copy box below directly into Gmail / Apple Mail</span>`
-            : `Draft Author Email (${escapeHtml(triage?.draft_outreach_kind ?? 'draft')}) — <span style="font-weight:400;color:#64748b;">select &amp; copy box below directly into Gmail / Apple Mail</span>`;
+            ? `<span style="display:inline-block;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:700;margin-right:6px;">Optional Pilot Draft (Bronze - review before sending)</span><span style="font-weight:400;color:#64748b;">select &amp; copy box below directly into Gmail / Apple Mail</span>`
+            : `Draft Author Email (${escapeHtml(triage?.draft_outreach_kind ?? 'draft')}) - <span style="font-weight:400;color:#64748b;">select &amp; copy box below directly into Gmail / Apple Mail</span>`;
           const draftContainerStyle = isPilotBronze
             ? 'margin-top:10px;padding:10px 12px;background:#fffbeb;border:1px solid #fcd34d;border-radius:6px;'
             : 'margin-top:10px;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;';
@@ -749,7 +749,7 @@ export function renderOperatorDigestEmail(options: {
                 const arxivPart = imp.arxivId ? ` (arXiv:${escapeHtml(imp.arxivId)})` : '';
                 const summary = c.improvement_summary ?? `${c.baseline_static_tier} → ${c.latest_static_tier}`;
                 const linkPart = imp.permalinkUrl
-                  ? ` — <a href="${safeHref(imp.permalinkUrl)}" style="color:#047857;font-weight:600;">Scorecard →</a>`
+                  ? ` - <a href="${safeHref(imp.permalinkUrl)}" style="color:#047857;font-weight:600;">Scorecard →</a>`
                   : '';
                 return `<li style="margin:3px 0;"><strong>${escapeHtml(repoLabel)}</strong>${arxivPart}: <code>${escapeHtml(c.baseline_commit_sha.slice(0, 7))}</code> → <code>${escapeHtml(c.latest_commit_sha.slice(0, 7))}</code> · <strong>${escapeHtml(summary)}</strong>${linkPart}</li>`;
               })
