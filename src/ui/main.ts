@@ -1672,7 +1672,7 @@ function renderApp(): void {
 
     const tabContentNodes: Array<HTMLElement | null> =
       activeTab === 'static'
-        ? [renderFindingsAndFixes(report)]
+        ? [renderFindingsAndFixes(report, { onOpenKernelTab: openKernelTab })]
         : [
             renderDynamicPanel(report, dynamicState, {
               onChangeState: (patch, rerender) => {

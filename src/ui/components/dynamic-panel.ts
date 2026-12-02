@@ -318,7 +318,11 @@ export function renderWorkspaceTabs(
           'span',
           { className: 'ws-tab-left' },
           h('span', { className: 'ws-tab-title' }, '1. Static Hygiene'),
-          h('span', { className: 'ws-tab-sub' }, '6 deterministic source checks'),
+          h(
+            'span',
+            { className: 'ws-tab-sub' },
+            att ? 'Unified findings & fixes (both stages)' : '6 deterministic source checks',
+          ),
         ),
         h('span', { className: `status-pill ${staticPillClass}` }, staticPillText),
       ),
@@ -338,7 +342,11 @@ export function renderWorkspaceTabs(
           'span',
           { className: 'ws-tab-left' },
           h('span', { className: 'ws-tab-title' }, '2. Kernel Verification'),
-          h('span', { className: 'ws-tab-sub' }, 'Offline lake build + axiom audit'),
+          h(
+            'span',
+            { className: 'ws-tab-sub' },
+            att ? 'Full kernel report, logs & re-run' : 'Offline lake build + axiom audit',
+          ),
         ),
         kernelPillEl,
       ),
@@ -438,23 +446,34 @@ export function renderStaticHandoffCard(
 
   if (att) {
     const failed = !att.buildPassed || !att.axiomClean;
+    const cryptoVerified =
+      !failed && isCryptographicallyVerifiedAttestation(att, report.target.commitSha);
     return h(
       'section',
-      { className: `handoff-card ${failed ? 'is-muted' : ''}`, ariaLabel: 'Kernel Verification Result' },
+      {
+        className: `handoff-card ${cryptoVerified ? 'is-verified' : failed ? 'is-muted' : ''}`,
+        ariaLabel: 'Kernel Verification Result',
+      },
       h(
         'div',
         { className: 'handoff-text' },
         h(
           'strong',
           null,
-          failed ? 'Dynamic Kernel Check Reported Failures' : 'Self-Reported Dynamic Result Loaded',
+          failed
+            ? 'Dynamic Kernel Check Reported Failures'
+            : cryptoVerified
+              ? '✓ Clean-Room Kernel Verification Passed'
+              : 'Self-Reported Dynamic Result Loaded',
         ),
         h(
           'span',
           { className: 'handoff-sub' },
           failed
             ? 'Open Kernel Verification to inspect build errors or non-standard axioms.'
-            : 'Open Kernel Verification to inspect theorem metrics or run Sigstore-attested verification.',
+            : cryptoVerified
+              ? `${att.checkedTheorems} theorems compiled offline with zero non-standard axioms — resolve Static Hygiene items to earn Verified Gold.`
+              : 'Open Kernel Verification to inspect theorem metrics or run Sigstore-attested verification.',
         ),
       ),
       h(

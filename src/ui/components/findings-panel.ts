@@ -1,3 +1,8 @@
+import {
+  formatAxiomProfile,
+  isCryptographicallyVerifiedAttestation,
+  isTrustedRunnerProvenance,
+} from '../../core/dynamic';
 import { buildAgentFixPrompt, buildFindingMarkdown, buildIssueReportUrl } from '../../core/export';
 import {
   classifyFindingPriority,
@@ -7,12 +12,18 @@ import {
 } from '../../core/remediation';
 import type {
   CategoryVerdict,
+  DynamicAttestationV2,
   Finding,
   RemediationItem,
+  RemediationTemplate,
   ScorecardReportV1,
 } from '../../core/types';
 import { copyToClipboard, downloadTextFile, flashButtonLabel, h } from '../dom';
 import { openGlossaryPanel } from './glossary';
+
+export interface FindingsPanelOptions {
+  onOpenKernelTab?: () => void;
+}
 
 const PAPER_TERM_RULE_IDS = new Set([
   'post_hoc_paradigm_p1',
@@ -449,36 +460,671 @@ function renderInfoRow(
   );
 }
 
-/**
- * Renders the unified, minimalist "Findings & Fixes" scorecard section:
- * - Single header with exact counts matching the Verdict Card + Expand all + Copy AI Fix Prompt / Download .md
- * - Clean 1-line collapsed items sorted strictly P0 (Blocker) -> P1 (Unlocks Gold) -> P2 (Polish)
- * - Clicking any row expands Why it matters, Detected locations/snippets, How to fix (+ template), and Copy for AI
- * - Quiet collapsed Informational Notes drawer at the bottom
- */
-export function renderFindingsAndFixes(report: ScorecardReportV1): HTMLElement {
-  const { groups, infoEntries } = buildGroupedFindings(report);
+function hasNonStandardAxiomFindings(att: DynamicAttestationV2): boolean {
+  return Boolean(
+    att.unexpectedAxioms.length > 0 ||
+      att.sorryAxDetected ||
+      att.ofReduceBoolDetected ||
+      att.trustCompilerDetected,
+  );
+}
 
-  const totalFailCount = report.categories.reduce(
+function inferPrimaryLibName(report: ScorecardReportV1, att: DynamicAttestationV2): string {
+  const fromAtt = att.declaredLibs?.[0] ?? att.fallbackBuild?.targets?.[0];
+  if (fromAtt) return fromAtt;
+  const errText = att.axiomCheckError ?? att.errorSummary ?? '';
+  const m = /unknown module prefix '([^']+)'/.exec(errText);
+  if (m?.[1]) return m[1];
+  return report.target.repo.replace(/[^A-Za-z0-9_]/g, '') || 'Main';
+}
+
+function buildDefaultTargetTemplate(primaryLib: string): RemediationTemplate {
+  return {
+    filename: 'lakefile.lean / lakefile.toml',
+    language: 'lean',
+    content: `-- In lakefile.lean:\n@[default_target]\nlean_lib ${primaryLib}\n\n# Or in lakefile.toml:\ndefaultTargets = ["${primaryLib}"]`,
+  };
+}
+
+interface KernelFindingItem {
+  id: string;
+  ruleId: string;
+  priority: 'P0';
+  title: string;
+  why: string;
+  detectedText?: string;
+  detectedSamples?: string[];
+  guidance: string;
+  template?: RemediationTemplate;
+  hitCount?: number;
+}
+
+function buildKernelFindings(report: ScorecardReportV1): KernelFindingItem[] {
+  const att = report.dynamicAttestation;
+  if (!att) return [];
+
+  const items: KernelFindingItem[] = [];
+  const shaMatches = att.commitSha.toLowerCase() === report.target.commitSha.toLowerCase();
+  const primaryLib = inferPrimaryLibName(report, att);
+  const nonStdAxioms = hasNonStandardAxiomFindings(att);
+
+  if (!shaMatches) {
+    items.push({
+      id: 'dynamic:sha_mismatch',
+      ruleId: 'dynamic_sha_mismatch',
+      priority: 'P0',
+      title: 'Kernel verification commit SHA does not match audited commit',
+      why: 'Cryptographic verification must bind to the exact commit SHA being audited so source files cannot differ from compiled proofs.',
+      detectedText: `Loaded kernel report is for commit ${att.commitSha.slice(0, 7)}, while this scorecard audits ${report.target.commitSha.slice(0, 7)}.`,
+      guidance:
+        'Re-run Stage 2 Kernel Verification on the exact commit SHA shown in the Verdict Card above.',
+    });
+  }
+
+  if (!att.buildPassed) {
+    if (att.buildStatus === 'fail_no_default_target') {
+      const fb = att.fallbackBuild;
+      const fbDetail = fb
+        ? fb.passed
+          ? `Bare \`lake build\` compiled 0 modules. Permissive fallback \`lake build ${fb.targets.join(' ')}\` succeeded offline (${fb.builtModulesCount ?? 0} modules${att.axiomClean ? `, ${att.checkedTheorems} theorems axiom-clean` : ''}).`
+          : `Bare \`lake build\` compiled 0 modules, and fallback \`lake build ${fb.targets.join(' ')}\` also failed (exit ${fb.exitCode ?? 1}).`
+        : 'Bare `lake build` exited 0 without compiling any `.olean` modules.';
+      items.push({
+        id: 'dynamic:missing_default_target',
+        ruleId: 'dynamic_missing_default_target',
+        priority: 'P0',
+        title: `Declare \`${primaryLib}\` as a default Lake target`,
+        why: 'Reviewers running standard `lake build` compile zero modules unless a default target is declared, blocking Verified Gold.',
+        detectedText: fbDetail,
+        guidance:
+          'Mark your main library with `@[default_target]` (in `lakefile.lean`) or `defaultTargets` (in `lakefile.toml`), commit, and re-run Stage 2 Kernel Verification.',
+        template: buildDefaultTargetTemplate(primaryLib),
+      });
+    } else if (att.buildStatus === 'fail_missing_local_dep') {
+      items.push({
+        id: 'dynamic:missing_local_dep',
+        ruleId: 'dynamic_missing_local_dep',
+        priority: 'P0',
+        title: 'Fix missing or escaping local path dependency in clean-room build',
+        why: 'Relative `../` path dependencies outside the repository break standalone clean-room builds for external reviewers.',
+        detectedText: att.errorSummary?.slice(0, 320),
+        guidance:
+          'Replace `../` path dependencies in `lakefile.*` / `lake-manifest.json` with pinned Git dependencies or vendor the package inside this repository.',
+      });
+    } else if (att.buildStatus === 'fail_network_dep') {
+      items.push({
+        id: 'dynamic:network_dep',
+        ruleId: 'dynamic_network_dep',
+        priority: 'P0',
+        title: 'Pin dependencies in `lake-manifest.json` for offline build',
+        why: 'The clean-room verifier compiles with `--network=none`; unpinned dependencies cannot be fetched during the offline build phase.',
+        detectedText: att.errorSummary?.slice(0, 320),
+        guidance:
+          'Run `lake update` locally and commit `lake-manifest.json` so all dependencies are pre-fetched before offline compilation.',
+      });
+    } else if (att.buildStatus === 'timeout') {
+      const wallStr = att.wallTimeSec !== undefined ? ` after ${att.wallTimeSec.toFixed(1)}s` : '';
+      items.push({
+        id: 'dynamic:build_timeout',
+        ruleId: 'dynamic_build_timeout',
+        priority: 'P0',
+        title: 'Clean-room offline build exceeded shared runner timeout',
+        why: 'Large proofs without matching Mathlib `.olean` caches can exceed the shared runner time budget.',
+        detectedText: `Clean-room build timed out${wallStr}.`,
+        guidance:
+          'Ensure `lake-manifest.json` matches an official Mathlib release so `.olean` caches hit, or run verification via Your Own GitHub Fork or Local Docker CLI.',
+      });
+    } else {
+      const tc = att.leanToolchain ?? report.summary.leanToolchain ?? 'lean-toolchain';
+      items.push({
+        id: 'dynamic:build_failed',
+        ruleId: 'dynamic_build_failed',
+        priority: 'P0',
+        title: 'Fix clean-room offline `lake build` failure',
+        why: 'All proofs must compile from scratch inside an isolated `--network=none` sandbox to earn Verified Gold.',
+        detectedText: att.errorSummary?.slice(0, 320) ?? `Clean-room build failed (${att.buildStatus ?? 'error'}).`,
+        guidance: `Reproduce locally with \`lake build\` on toolchain \`${tc}\`, inspect the full raw verifier output in Step 2, and fix the Lean compiler error.`,
+      });
+    }
+  }
+
+  const buildRanAxioms =
+    att.buildPassed ||
+    Boolean(att.fallbackBuild?.passed) ||
+    att.checkedTheorems > 0 ||
+    nonStdAxioms ||
+    Boolean(att.axiomCheckError);
+
+  if (!att.axiomClean && buildRanAxioms) {
+    if (nonStdAxioms) {
+      const flags: string[] = [];
+      if (att.sorryAxDetected) flags.push('sorryAx');
+      if (att.ofReduceBoolDetected) flags.push('Lean.ofReduceBool (native_decide)');
+      if (att.trustCompilerDetected) flags.push('Lean.trustCompiler');
+      const samples = att.unexpectedAxioms
+        .slice(0, 10)
+        .map((u) => `${u.theorem}: ${u.axioms.join(', ')}`);
+      items.push({
+        id: 'dynamic:nonstandard_axioms',
+        ruleId: 'dynamic_nonstandard_axioms',
+        priority: 'P0',
+        title: 'Eliminate non-standard transitive axioms detected by kernel',
+        why: 'Transitive axiom collection (`Lean.collectAxioms`) found axioms beyond Lean’s standard trio (`propext`, `Classical.choice`, `Quot.sound`), which can undermine proof soundness.',
+        detectedText:
+          flags.length > 0
+            ? `Soundness flags triggered: ${flags.join(', ')}.`
+            : `${att.unexpectedAxioms.length} theorem(s) depend on non-standard axioms.`,
+        detectedSamples: samples.length > 0 ? samples : undefined,
+        guidance:
+          'Replace `sorry`, `native_decide`, or custom axioms referenced by the theorems above so every theorem depends only on standard Lean axioms.',
+        hitCount: att.unexpectedAxioms.length > 1 ? att.unexpectedAxioms.length : undefined,
+      });
+    } else {
+      const errText = att.axiomCheckError ?? att.errorSummary ?? '';
+      const unknownPrefixMatch = /unknown module prefix '([^']+)'/.exec(errText);
+      const targetMod = unknownPrefixMatch?.[1];
+      items.push({
+        id: 'dynamic:axiom_audit_error',
+        ruleId: 'dynamic_axiom_audit_error',
+        priority: 'P0',
+        title: targetMod
+          ? `Add \`@[default_target]\` for \`${targetMod}\` so axiom audit can import it`
+          : 'Fix kernel axiom audit error (0 theorems checked)',
+        why: 'Verified Gold requires `Lean.collectAxioms` to inspect compiled theorem declarations across the project.',
+        detectedText: targetMod
+          ? `The axiom audit could not import module \`${targetMod}\` because no compiled \`${targetMod}.olean\` existed after \`lake build\`.`
+          : errText.slice(0, 320) || 'The axiom audit harness exited without inspecting any theorem declarations.',
+        guidance: targetMod
+          ? `Declare \`${targetMod}\` as the default Lake target so bare \`lake build\` compiles it, then re-run Stage 2.`
+          : 'Inspect the raw verifier output in Step 2 to see why `_CleanSheetAxiomAudit.lean` failed.',
+        template: targetMod ? buildDefaultTargetTemplate(targetMod) : undefined,
+      });
+    }
+  }
+
+  return items;
+}
+
+function renderKernelFindingRow(
+  report: ScorecardReportV1,
+  item: KernelFindingItem,
+  options?: FindingsPanelOptions,
+): { itemEl: HTMLLIElement; detailsEl: HTMLDetailsElement } {
+  const issueUrl = buildIssueReportUrl({ report });
+  const syntheticItem: RemediationItem = {
+    id: item.id,
+    priority: 'P0',
+    categoryId: item.ruleId.includes('axiom') ? 1 : 3,
+    title: item.title,
+    summary: item.detectedText ? `${item.detectedText} ${item.guidance}` : item.guidance,
+    template: item.template,
+  };
+
+  let copyAiBtn: HTMLButtonElement | null = null;
+  copyAiBtn = h(
+    'button',
+    {
+      className: 'btn btn-small btn-secondary copy-ai-item-btn',
+      type: 'button',
+      title: 'Copy this kernel verification finding and fix guidance for an AI coding agent',
+      onClick: async () => {
+        const prompt = buildAgentFixPrompt(report, syntheticItem);
+        if (copyAiBtn && (await copyToClipboard(prompt))) {
+          flashButtonLabel(copyAiBtn, 'Copied for AI!');
+        }
+      },
+    },
+    'Copy for AI',
+  );
+
+  let copyTplBtn: HTMLButtonElement | null = null;
+  if (item.template) {
+    const tplContent = item.template.content;
+    copyTplBtn = h(
+      'button',
+      {
+        className: 'btn btn-small btn-secondary',
+        type: 'button',
+        onClick: async () => {
+          if (copyTplBtn && (await copyToClipboard(tplContent))) {
+            flashButtonLabel(copyTplBtn, 'Copied!');
+          }
+        },
+      },
+      'Copy template',
+    );
+  }
+
+  const detailsEl = h(
+    'details',
+    { className: 'finding-accordion action-p0' },
+    h(
+      'summary',
+      { className: 'finding-accordion-summary' },
+      h(
+        'span',
+        { className: 'finding-summary-left' },
+        h('span', { className: 'priority-pill priority-p0' }, priorityLabel('P0')),
+        h('span', { className: 'finding-summary-title' }, item.title),
+        item.hitCount
+          ? h('span', { className: 'hit-count-pill' }, `×${item.hitCount}`)
+          : null,
+        h('span', { className: 'stage-tag-pill' }, 'Stage 2 · Kernel'),
+      ),
+      h('span', { className: 'finding-summary-chevron', ariaHidden: 'true' }, '▾'),
+    ),
+    h(
+      'div',
+      { className: 'finding-accordion-body' },
+      h(
+        'div',
+        { className: 'finding-detail-block' },
+        h('div', { className: 'finding-detail-label' }, 'Why it matters'),
+        h('p', { className: 'finding-detail-text' }, item.why),
+      ),
+      item.detectedText || item.detectedSamples
+        ? h(
+            'div',
+            { className: 'finding-detail-block' },
+            h('div', { className: 'finding-detail-label' }, 'Detected'),
+            item.detectedText
+              ? h('p', { className: 'finding-detail-text finding-detail-muted' }, item.detectedText)
+              : null,
+            item.detectedSamples
+              ? h(
+                  'div',
+                  { className: 'finding-locations-block' },
+                  ...item.detectedSamples.map((sample) => h('code', { className: 'snippet-code' }, sample)),
+                )
+              : null,
+          )
+        : null,
+      h(
+        'div',
+        { className: 'finding-detail-block' },
+        h('div', { className: 'finding-detail-label' }, 'How to fix'),
+        h('p', { className: 'finding-detail-text' }, item.guidance),
+        item.template
+          ? h(
+              'div',
+              { className: 'template-box' },
+              h(
+                'div',
+                { className: 'template-bar' },
+                h('span', { className: 'template-file' }, item.template.filename ?? item.template.language),
+                copyTplBtn,
+              ),
+              h('pre', { className: 'template-pre' }, h('code', null, item.template.content)),
+            )
+          : null,
+      ),
+      h(
+        'div',
+        { className: 'finding-accordion-footer' },
+        h('span', { className: 'cat-tag-pill' }, 'Stage 2 · Clean-Room Kernel Verification'),
+        h(
+          'div',
+          { className: 'finding-accordion-actions' },
+          copyAiBtn,
+          options?.onOpenKernelTab
+            ? h(
+                'button',
+                {
+                  className: 'btn btn-small btn-ghost',
+                  type: 'button',
+                  onClick: () => options.onOpenKernelTab?.(),
+                },
+                'Inspect full log →',
+              )
+            : null,
+          h(
+            'a',
+            {
+              className: 'dispute-link',
+              href: issueUrl,
+              target: '_blank',
+              rel: 'noopener noreferrer',
+              title:
+                'Opens a pre-filled GitHub Issue on ANRGUSC/cLEANsheet to report a false positive or edge case (GitHub login required)',
+            },
+            'Report false positive (GitHub ↗)',
+          ),
+        ),
+      ),
+    ),
+  );
+
+  const itemEl = h(
+    'li',
+    {
+      className: 'finding-fix-item',
+      dataset: {
+        stage: 'kernel',
+        ruleId: item.ruleId,
+        priority: 'P0',
+      },
+    },
+    detailsEl,
+  );
+
+  return { itemEl, detailsEl };
+}
+
+interface KernelInfoEntry {
+  ruleId: string;
+  title: string;
+  why: string;
+  samples: string[];
+  extraCount: number;
+}
+
+function buildKernelInfoEntries(report: ScorecardReportV1): KernelInfoEntry[] {
+  const att = report.dynamicAttestation;
+  if (!att) return [];
+  const entries: KernelInfoEntry[] = [];
+
+  if (att.totalizationHazards && att.totalizationHazards.count > 0) {
+    const th = att.totalizationHazards;
+    const breakdown = Object.entries(th.byConstruct)
+      .sort(([, a], [, b]) => b - a)
+      .slice(0, 6)
+      .map(([k, v]) => `${k} (${v})`)
+      .join(', ');
+    const shownSamples = th.samples
+      .slice(0, 8)
+      .map((s) => `${s.decl}: ${s.construct}${s.type ? ` (${s.type})` : ''}`);
+    entries.push({
+      ruleId: 'kernel_totalization_hazards',
+      title: `Kernel-typed default-value / totalization audit found ${th.count} use${th.count === 1 ? '' : 's'} across compiled statements & definitions: ${breakdown}.`,
+      why: 'Lean defines totalized defaults (like x / 0 = 0, Nat subtraction truncating at 0, or Bochner integral returning 0 on non-integrable functions). Verify hypotheses guard denominators, domains, and integrability.',
+      samples: shownSamples,
+      extraCount: Math.max(0, th.samples.length - shownSamples.length),
+    });
+  }
+
+  if (att.noncomputableStatements && att.noncomputableStatements.constantCount > 0) {
+    const nc = att.noncomputableStatements;
+    const constList = nc.constants.slice(0, 8).join(', ');
+    const more = nc.constantCount > 8 ? ` (+${nc.constantCount - 8} more)` : '';
+    const shownSamples = nc.samples
+      .slice(0, 8)
+      .map((s) => `${s.theorem}: ${s.constants.join(', ')}`);
+    entries.push({
+      ruleId: 'kernel_noncomputable_statements',
+      title: `Exported theorem statements reference ${nc.constantCount} local \`noncomputable\` constant${nc.constantCount === 1 ? '' : 's'} across ${nc.theoremCount} theorem${nc.theoremCount === 1 ? '' : 's'}: ${constList}${more}.`,
+      why: 'Useful when manuscript prose claims an explicit or executable construction—confirm noncomputable definitions are intentional.',
+      samples: shownSamples,
+      extraCount: Math.max(0, nc.samples.length - shownSamples.length),
+    });
+  }
+
+  return entries;
+}
+
+function renderKernelInfoRow(
+  report: ScorecardReportV1,
+  entry: KernelInfoEntry,
+  options?: FindingsPanelOptions,
+): HTMLElement {
+  const issueUrl = buildIssueReportUrl({ report });
+  let copyBtn: HTMLButtonElement | null = null;
+  copyBtn = h(
+    'button',
+    {
+      className: 'btn btn-small btn-ghost finding-copy-btn',
+      type: 'button',
+      title: 'Copy this kernel verification note as Markdown',
+      onClick: async () => {
+        const md = [
+          `### [STAGE 2 · INFO] ${entry.ruleId}`,
+          '',
+          `- **Note:** ${entry.title}`,
+          `- **Why:** ${entry.why}`,
+          ...entry.samples.map((s) => `- \`${s}\``),
+        ].join('\n');
+        if (copyBtn && (await copyToClipboard(md))) {
+          flashButtonLabel(copyBtn, 'Copied!');
+        }
+      },
+    },
+    'Copy',
+  );
+
+  return h(
+    'li',
+    {
+      className: 'finding-item finding-info',
+      dataset: { stage: 'kernel', ruleId: entry.ruleId },
+    },
+    h(
+      'div',
+      { className: 'finding-head' },
+      h('span', { className: 'sev-badge sev-info' }, 'KERNEL · INFO'),
+      h('span', { className: 'finding-msg' }, entry.title),
+      h(
+        'div',
+        { className: 'finding-actions' },
+        copyBtn,
+        options?.onOpenKernelTab
+          ? h(
+              'button',
+              {
+                className: 'finding-glossary-link',
+                type: 'button',
+                onClick: () => options.onOpenKernelTab?.(),
+              },
+              'View in Step 2',
+            )
+          : null,
+        h(
+          'a',
+          {
+            className: 'dispute-link',
+            href: issueUrl,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+            title:
+              'Opens a pre-filled GitHub Issue on ANRGUSC/cLEANsheet to report a false positive or edge case (GitHub login required)',
+          },
+          'Report false positive (GitHub ↗)',
+        ),
+      ),
+    ),
+    h('p', { className: 'finding-info-why' }, `Why: ${entry.why}`),
+    entry.samples.length > 0
+      ? h(
+          'div',
+          { className: 'finding-locations-block' },
+          ...entry.samples.map((s) => h('code', { className: 'snippet-code' }, s)),
+          entry.extraCount > 0
+            ? h(
+                'span',
+                { className: 'finding-info-why' },
+                `+${entry.extraCount} more sample${entry.extraCount === 1 ? '' : 's'} in Stage 2 Kernel Verification.`,
+              )
+            : null,
+        )
+      : null,
+  );
+}
+
+function renderKernelSummaryStrip(
+  report: ScorecardReportV1,
+  options?: FindingsPanelOptions,
+): HTMLElement | null {
+  const att = report.dynamicAttestation;
+  if (!att) return null;
+
+  const shaMatches = att.commitSha.toLowerCase() === report.target.commitSha.toLowerCase();
+  const trustedProvenance = isTrustedRunnerProvenance(att, report.target.commitSha);
+  const cryptoVerified = isCryptographicallyVerifiedAttestation(att, report.target.commitSha);
+  const failed = !shaMatches || !att.buildPassed || !att.axiomClean;
+
+  const toneClass = failed ? 'is-fail' : cryptoVerified ? 'is-pass' : 'is-warn';
+  const pillClass = failed ? 'status-fail' : cryptoVerified ? 'status-pass' : 'status-warn';
+  const pillLabel = !shaMatches
+    ? 'SHA Mismatch'
+    : !att.buildPassed
+      ? att.buildStatus === 'fail_no_default_target'
+        ? 'Missing Target'
+        : 'Build Failed'
+      : !att.axiomClean
+        ? hasNonStandardAxiomFindings(att)
+          ? 'Non-Standard Axioms'
+          : 'Axiom Audit Error'
+        : cryptoVerified
+          ? '✓ Kernel Verified'
+          : 'Self-Reported';
+
+  const wallStr = att.wallTimeSec !== undefined ? `${att.wallTimeSec.toFixed(1)}s` : undefined;
+  const facts: string[] = [];
+
+  if (att.buildPassed) {
+    const bits: string[] = [];
+    if (att.builtModulesCount) bits.push(`${att.builtModulesCount} modules`);
+    if (wallStr) bits.push(wallStr);
+    facts.push(`Offline lake build passed${bits.length > 0 ? ` (${bits.join(' · ')})` : ''}`);
+  } else if (att.buildStatus === 'fail_no_default_target') {
+    facts.push(
+      att.fallbackBuild?.passed
+        ? `Bare lake build compiled 0 modules (fallback ${att.fallbackBuild.targets.join(', ')} passed)`
+        : 'Bare lake build compiled 0 modules (missing default target)',
+    );
+  } else {
+    facts.push(`Offline lake build failed (${att.buildStatus ?? 'error'})`);
+  }
+
+  if (att.axiomClean) {
+    const profile =
+      att.axiomProfile ??
+      (att.standardAxiomsUsed !== undefined
+        ? formatAxiomProfile(att.standardAxiomsUsed)
+        : undefined);
+    const shortProfile =
+      profile === 'Constructive (0 axioms)'
+        ? ' · Constructive'
+        : profile?.startsWith('Standard classical axioms')
+          ? ' · Classical'
+          : profile?.startsWith('Standard Lean axioms')
+            ? ' · Standard Lean'
+            : '';
+    facts.push(
+      `${att.checkedTheorems} theorem${att.checkedTheorems === 1 ? '' : 's'} axiom-clean${shortProfile}`,
+    );
+  } else if (hasNonStandardAxiomFindings(att)) {
+    facts.push(
+      att.unexpectedAxioms.length > 0
+        ? `${att.unexpectedAxioms.length} theorem${att.unexpectedAxioms.length === 1 ? '' : 's'} with non-standard axioms`
+        : 'Non-standard axioms detected',
+    );
+  } else if (att.buildPassed || att.fallbackBuild?.passed) {
+    facts.push('Axiom audit error (0 theorems checked)');
+  }
+
+  if (trustedProvenance) {
+    facts.push(
+      att.source === 'github-sigstore-attestation'
+        ? 'GitHub-hosted · Sigstore OIDC'
+        : 'GitHub-hosted · ANRG verify.yml',
+    );
+  } else {
+    facts.push('Unattested / local run');
+  }
+
+  const actionLinkUrl = att.attestationUrl || att.checkRunUrl;
+
+  return h(
+    'div',
+    {
+      className: `kernel-summary-strip ${toneClass}`,
+      id: 'unified-kernel-summary',
+      ariaLabel: 'Stage 2 Kernel Verification Summary',
+    },
+    h(
+      'div',
+      { className: 'kernel-summary-main' },
+      h('span', { className: `status-pill ${pillClass}` }, pillLabel),
+      h(
+        'span',
+        { className: 'kernel-summary-text' },
+        h('strong', null, 'Stage 2 Kernel Verification: '),
+        facts.join(' · '),
+      ),
+    ),
+    h(
+      'div',
+      { className: 'kernel-summary-actions' },
+      actionLinkUrl
+        ? h(
+            'a',
+            {
+              className: 'btn btn-small btn-ghost',
+              href: actionLinkUrl,
+              target: '_blank',
+              rel: 'noopener noreferrer',
+            },
+            att.attestationUrl ? 'Attestation ↗' : 'Actions Log ↗',
+          )
+        : null,
+      options?.onOpenKernelTab
+        ? h(
+            'button',
+            {
+              className: 'btn btn-small btn-secondary kernel-details-jump-btn',
+              type: 'button',
+              onClick: () => options.onOpenKernelTab?.(),
+            },
+            failed ? 'Logs & Re-run →' : 'Full Kernel Report →',
+          )
+        : null,
+    ),
+  );
+}
+
+/**
+ * Renders the unified, minimalist "Findings & Fixes" scorecard section encompassing
+ * BOTH Stage 1 (Static Hygiene) and Stage 2 (Clean-Room Kernel Verification) when both have run:
+ * - Single header with exact unified counts + Expand all + Copy AI Fix Prompt / Download .md
+ * - Compact Stage 2 Kernel Verification summary strip (when Stage 2 has run) so results are never hidden
+ * - Clean 1-line collapsed items sorted strictly P0 (Blocker) -> P1 (Unlocks Gold) -> P2 (Polish)
+ * - Quiet collapsed Informational Notes drawer at the bottom (Static + Kernel Expr review notes)
+ */
+export function renderFindingsAndFixes(
+  report: ScorecardReportV1,
+  options?: FindingsPanelOptions,
+): HTMLElement {
+  const { groups, infoEntries } = buildGroupedFindings(report);
+  const kernelFindings = buildKernelFindings(report);
+  const kernelInfoEntries = buildKernelInfoEntries(report);
+
+  // Avoid duplicating static info note when dynamic P0 missing_default_target is already shown
+  const hasDynamicMissingTarget = kernelFindings.some(
+    (k) => k.ruleId === 'dynamic_missing_default_target',
+  );
+  const filteredStaticInfo = hasDynamicMissingTarget
+    ? infoEntries.filter((e) => e.finding.ruleId !== 'missing_default_target')
+    : infoEntries;
+
+  const staticFailCount = report.categories.reduce(
     (sum, c) => sum + c.findings.filter((f) => f.severity === 'fail').length,
     0,
   );
+  const totalFailCount = staticFailCount + kernelFindings.length;
   const totalWarnCount = report.categories.reduce(
     (sum, c) => sum + c.findings.filter((f) => f.severity === 'warn').length,
     0,
   );
-  const totalInfoCount = infoEntries.length;
+  const totalInfoCount = filteredStaticInfo.length + kernelInfoEntries.length;
   const totalFindings = totalFailCount + totalWarnCount + totalInfoCount;
 
   const hasDynamicNotes = Boolean(
     report.dynamicAttestation &&
-      (!report.dynamicAttestation.buildPassed ||
-        !report.dynamicAttestation.axiomClean ||
-        (report.dynamicAttestation.totalizationHazards?.count ?? 0) > 0 ||
-        (report.dynamicAttestation.noncomputableStatements?.constantCount ?? 0) > 0),
+      (kernelFindings.length > 0 || kernelInfoEntries.length > 0),
   );
 
-  const renderedRows = groups.map((g) => renderGroupedFindingRow(report, g));
+  const renderedKernelRows = kernelFindings.map((k) => renderKernelFindingRow(report, k, options));
+  const renderedStaticRows = groups.map((g) => renderGroupedFindingRow(report, g));
+  const renderedRows = [...renderedKernelRows, ...renderedStaticRows];
   const detailElements = renderedRows.map((r) => r.detailsEl);
 
   let expandToggleBtn: HTMLButtonElement | null = null;
@@ -542,9 +1188,10 @@ export function renderFindingsAndFixes(report: ScorecardReportV1): HTMLElement {
   }
 
   const reportIssueUrl = buildIssueReportUrl({ report });
+  const kernelSummaryStrip = renderKernelSummaryStrip(report, options);
 
   const infoDrawerEl =
-    infoEntries.length > 0
+    totalInfoCount > 0
       ? h(
           'details',
           { className: 'info-notes-drawer' },
@@ -556,7 +1203,8 @@ export function renderFindingsAndFixes(report: ScorecardReportV1): HTMLElement {
           h(
             'ul',
             { className: 'findings-list info-notes-list' },
-            ...infoEntries.map(({ category, finding }) => renderInfoRow(report, category, finding)),
+            ...kernelInfoEntries.map((entry) => renderKernelInfoRow(report, entry, options)),
+            ...filteredStaticInfo.map(({ category, finding }) => renderInfoRow(report, category, finding)),
           ),
         )
       : null;
@@ -620,6 +1268,7 @@ export function renderFindingsAndFixes(report: ScorecardReportV1): HTMLElement {
         ),
       ),
     ),
+    kernelSummaryStrip,
     renderedRows.length > 0
       ? h(
           'ol',
@@ -629,8 +1278,8 @@ export function renderFindingsAndFixes(report: ScorecardReportV1): HTMLElement {
       : h(
           'p',
           { className: 'clean-note' },
-          hasDynamicNotes
-            ? 'Zero static blockers or warnings across all six grading categories. Use "Copy AI Fix Prompt (All Findings)" above to inspect dynamic verification notes.'
+          report.dynamicAttestation
+            ? 'Clean sheet! Zero blockers or warnings across Static Hygiene (6 categories) and Clean-Room Kernel Verification.'
             : 'Clean sheet! Zero blockers or warnings across all six grading categories.',
         ),
     infoDrawerEl,

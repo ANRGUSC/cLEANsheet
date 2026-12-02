@@ -1107,6 +1107,68 @@ code,
 }
 
 /* Unified Findings & Fixes Card */
+.kernel-summary-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem 0.85rem;
+  padding: 0.65rem 0.85rem;
+  margin-bottom: 0.75rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  border-left-width: 3px;
+  background: var(--surface-subtle);
+  font-size: 0.82rem;
+}
+
+.kernel-summary-strip.is-pass {
+  border-left-color: var(--pass-fg);
+  background: linear-gradient(90deg, var(--pass-bg), var(--surface-subtle) 45%);
+}
+
+.kernel-summary-strip.is-warn {
+  border-left-color: var(--warn-fg);
+  background: linear-gradient(90deg, var(--warn-bg), var(--surface-subtle) 45%);
+}
+
+.kernel-summary-strip.is-fail {
+  border-left-color: var(--fail-fg);
+  background: linear-gradient(90deg, var(--fail-bg), var(--surface-subtle) 45%);
+}
+
+.kernel-summary-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.kernel-summary-text {
+  color: var(--text);
+  line-height: 1.4;
+}
+
+.kernel-summary-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.stage-tag-pill {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 650;
+  padding: 0.1rem 0.44rem;
+  border-radius: 999px;
+  background: var(--info-bg);
+  color: var(--info-fg);
+  white-space: nowrap;
+}
+
 .findings-fix-list {
   gap: 0.45rem;
 }

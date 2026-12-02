@@ -802,4 +802,84 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
     expect(net.unauthorizedExternalCalls).toEqual([]);
     expect(errors).toEqual([]);
   });
+
+  test('13. Unified Findings & Fixes shows Stage 2 Kernel Verification result on initial load with accurate Verdict badges and trust line', async ({
+    context,
+    page,
+  }) => {
+    const silverSha = '8'.repeat(40);
+    const silverRepo: MockRepoSpec = {
+      owner: 'silsilatun',
+      repo: 'optimal-auction-demo',
+      defaultBranch: 'main',
+      refs: { main: silverSha },
+      commits: {
+        [silverSha]: {
+          'lean-toolchain': 'leanprover/lean4:v4.20.0\n',
+          'lakefile.toml': 'name = "auction"\ndefaultTargets = ["Auction"]\n[[lean_lib]]\nname = "Auction"\n',
+          'Auction.lean': 'theorem opt_ok : True := trivial\n#eval 1 + 1\n',
+          'README.md': '# Auction\n',
+        },
+      },
+    };
+
+    const net = await installMockNetwork(context, {
+      repos: [silverRepo],
+      worker: {
+        verifyStatus: {
+          [`silsilatun/optimal-auction-demo@${silverSha}`]: {
+            status: 'cached',
+            cached: true,
+            attestation: {
+              source: 'worker-verified-cache',
+              schemaVersion: 'cleansheet-dynamic.v2',
+              verifierVersion: '2.1.0',
+              commitSha: silverSha,
+              buildStatus: 'pass',
+              buildPassed: true,
+              builtModulesCount: 42,
+              axiomClean: true,
+              checkedTheorems: 120,
+              standardAxiomsUsed: ['Classical.choice', 'Quot.sound', 'propext'],
+              axiomProfile: 'Standard classical axioms (Classical.choice, Quot.sound, propext)',
+              unexpectedAxioms: [],
+              totalizationHazards: {
+                count: 5,
+                byConstruct: { 'HDiv.hDiv': 5 },
+                samples: [{ decl: 'Auction.priceRatio', construct: 'HDiv.hDiv', type: 'Real' }],
+              },
+              wallTimeSec: 34.5,
+              verifiedWorkflowRef: 'ANRGUSC/cLEANsheet/.github/workflows/verify.yml@refs/heads/main',
+              runnerEnvironment: 'github-hosted',
+              checkRunUrl: 'https://github.com/ANRGUSC/cLEANsheet/actions/runs/99999',
+            },
+          },
+        },
+      },
+    });
+    const errors = attachPageErrorGuard(page);
+
+    await page.goto(`./?repo=silsilatun/optimal-auction-demo&ref=${silverSha}`);
+
+    // Verdict Card accurately labels verified kernel pass (NOT Self-Reported), omits Detected evidence, and fixes trust line
+    await expect(page.locator('.tier-silver')).toHaveText('cLEANsheet Static Silver');
+    await expect(page.locator('.banner-badges')).toContainText('✓ Kernel Verified');
+    await expect(page.locator('.banner-badges')).not.toContainText('Self-Reported Dynamic Result');
+    await expect(page.locator('.evidence-row')).toHaveCount(0);
+    await expect(page.locator('.trust-line')).not.toContainText('Static hygiene check only');
+    await expect(page.locator('.trust-line')).toContainText('Clean-room lake build & transitive axiom audit passed');
+
+    // Stage 2 Kernel Verification summary is immediately visible inside Findings & Fixes without switching tabs
+    await expect(page.locator('#unified-kernel-summary')).toBeVisible();
+    await expect(page.locator('#unified-kernel-summary')).toContainText('42 modules');
+    await expect(page.locator('#unified-kernel-summary')).toContainText('120 theorems axiom-clean');
+
+    // Clicking "Full Kernel Report →" jumps cleanly to Tab 2
+    await page.locator('.kernel-details-jump-btn').click();
+    await expect(page.locator('#dynamic-result-summary')).toBeVisible();
+    await expect(page.locator('#dynamic-result-summary')).toContainText('120 theorems');
+
+    expect(net.unauthorizedExternalCalls).toEqual([]);
+    expect(errors).toEqual([]);
+  });
 });

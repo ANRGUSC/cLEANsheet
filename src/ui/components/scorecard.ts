@@ -1,3 +1,4 @@
+import { isCryptographicallyVerifiedAttestation } from '../../core/dynamic';
 import { buildFindingMarkdown, buildIssueReportUrl } from '../../core/export';
 import { CITATION_META, TOOL_META } from '../../core/metadata';
 import type { CategoryVerdict, Finding, ScorecardReportV1 } from '../../core/types';
@@ -42,7 +43,12 @@ function formatParadigmLabel(paradigm: ScorecardReportV1['summary']['authoringPa
  * received its tier so reviewers and authors grasp the outcome in <5 seconds.
  */
 function buildVerdictHeadline(report: ScorecardReportV1): string {
-  const { summary, categories } = report;
+  const { summary, categories, target } = report;
+  const att = report.dynamicAttestation;
+  const shaMatches = att ? att.commitSha.toLowerCase() === target.commitSha.toLowerCase() : false;
+  const cryptoVerified = isCryptographicallyVerifiedAttestation(att, target.commitSha);
+  const kernelFailed = Boolean(att && (!shaMatches || !att.buildPassed || !att.axiomClean));
+
   const failingCats = categories.filter((c) => c.status === 'Fail');
   const warningCats = categories.filter((c) => c.status === 'Warn');
   const failFindingCount = failingCats.reduce(
@@ -55,18 +61,25 @@ function buildVerdictHeadline(report: ScorecardReportV1): string {
   );
 
   if (summary.tier === 'Gold' && summary.verificationScope === 'dynamic-verified') {
-    const att = report.dynamicAttestation;
     const thmCount = att?.checkedTheorems ?? summary.theoremCount;
     return `Clean-room Lean 4 kernel build & axiom audit verified (${thmCount} theorems, zero non-standard axioms).`;
   }
 
   if (summary.tier === 'Gold') {
-    const ev =
-      summary.goldEvidence.length > 0
-        ? ` — ${summary.goldEvidence.slice(0, 2).join(' · ')}.`
-        : '.';
-    return `All 6 static hygiene categories passed${ev}`;
+    if (kernelFailed) {
+      return 'All 6 static hygiene categories passed, but Stage 2 kernel verification reported issues.';
+    }
+    if (att) {
+      return `All 6 static hygiene categories passed — self-reported kernel result loaded (${att.checkedTheorems} theorems).`;
+    }
+    return 'All 6 static hygiene categories passed — ready for Stage 2 kernel verification.';
   }
+
+  const kernelNote = cryptoVerified && att
+    ? ` Clean-room kernel build verified (${att.checkedTheorems} theorems).`
+    : kernelFailed
+      ? ' Stage 2 kernel verification also reported issues.'
+      : '';
 
   if (failingCats.length > 0) {
     const countLabel =
@@ -80,7 +93,7 @@ function buildVerdictHeadline(report: ScorecardReportV1): string {
       warnFindingCount > 0
         ? ` and ${warnFindingCount} warning${warnFindingCount === 1 ? '' : 's'}`
         : '';
-    return `${countLabel}${warnSuffix} in ${names}${more}.`;
+    return `${countLabel}${warnSuffix} in ${names}${more}.${kernelNote}`;
   }
 
   if (summary.incompleteScan) {
@@ -95,10 +108,73 @@ function buildVerdictHeadline(report: ScorecardReportV1): string {
       .map((c) => c.title)
       .join(' & ');
     const more = warningCats.length > 2 ? ` (+${warningCats.length - 2} more)` : '';
-    return `Zero blockers; ${countLabel} this audit at Silver (${names}${more}).`;
+    return `Zero blockers; ${countLabel} Static Hygiene at Silver (${names}${more}).${kernelNote}`;
   }
 
-  return 'Static hygiene review complete.';
+  return cryptoVerified && att
+    ? `Static hygiene review complete; clean-room kernel build verified (${att.checkedTheorems} theorems).`
+    : 'Static hygiene review complete.';
+}
+
+function renderDynamicBadgePill(report: ScorecardReportV1): HTMLElement | null {
+  const att = report.dynamicAttestation;
+  if (!att || report.summary.verificationScope === 'dynamic-verified') return null;
+
+  const shaMatches = att.commitSha.toLowerCase() === report.target.commitSha.toLowerCase();
+  const cryptoVerified = isCryptographicallyVerifiedAttestation(att, report.target.commitSha);
+
+  if (cryptoVerified) {
+    return h(
+      'span',
+      {
+        className: 'status-pill status-pass',
+        title:
+          'Clean-room offline lake build and transitive axiom audit passed on a verified GitHub-hosted runner. Resolve remaining Static Hygiene items to earn Verified Gold.',
+      },
+      '✓ Kernel Verified',
+    );
+  }
+
+  if (shaMatches && att.buildPassed && att.axiomClean) {
+    return h(
+      'span',
+      {
+        className: 'status-pill status-warn',
+        title:
+          'Uploaded or unattested dynamic build/axiom result. Run via Shared Cloud or Your Own Fork for Sigstore-attested Verified Gold.',
+      },
+      'Self-Reported Dynamic Result',
+    );
+  }
+
+  const failLabel = !shaMatches
+    ? 'Kernel SHA Mismatch'
+    : att.buildStatus === 'fail_no_default_target'
+      ? 'Missing Default Target'
+      : 'Kernel Check Failed';
+  return h('span', { className: 'status-pill status-fail' }, failLabel);
+}
+
+function buildTrustLineText(report: ScorecardReportV1): string {
+  const { summary, target } = report;
+  const att = report.dynamicAttestation;
+
+  if (summary.verificationScope === 'dynamic-verified') {
+    return 'Verified via clean-room kernel replay + static hygiene. Semantic equivalence with manuscript prose still requires human review. ';
+  }
+
+  if (att) {
+    const shaMatches = att.commitSha.toLowerCase() === target.commitSha.toLowerCase();
+    if (isCryptographicallyVerifiedAttestation(att, target.commitSha)) {
+      return 'Clean-room lake build & transitive axiom audit passed (resolve remaining static items for Verified Gold). Semantic equivalence with manuscript prose still requires human review. ';
+    }
+    if (!shaMatches || !att.buildPassed || !att.axiomClean) {
+      return 'Includes static hygiene + clean-room kernel verification (see kernel issues below). Semantic equivalence with manuscript prose still requires human review. ';
+    }
+    return 'Includes static hygiene + self-reported dynamic build/axiom result (unattested). Semantic equivalence with manuscript prose still requires human review. ';
+  }
+
+  return 'Static hygiene check only so far — run Step 2 (Kernel Verification) for offline lake build and transitive axiom checks. Prose equivalence always requires human review. ';
 }
 
 const PAPER_TERM_RULE_IDS = new Set([
@@ -344,21 +420,7 @@ export function renderVerdictCard(
           summary.operationalCoreModel
             ? h('span', { className: 'pill' }, 'Zero-Mathlib Core Model')
             : null,
-          report.dynamicAttestation && summary.verificationScope !== 'dynamic-verified'
-            ? h(
-                'span',
-                {
-                  className: `status-pill ${
-                    report.dynamicAttestation.buildPassed && report.dynamicAttestation.axiomClean
-                      ? 'status-warn'
-                      : 'status-fail'
-                  }`,
-                },
-                report.dynamicAttestation.buildPassed && report.dynamicAttestation.axiomClean
-                  ? 'Self-Reported Dynamic Result'
-                  : 'Dynamic Check Failed',
-              )
-            : null,
+          renderDynamicBadgePill(report),
         ),
         h('p', { className: 'verdict-headline' }, buildVerdictHeadline(report)),
       ),
@@ -431,24 +493,13 @@ export function renderVerdictCard(
       ),
     ),
 
-    summary.goldEvidence.length > 0
-      ? h(
-          'div',
-          { className: 'evidence-row' },
-          h('span', { className: 'evidence-label' }, 'Detected evidence:'),
-          ...summary.goldEvidence.map((ev) => h('span', { className: 'evidence-pill' }, ev)),
-        )
-      : null,
-
     h(
       'div',
       { className: 'trust-line' },
       h(
         'span',
         null,
-        summary.verificationScope === 'dynamic-verified'
-          ? 'Verified via clean-room kernel replay + static hygiene. Semantic equivalence with manuscript prose still requires Layer A review. '
-          : 'Static hygiene check only — does not execute lake build, check transitive dependency axioms, or verify prose equivalence. ',
+        buildTrustLineText(report),
         h(
           'a',
           {
@@ -532,6 +583,6 @@ export function renderScorecard(
     'div',
     { className: 'scorecard-stack' },
     renderVerdictCard(report, cb),
-    renderFindingsAndFixes(report),
+    renderFindingsAndFixes(report, { onOpenKernelTab: cb.onOpenKernelVerification }),
   );
 }

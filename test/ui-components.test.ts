@@ -969,4 +969,156 @@ describe('UI components & XSS safety (happy-dom)', () => {
     expect(infoDrawer!.open).toBe(false);
     expect(infoDrawer!.textContent).toContain('Why:');
   });
+
+  it('v2.11.0 UX: accurately badges Silver+KernelVerified, fixes trust line, removes Detected evidence tokens, and unifies Stage 2 kernel results into Findings & Fixes', () => {
+    // 1. Static Silver repo with cryptographically verified ANRG clean-room kernel pass (like silsilatun/optimal_auction_lean)
+    const silverSnap: RepoSnapshot = {
+      sourceKind: 'github-public',
+      owner: 'silsilatun',
+      repo: 'optimal_auction_lean',
+      commitSha: SHA_A,
+      defaultBranch: 'main',
+      defaultBranchHeadSha: SHA_A,
+      allPaths: ['lean-toolchain', 'lakefile.toml', 'Main.lean', 'README.md'],
+      files: {
+        'lean-toolchain': 'leanprover/lean4:v4.20.0\n',
+        'lakefile.toml': 'name = "auction"\ndefaultTargets = ["Main"]\n[[lean_lib]]\nname = "Main"\n',
+        'Main.lean': 'theorem auction_opt : True := trivial\n#eval 1 + 1\n',
+        'README.md': '# Optimal Auction\n',
+      },
+      githubLicenseSpdx: null,
+    };
+
+    const silverStatic = analyzeSnapshot(silverSnap, '2026-12-02T21:00:00Z');
+    expect(silverStatic.summary.tier).toBe('Silver');
+
+    const silverKernelPassed = applyDynamicAttestation(silverStatic, {
+      source: 'worker-verified-cache',
+      schemaVersion: 'cleansheet-dynamic.v2',
+      verifierVersion: '2.1.0',
+      commitSha: SHA_A,
+      buildStatus: 'pass',
+      buildPassed: true,
+      builtModulesCount: 184,
+      axiomClean: true,
+      checkedTheorems: 750,
+      standardAxiomsUsed: ['Classical.choice', 'Quot.sound', 'propext'],
+      axiomProfile: 'Standard classical axioms (Classical.choice, Quot.sound, propext)',
+      unexpectedAxioms: [],
+      totalizationHazards: {
+        count: 12,
+        byConstruct: { 'HDiv.hDiv': 8, 'Real.sqrt': 4 },
+        samples: [{ decl: 'ShiftedAuction.reserve', construct: 'Real.sqrt' }],
+      },
+      noncomputableStatements: {
+        constantCount: 2,
+        theoremCount: 3,
+        constants: ['ShiftedAuction.alpha', 'ShiftedAuction.beta'],
+        samples: [{ theorem: 'ShiftedAuction.main', constants: ['ShiftedAuction.alpha'] }],
+      },
+      wallTimeSec: 483.99,
+      runnerEnvironment: 'github-hosted',
+      verifiedWorkflowRef: 'ANRGUSC/cLEANsheet/.github/workflows/verify.yml@refs/heads/main',
+      checkRunUrl: 'https://github.com/ANRGUSC/cLEANsheet/actions/runs/46966298160',
+    });
+
+    const onOpenKernel = vi.fn();
+    const scEl = renderScorecard(silverKernelPassed, {
+      onAuditLatestHead: vi.fn(),
+      onOpenKernelVerification: onOpenKernel,
+    });
+
+    // Comment 4: Must show green "✓ Kernel Verified", NEVER "Self-Reported Dynamic Result"
+    expect(scEl.querySelector('.banner-badges')?.textContent).toContain('✓ Kernel Verified');
+    expect(scEl.querySelector('.banner-badges')?.textContent).not.toContain('Self-Reported Dynamic Result');
+
+    // Comment 1: Trust line must NOT claim "Static hygiene check only" when kernel verification ran
+    const trustLine = scEl.querySelector('.trust-line')?.textContent ?? '';
+    expect(trustLine).not.toContain('Static hygiene check only');
+    expect(trustLine).toContain('Clean-room lake build & transitive axiom audit passed');
+
+    // Comment 3: Confusing "Detected evidence:" tokens removed from Verdict Card
+    expect(scEl.querySelector('.evidence-row')).toBeNull();
+    expect(scEl.textContent).not.toContain('Detected evidence:');
+
+    // Comment 2: Unified Findings & Fixes surfaces Stage 2 Kernel summary strip + Kernel Expr notes
+    const summaryStrip = scEl.querySelector('#unified-kernel-summary');
+    expect(summaryStrip).not.toBeNull();
+    expect(summaryStrip?.className).toContain('is-pass');
+    expect(summaryStrip?.textContent).toContain('184 modules');
+    expect(summaryStrip?.textContent).toContain('750 theorems axiom-clean');
+    summaryStrip?.querySelector<HTMLButtonElement>('.kernel-details-jump-btn')?.click();
+    expect(onOpenKernel).toHaveBeenCalledTimes(1);
+
+    const infoDrawer = scEl.querySelector<HTMLDetailsElement>('.info-notes-drawer');
+    expect(infoDrawer?.textContent).toContain('KERNEL · INFO');
+    expect(infoDrawer?.textContent).toContain('ShiftedAuction.reserve: Real.sqrt');
+    expect(infoDrawer?.textContent).toContain('ShiftedAuction.main: ShiftedAuction.alpha');
+
+    // Every .finding-item (including KERNEL · INFO rows) has a Copy button
+    expect(scEl.querySelectorAll('.finding-item').length).toBe(
+      scEl.querySelectorAll('.finding-copy-btn').length,
+    );
+
+    // 2. Static Gold repo with Stage 2 Kernel failure (missing default target) -> P0 Blocker right in Findings & Fixes, NEVER "All clear"
+    const goldSnap: RepoSnapshot = {
+      sourceKind: 'github-public',
+      owner: 'example-lab',
+      repo: 'no-default-target',
+      commitSha: SHA_A,
+      defaultBranch: 'main',
+      defaultBranchHeadSha: SHA_A,
+      allPaths: [
+        'lean-toolchain',
+        'lakefile.lean',
+        'Main.lean',
+        '.github/workflows/ci.yml',
+        'README.md',
+        'LICENSE',
+      ],
+      files: {
+        'lean-toolchain': 'leanprover/lean4:v4.20.0\n',
+        'lakefile.lean': 'import Lake\nopen Lake DSL\npackage Demo\nlean_lib Demo\n',
+        'Main.lean': 'theorem ok : True := trivial\nexample : ∃ n : Nat, n = 0 := ⟨0, rfl⟩\n#print axioms ok\n',
+        '.github/workflows/ci.yml': 'steps:\n  - run: lake build\n',
+        'README.md': '# Demo\n| Paper | Lean |\n| :--- | :--- |\n| Thm 1 | `ok` |\nAI disclosure: none.\n',
+        LICENSE: 'MIT\n',
+      },
+    };
+    const goldStatic = analyzeSnapshot(goldSnap, '2026-12-02T21:00:00Z');
+    expect(goldStatic.summary.tier).toBe('Gold');
+
+    const goldKernelFailed = applyDynamicAttestation(goldStatic, {
+      source: 'worker-verified-cache',
+      schemaVersion: 'cleansheet-dynamic.v2',
+      verifierVersion: '2.1.0',
+      commitSha: SHA_A,
+      buildStatus: 'fail_no_default_target',
+      buildPassed: false,
+      builtModulesCount: 0,
+      declaredLibs: ['Demo'],
+      fallbackBuild: { targets: ['Demo'], passed: true, builtModulesCount: 3, wallTimeSec: 8.1 },
+      axiomClean: true,
+      auditedViaFallback: true,
+      checkedTheorems: 10,
+      unexpectedAxioms: [],
+      runnerEnvironment: 'github-hosted',
+      verifiedWorkflowRef: 'ANRGUSC/cLEANsheet/.github/workflows/verify.yml@refs/heads/main',
+    });
+
+    const failSc = renderScorecard(goldKernelFailed, {
+      onAuditLatestHead: vi.fn(),
+      onOpenKernelVerification: vi.fn(),
+    });
+    expect(failSc.querySelector('.banner-badges')?.textContent).toContain('Missing Default Target');
+    expect(failSc.querySelector('.trust-line')?.textContent).not.toContain('Static hygiene check only');
+    const findingsCard = failSc.querySelector('.findings-fixes-card')!;
+    expect(findingsCard.querySelector('.section-head-badges')?.textContent).toContain('1 blocker');
+    expect(findingsCard.querySelector('.section-head-badges')?.textContent).not.toContain('All clear');
+    expect(findingsCard.querySelector('#unified-kernel-summary')?.className).toContain('is-fail');
+    const kernelItem = findingsCard.querySelector<HTMLLIElement>('[data-rule-id="dynamic_missing_default_target"]');
+    expect(kernelItem).not.toBeNull();
+    expect(kernelItem?.textContent).toContain('Stage 2 · Kernel');
+    expect(kernelItem?.textContent).toContain('@[default_target]');
+  });
 });

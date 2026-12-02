@@ -24,6 +24,9 @@ const REMEDIATION_RULE_IDS: Record<string, readonly string[]> = {
  * without duplicating unrelated warnings from the same category.
  */
 function findMatchingFindings(report: ScorecardReportV1, item: RemediationItem): Finding[] {
+  // Dynamic kernel verification items are self-contained and do not pull static category findings
+  if (item.id.startsWith('dynamic:')) return [];
+
   const category = report.categories.find((c) => c.id === item.categoryId);
   if (!category) return [];
 
@@ -251,7 +254,9 @@ export function buildAgentFixPrompt(
   const totalCategoryFindings = report.categories.reduce((sum, c) => sum + c.findings.length, 0);
 
   const scopeLabel = singleItem
-    ? `this cLEANsheet ${singleItem.priority} static hygiene issue`
+    ? singleItem.id.startsWith('dynamic:')
+      ? `this cLEANsheet ${singleItem.priority} clean-room kernel verification issue`
+      : `this cLEANsheet ${singleItem.priority} static hygiene issue`
     : p0Count > 0
       ? `the ${p0Count} blocking (P0) fix(es) and all remaining cLEANsheet scorecard findings (${totalCategoryFindings} total across 6 categories)`
       : items.length > 0
