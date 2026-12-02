@@ -31,14 +31,26 @@ CHECK_AXIOMS_LIB = Path("/opt/sandbox/check_axioms.lean")
 
 def _strip_mirror_warnings(text: str) -> str:
     """Drop Lake git-status warnings caused by read-only symlinked .lake/packages mirrors."""
-    cleaned_lines = [
-        line
-        for line in text.splitlines()
-        if not re.match(
+    lines = text.splitlines()
+    cleaned_lines: list[str] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if re.match(
             r"^\s*warning:\s+[^:]+:\s+repository\s+'/work/repo/\.lake/packages/[^']+'\s+has local changes\s*$",
             line,
-        )
-    ]
+        ):
+            i += 1
+            continue
+        if (
+            re.match(r"^\s*warning:\s+[^:]+:\s+repository has local changes:\s*$", line)
+            and i + 1 < len(lines)
+            and re.match(r"^\s+/work/repo/\.lake/packages/\S+\s*$", lines[i + 1])
+        ):
+            i += 2
+            continue
+        cleaned_lines.append(line)
+        i += 1
     return "\n".join(cleaned_lines).strip()
 
 
@@ -119,10 +131,38 @@ def _filter_p4_challenge_modules(mods: list[str]) -> list[str]:
     return filtered if filtered else mods
 
 
+_PLAIN_LEAN_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_']*$")
+_LEAN_RESERVED_MODULE_SEGMENTS = frozenset({
+    "import", "module", "public", "private", "protected", "meta", "all",
+    "namespace", "section", "end", "open", "variable", "universe",
+    "def", "theorem", "lemma", "axiom", "opaque", "abbrev", "example",
+    "structure", "class", "instance", "inductive", "where", "with",
+    "let", "have", "in", "by", "do", "if", "then", "else", "match", "fun",
+})
+
+
+def _format_lean_module_segment(seg: str) -> str:
+    if seg.startswith("«") and seg.endswith("»") and len(seg) >= 2:
+        return seg
+    if _PLAIN_LEAN_IDENT_RE.match(seg) and seg not in _LEAN_RESERVED_MODULE_SEGMENTS:
+        return seg
+    return f"«{seg}»"
+
+
+def _format_lean_module_name(mod: str) -> str:
+    """Format a dotted Lean 4 module path, escaping non-identifier segments (e.g. hyphens) with «...»."""
+    return ".".join(_format_lean_module_segment(part) for part in mod.split(".") if part)
+
+
 def _make_axiom_driver(imports: list[str], prefixes: list[str]) -> str:
     body = CHECK_AXIOMS_LIB.read_text(encoding="utf-8").replace("import Lean\n", "", 1)
-    imp_lines = "\n".join(["import Lean"] + [f"import {m}" for m in imports])
-    pref_lit = "[" + ", ".join(f'"{p}"' for p in prefixes) + "]"
+    imp_lines = "\n".join(["import Lean"] + [f"import {_format_lean_module_name(m)}" for m in imports])
+    expanded_prefixes: list[str] = []
+    for p in prefixes:
+        for candidate in (p, _format_lean_module_name(p)):
+            if candidate and candidate not in expanded_prefixes:
+                expanded_prefixes.append(candidate)
+    pref_lit = "[" + ", ".join(json.dumps(p, ensure_ascii=False) for p in expanded_prefixes) + "]"
     return (
         f"{imp_lines}\n"
         f"{body}\n\n"
