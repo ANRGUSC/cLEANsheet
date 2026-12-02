@@ -817,4 +817,103 @@ describe('v2 Gated Clean-Room Verification Worker (/verify, /verify/status, /ver
     expect(failRes.status).toBe('not_found');
     expect(failRes.cached).toBe(false);
   });
+
+  it('fetches comparator.json during server-side static pre-gate so P4 challenge stubs do not fail with STATIC_PREGATE_FAILED', async () => {
+    const kv = makeMemoryKv();
+    const dispatched: Array<{ url: string; body: string }> = [];
+    const fetchedRawPaths: string[] = [];
+    const SHA_P4 = 'f'.repeat(40);
+    const env: WorkerEnv = {
+      GITHUB_DISPATCH_TOKEN: 'ghp_dispatch',
+      REVIEWER_PASSCODES: 'ICML-2026',
+      MAX_USER_DAILY_BUILDS: '5',
+      MAX_GLOBAL_DAILY_BUILDS: '40',
+    };
+
+    const p4Files: Record<string, string> = {
+      'lean-toolchain': 'leanprover/lean4:v4.37.0-rc1\n',
+      'lakefile.toml': [
+        'name = "CompactSVGD"',
+        'defaultTargets = ["CompactSVGD"]',
+        '[[lean_lib]]',
+        'name = "CompactSVGD"',
+        '[[lean_lib]]',
+        'name = "CompactSVGDChallenge"',
+      ].join('\n'),
+      'lake-manifest.json': JSON.stringify({ version: '1.1.0', packages: [] }),
+      'comparator.json': JSON.stringify({
+        challenge_module: 'CompactSVGDChallenge.Paper',
+        solution_module: 'CompactSVGD.Paper',
+        theorem_names: ['SVGD.ksd_nonneg'],
+      }),
+      'CompactSVGD/Definitions.lean': 'module\nnamespace SVGD\ndef ksd : Nat := 0\nend SVGD\n',
+      'CompactSVGD/Paper.lean': [
+        'module',
+        'public import CompactSVGD.Definitions',
+        'namespace SVGD',
+        'theorem ksd_nonneg : ksd = 0 := rfl',
+        'end SVGD',
+      ].join('\n'),
+      'CompactSVGDChallenge/Paper.lean': [
+        'module',
+        'public import CompactSVGD.Definitions',
+        'namespace SVGD',
+        'theorem ksd_nonneg : ksd = 0 := by sorry',
+        'end SVGD',
+      ].join('\n'),
+      'README.md': '# CompactSVGD\n',
+    };
+
+    const mockFetch: typeof fetch = async (url, init) => {
+      const s = String(url);
+      if (s === 'https://api.github.com/repos/gaetanserre/CompactSVGD') {
+        return new Response(
+          JSON.stringify({ default_branch: 'main', private: false, license: { spdx_id: 'Apache-2.0' } }),
+          { status: 200 },
+        );
+      }
+      if (s.includes(`/git/trees/${SHA_P4}`)) {
+        return new Response(
+          JSON.stringify({
+            truncated: false,
+            tree: Object.entries(p4Files).map(([path, content]) => ({
+              path,
+              type: 'blob',
+              size: content.length,
+            })),
+          }),
+          { status: 200 },
+        );
+      }
+      const rawPrefix = `https://raw.githubusercontent.com/gaetanserre/CompactSVGD/${SHA_P4}/`;
+      if (s.startsWith(rawPrefix)) {
+        const rel = decodeURIComponent(s.slice(rawPrefix.length));
+        fetchedRawPaths.push(rel);
+        const content = p4Files[rel];
+        if (content !== undefined) {
+          return new Response(content, { status: 200 });
+        }
+        return new Response('Not found', { status: 404 });
+      }
+      if (s.includes('/actions/workflows/verify.yml/dispatches')) {
+        dispatched.push({ url: s, body: String(init?.body ?? '') });
+        return new Response(null, { status: 204 });
+      }
+      return new Response('Not found', { status: 404 });
+    };
+
+    const res = await handleWorkerRequest(
+      new Request('https://worker.dev/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Reviewer-Passcode': 'ICML-2026' },
+        body: JSON.stringify({ owner: 'gaetanserre', repo: 'CompactSVGD', commitSha: SHA_P4 }),
+      }),
+      env,
+      { kv, now: () => NOW, fetchImpl: mockFetch },
+    );
+
+    expect(fetchedRawPaths).toContain('comparator.json');
+    expect(res.status).toBe(202);
+    expect(dispatched).toHaveLength(1);
+  });
 });

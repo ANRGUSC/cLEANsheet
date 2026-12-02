@@ -3,6 +3,8 @@ import {
   buildDynamicCacheKey,
   classifyExcludedPath,
   evaluateStaticPreGate,
+  isCompanionDocFilename,
+  isComparatorConfigPath,
   isTrustedWorkflowRef,
   parseDynamicReportV2,
   TOOL_META,
@@ -260,6 +262,9 @@ function isPreGateRelevantPath(path: string, subdirPrefix: string): boolean {
     base.startsWith('license')
   ) {
     return true;
+  }
+  if (isComparatorConfigPath(path) || isCompanionDocFilename(base)) {
+    return classifyExcludedPath(path) === null;
   }
   if (lower.startsWith('.github/workflows/') && (lower.endsWith('.yml') || lower.endsWith('.yaml'))) {
     return true;
