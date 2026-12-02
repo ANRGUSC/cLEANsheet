@@ -10,6 +10,7 @@ export type FindingPriority = 'P0' | 'P1' | 'P2' | 'INFO';
 
 export interface RuleFixGuidance {
   title: string;
+  why: string;
   guidance: string;
   remediationId?: string;
 }
@@ -32,53 +33,62 @@ const RULE_FIX_GUIDANCE: Record<string, RuleFixGuidance> = {
   // Category 1: Soundness & Axioms
   sorry_in_library: {
     title: 'Eliminate unresolved `sorry` in proof modules',
+    why: 'A single `sorry` introduces Lean\'s unsound `sorryAx` axiom, allowing any false statement to typecheck and invalidating every theorem that depends on it (Survey Mode #6).',
     guidance:
-      'Replace every unresolved `sorry` in declared proof libraries with complete proofs so the Lean kernel checks every theorem end to end (Survey Mode #6).',
+      'Replace every unresolved `sorry` in declared proof libraries with complete proofs so the Lean kernel checks every theorem end to end.',
     remediationId: 'fix-sorry-admit',
   },
   sorry_ax_in_library: {
     title: 'Remove direct `sorryAx` references in proof modules',
+    why: '`sorryAx` is the underlying unsound axiom behind `sorry`; referencing it directly bypasses proof checking just like `sorry`.',
     guidance:
       'Remove all `sorryAx` usages and prove the corresponding statements directly inside Lean.',
     remediationId: 'fix-sorry-admit',
   },
   admit_in_library: {
     title: 'Eliminate tactic `admit` in proof modules',
+    why: 'The `admit` tactic closes any proof goal by inserting `sorryAx`, leaving the claim unproved and breaking soundness.',
     guidance:
       'Replace every tactic `admit` in proof modules with a complete proof term.',
     remediationId: 'fix-sorry-admit',
   },
   native_decide_in_library: {
     title: 'Replace `native_decide` with kernel-checked `decide` or proof terms',
+    why: '`native_decide` trusts the compiled native executable (`Lean.ofReduceBool`) rather than the small Lean kernel, so compiler bugs or unsafe overrides can silently prove `False` and independent kernel checkers cannot replay the proof (Survey Mode #6).',
     guidance:
-      '`native_decide` trusts the Lean compiler (`Lean.ofReduceBool`) and cannot be replayed by independent kernel checkers. Replace it with `decide`, `norm_num`, or an explicit proof (Survey Mode #6).',
+      'Replace `native_decide` with kernel-checked `decide`, `norm_num`, `omega`, or an explicit proof term.',
     remediationId: 'replace-native-decide',
   },
   custom_axiom_undisclosed: {
     title: 'Prove custom `axiom` declarations or isolate & disclose them in `Axioms.lean`',
+    why: 'Any custom `axiom` is an unchecked assumption added to Lean\'s logic; if it is inconsistent or stronger than stated in the paper, the formal proof does not establish the claimed theorem. Scattering axioms across arbitrary files makes them easy for reviewers to miss.',
     guidance:
-      'Prove custom axioms inside Lean. If an external literature/oracle assumption is intentional, consolidate all custom `axiom`s into a dedicated `Axioms.lean` file and document them in `README.md` (caps tier at Silver).',
+      'Prove custom axioms inside Lean. If an external literature or computational assumption is intentional, consolidate all custom `axiom`s into a dedicated `Axioms.lean` file and document them in `README.md` (caps tier at Silver).',
     remediationId: 'resolve-custom-axioms',
   },
   disclosed_axioms_file: {
     title: 'Prove disclosed custom `axiom`s to unlock Static Gold',
+    why: 'Even when transparently isolated in `Axioms.lean` and documented in README, custom axioms remain unverified by the Lean kernel, so cLEANsheet caps the audit at Silver rather than Gold.',
     guidance:
-      'Your custom axioms are cleanly isolated in `Axioms.lean` and disclosed in README (capping the repo at Silver). To reach Gold, prove them inside Lean or remove the dependency on external assumptions.',
+      'Prove these assumptions inside Lean (or remove the dependency on external axioms) to qualify for Static Gold and Verified Gold.',
   },
   non_library_soundness_bypass: {
     title: 'Clean up `sorry` / `admit` / `native_decide` in test or example files',
+    why: 'Leftover `sorry`/`admit`/`native_decide` in tests, examples, or scratch files can confuse reviewers inspecting the repository and makes it harder to confirm that all claimed code is complete.',
     guidance:
-      'Soundness bypasses outside `lean_lib` cap your static tier at Silver. Complete the proofs or remove scratch/WIP files to unlock Static Gold.',
+      'Complete the proofs or remove scratch/WIP files outside `lean_lib` to unlock Static Gold.',
     remediationId: 'clean-non-library-bypasses',
   },
   missing_axiom_audit: {
     title: 'Add an `Audit.lean` transitive axiom verification script',
+    why: 'A repository can compile cleanly while still silently inheriting custom axioms, `sorryAx`, or `Lean.ofReduceBool` from a helper lemma or third-party dependency. Printing transitive axioms gives reviewers instant proof that only standard axioms were used.',
     guidance:
       'Add a script running `#print axioms` or `Lean.collectAxioms` on every main paper theorem to verify only standard Lean axioms (`propext`, `Classical.choice`, `Quot.sound`) are used.',
     remediationId: 'add-axiom-audit',
   },
   empty_lean_artifact: {
     title: 'Ensure paper-owned `.lean` modules are inside the audited scope',
+    why: 'No paper-owned `.lean` files were found in the audited path, so there are no Lean proofs to verify.',
     guidance:
       'Point cLEANsheet at the subdirectory containing your Lean 4 source files (using the Subdir option) or commit your `.lean` proof modules.',
   },
@@ -86,138 +96,208 @@ const RULE_FIX_GUIDANCE: Record<string, RuleFixGuidance> = {
   // Category 2: Metaprogramming & Compiler Safety
   unsafe_in_proof_module: {
     title: 'Remove `unsafe`, `@[implemented_by]`, `@[extern]`, and `@[csimp]` from proof modules',
+    why: '`unsafe` code and compiler override attributes bypass Lean\'s termination, positivity, and type-safety guarantees; when combined with evaluation or metaprogramming in proof files, they can compromise soundness (Survey Modes #5 & #7).',
     guidance:
-      'Keep declared proof modules strictly inside the safe Lean 4 kernel fragment; move any FFI or unsafe code to a separate executable/tool target (Survey Modes #5 & #7).',
+      'Keep declared proof modules strictly inside the safe Lean 4 kernel fragment; move any FFI or unsafe code to a separate executable/tool target.',
     remediationId: 'remove-unsafe',
   },
   unsafe_in_non_library: {
     title: 'Remove `unsafe` / FFI overrides from non-library Lean files',
+    why: 'Any `unsafe` or compiler-override code in the Lean workspace widens the trusted computing base and prevents Category 2 from passing cleanly for Gold.',
     guidance:
-      'Category 2 requires zero metaprogramming/unsafe warnings to unlock Gold. Remove `unsafe`/`@[implemented_by]`/`@[extern]`/`@[csimp]` from test/script files or exclude non-proof tooling.',
+      'Remove `unsafe`/`@[implemented_by]`/`@[extern]`/`@[csimp]` from test/script files or isolate non-proof tooling outside the Lean formalization scope.',
   },
   eval_in_proof_module: {
     title: 'Move `#eval` / `run_cmd` commands out of proof modules',
+    why: '`#eval` and `run_cmd` execute arbitrary compiled code during module elaboration — even benign self-checks slow down imports, can depend on side effects or native execution, and widen what reviewers must inspect inside proof libraries.',
     guidance:
       'Move compile-time `#eval` or `run_cmd` checks (including axiom self-checks) into a dedicated `Audit.lean` or test/script file so library modules stay pure and unlock Static Gold.',
   },
   high_risk_metaprog_override: {
     title: 'Isolate custom `macro` / `elab` / `syntax` / global `notation` overrides',
+    why: 'Custom syntax, macros, elaborators, or global notation can silently alter how theorem statements parse or elaborate (e.g., redefining familiar symbols), making a theorem look like the paper\'s claim while meaning something weaker (Survey Mode #5).',
     guidance:
-      'Use `local` or `scoped notation` where possible, or isolate custom syntax/macros away from theorem statement files (or adopt a P4 pinned spec) so reviewers can trust statement parsing without auditing custom elaborators.',
+      'Use `local` or `scoped notation` where possible, or isolate custom syntax/macros away from theorem statement files (or adopt a P4 pinned spec) so reviewers can read theorem statements without auditing custom elaborators.',
   },
 
   // Category 3: Reproducibility & Packaging
   missing_lean_toolchain: {
     title: 'Add a pinned `lean-toolchain` file',
+    why: 'Lean 4 and Mathlib evolve rapidly across releases; without a pinned `lean-toolchain`, `lake build` fails on almost any other machine — 21.7% of compact survey repos failed out-of-the-box builds due to packaging omissions (Survey Mode #12).',
     guidance:
-      'Commit a `lean-toolchain` file pinning an exact official release (e.g. `leanprover/lean4:v4.20.0`) so `lake build` reproduces identically (Survey Mode #12).',
+      'Commit a `lean-toolchain` file pinning an exact official release (e.g. `leanprover/lean4:v4.20.0`) so `lake build` reproduces identically.',
     remediationId: 'add-lean-toolchain',
   },
   unpinned_lean_toolchain: {
     title: 'Pin `lean-toolchain` to a full official `leanprover/lean4:v4.x.y` tag',
+    why: 'Floating or non-standard toolchain names resolve to different compilers over time, breaking reproducible clean-room verification.',
     guidance:
-      'Replace floating or non-standard toolchain strings in `lean-toolchain` with an exact pinned Lean 4 version tag so clean-room builds are reproducible.',
+      'Replace floating or non-standard toolchain strings in `lean-toolchain` with an exact pinned Lean 4 version tag.',
   },
   nightly_lean_toolchain: {
     title: 'Switch `lean-toolchain` from a nightly build to a tagged Lean 4 release',
+    why: 'Nightly toolchains are unstable snapshots without long-term binary cache or Mathlib release support, making future artifact replay fragile.',
     guidance:
-      'Nightly toolchains lack long-term reproducibility guarantees and cap the audit at Silver. Pin to the nearest stable `leanprover/lean4:v4.x.y` release tag.',
+      'Pin `lean-toolchain` to the nearest official tagged `leanprover/lean4:v4.x.y` release.',
   },
   missing_lakefile: {
     title: 'Add a `lakefile.toml` build configuration',
+    why: 'Without a `lakefile.toml` or `lakefile.lean`, Lake cannot resolve dependencies or build the library reproducibly out of the box (Survey Mode #12).',
     guidance:
-      'Provide a self-contained Lake package configuration with `defaultTargets` so `lake build` compiles the project out of the box.',
+      'Provide a self-contained Lake package configuration with `defaultTargets` so `lake build` compiles the project cleanly.',
     remediationId: 'add-lakefile',
   },
   escaping_relative_dep: {
     title: 'Replace unbundled `../` relative path dependencies',
+    why: 'Relative paths pointing outside the repository root (`../...`) only exist on the author\'s local machine and break immediately in any clean-room checkout (Survey Mode #12).',
     guidance:
-      'Replace local sibling paths escaping the repository root with pinned Git dependencies or self-contained workspace packages (Survey Mode #12).',
+      'Replace local sibling paths escaping the repository root with pinned Git dependencies or self-contained workspace packages.',
     remediationId: 'fix-escaping-relative-deps',
   },
   missing_lake_manifest: {
     title: 'Commit a pinned `lake-manifest.json`',
+    why: 'Without `lake-manifest.json`, `lake build` fetches the latest upstream commits of Mathlib and dependencies, which routinely breaks builds weeks later when APIs change.',
     guidance:
       'Run `lake update` and commit `lake-manifest.json` so Mathlib and external dependencies stay frozen to exact 40-char commit SHAs.',
     remediationId: 'commit-lake-manifest',
   },
   unpinned_lake_manifest: {
     title: 'Pin all `lake-manifest.json` dependency revisions to full 40-char SHAs',
+    why: 'Malformed manifests or dependencies missing exact 40-character Git SHAs prevent offline, deterministic clean-room builds.',
     guidance:
       'Ensure `lake-manifest.json` is valid JSON and every package entry records a pinned 40-character Git commit SHA (run `lake update` and commit the manifest).',
     remediationId: 'commit-lake-manifest',
   },
   missing_ci_build: {
     title: 'Add automated GitHub Actions CI running `lake build`',
+    why: 'Without automated CI, neither authors nor reviewers have an independent public record showing that the latest commit actually builds cleanly from scratch.',
     guidance:
-      'Add a GitHub Actions workflow using `leanprover/lean-action@v1` (or `lake build`) on push/PR so reviewers can inspect reproducible build history.',
+      'Add a GitHub Actions workflow using `leanprover/lean-action@v1` (or `lake build`) on push/PR so every commit is publicly build-checked.',
     remediationId: 'add-github-ci',
   },
 
   // Category 4: Semantic Integrity & Spec Quality
   missing_non_vacuity_witness: {
     title: 'Add compilable non-vacuity witnesses (`example : ∃ ...`)',
+    why: 'A theorem with contradictory or overly strong hypotheses is vacuously true in Lean even if the conclusion is bogus — concrete satisfiability witnesses catch vacuous formulations early (Survey Mode #4).',
     guidance:
-      'Demonstrate that the hypotheses of your main theorems are jointly satisfiable on a concrete instance to rule out vacuous truth (Survey Mode #4).',
+      'Add at least one concrete `example` instantiating your main structures/assumptions to prove their hypotheses are jointly satisfiable.',
     remediationId: 'add-non-vacuity-witness',
   },
   post_hoc_paradigm_p1: {
     title: 'Consider synchronized blueprints (P3) or pinned specs + comparator (P4)',
+    why: 'Post-hoc formalizations (Paradigm P1) do not mechanically link LaTeX claims to Lean statements, making it harder for referees to verify that definitions and hypotheses were not subtly weakened during proving.',
     guidance:
       'Optional best practice: adding a Lean Blueprint (P3) or a pinned `Challenge.lean`/`Solution.lean` + `comparator.json` spec (P4) strengthens manuscript-to-code semantic correspondence.',
   },
   high_custom_def_ratio: {
     title: 'Review high ratio of custom definitions relative to Mathlib',
+    why: 'Heavy reliance on custom ad-hoc definitions instead of standard Mathlib notions increases the chance of subtle modeling mismatches between the paper\'s mathematics and the Lean definitions.',
     guidance:
-      'Verify that custom mathematical definitions match standard Mathlib / textbook notions (or bridge them via equivalence lemmas) so subtle definition mismatches do not weaken the claimed theorems.',
+      'Verify that custom mathematical definitions match standard Mathlib or textbook notions (or bridge them via equivalence lemmas) so reviewers can trust the formal statements.',
   },
 
   // Category 5: Scale & Structural Hygiene
   proof_bloat_over_20k: {
     title: 'Distill large tactic files and isolate theorem statements in `Spec.lean`',
+    why: 'Very large formalizations (>20,000 LoC) overwhelm human semantic auditing — subtle specification flaws or unused hypotheses easily hide inside sprawling tactic code (Survey Mode #10).',
     guidance:
-      'Codebases over 20,000 LoC are hard to audit manually. Separate concise theorem statements (<250 lines) into a `Spec.lean` / `Main.lean` summary module and refactor redundant tactic blocks (Survey Mode #10).',
+      'Separate concise theorem statements (<250 lines) into a `Spec.lean` / `Main.lean` summary module and refactor redundant tactic blocks.',
     remediationId: 'isolate-spec-and-distill',
   },
   compact_ceiling_without_spec: {
     title: 'Add a compact (<250-line) `Spec.lean` statement summary module',
+    why: 'Above 15,000 LoC, reviewers cannot realistically read every file to check whether the formalized theorems match the paper; a short summary module gives them one auditable surface.',
     guidance:
-      'Because this codebase exceeds 15,000 LoC, adding a short `Spec.lean` (or `Statements.lean` / `Main.lean`) listing every public paper theorem makes human semantic review dramatically faster.',
+      'Add a short `Spec.lean` (or `Statements.lean` / `Main.lean`, under 250 lines) re-stating or exporting every public paper theorem.',
     remediationId: 'isolate-spec-and-distill',
   },
   monolithic_file: {
     title: 'Split monolithic `.lean` file (>2,000 lines) into focused modules',
+    why: 'Single files over 2,000 lines serialize Lean compilation on one core (slowing `lake build` and CI timeouts) and make human review and maintenance much harder.',
     guidance:
-      'Break very large Lean files into smaller topic-focused modules to speed up parallel `lake build` compilation and simplify human review.',
+      'Break very large Lean files into smaller topic-focused modules to speed up parallel compilation and simplify review.',
   },
 
   // Category 6: Documentation & Provenance
   missing_readme: {
     title: 'Add a `README.md` with build instructions and theorem overview',
+    why: 'Without a README, reviewers and readers do not know which Lean target corresponds to the paper, how to reproduce the build, or what scope was formalized.',
     guidance:
       'Add a root `README.md` explaining how to run `lake build`, summarizing what is formalized, and linking back to the paper.',
   },
   missing_correspondence_table: {
     title: 'Add a Theorem Correspondence Table to `README.md` or `SCOPE.md`',
+    why: 'Without an explicit map from paper theorem numbers to Lean declarations, partial formalizations can accidentally overstate coverage — a frequent issue we call scope erasure (Survey Mode #2).',
     guidance:
-      'Map every numbered paper theorem/lemma to its exact Lean declaration and `file:line`, explicitly noting any unformalized claims (prevents Mode #2 scope erasure).',
+      'Add a table mapping every numbered paper theorem/lemma to its exact Lean declaration and `file:line`, explicitly noting any unformalized claims.',
     remediationId: 'add-correspondence-table',
   },
   missing_license: {
     title: 'Add an open-source `LICENSE` file',
+    why: 'Without an explicit license, repositories default to "all rights reserved", legally restricting downstream researchers and artifact evaluators from reusing or building on the formalization.',
     guidance:
-      'Commit a standard OSI license file (such as `MIT` or `Apache-2.0`) so reviewers and downstream researchers can legally reuse and verify your formalization.',
+      'Commit a standard OSI license file (such as `MIT` or `Apache-2.0`) at the repository root.',
   },
   missing_ai_disclosure: {
     title: 'Add an AI-use & authoring provenance disclosure note',
+    why: 'Disclosing whether LLMs or proof-search agents were used (and how humans audited theorem statements) helps reviewers calibrate semantic-fidelity review and follows emerging venue provenance norms.',
     guidance:
-      'Document in `README.md` whether AI assistants or proof-search tools were used and how human authors audited the final theorem statements.',
+      'Add a brief provenance note in `README.md` documenting any AI tools/models used and how the final theorem statements were audited.',
     remediationId: 'add-ai-disclosure',
   },
   latex_theorem_count_gap: {
     title: 'Clarify paper-to-Lean theorem coverage in `README.md` or `SCOPE.md`',
+    why: 'When the companion LaTeX paper contains far more theorem environments than Lean declarations, reviewers need clarity on which paper results are formally proved vs. left informal (Survey Mode #2).',
     guidance:
-      'The companion LaTeX manuscript has noticeably more theorem-like environments than Lean declarations. Add a correspondence table explaining which results are formalized and which remain informal.',
+      'Add a correspondence table explaining which manuscript theorems are formalized and clearly marking any intentionally informal results.',
+  },
+
+  // Informational Notes (do not affect tier)
+  p4_challenge_stub_sorry: {
+    title: 'Pinned-specification P4 challenge stubs detected (informational)',
+    why: 'In Paradigm P4 (`comparator.json`), `Challenge.lean` intentionally uses `sorry` to define the target statements while `Solution.lean` supplies complete proofs checked for exact definitional equality — so these stubs do not compromise soundness.',
+    guidance: 'No action needed; keep challenge files excluded from `defaultTargets` and unimported by proof modules.',
+  },
+  benign_local_notation: {
+    title: 'Scoped/local notation detected (informational)',
+    why: 'Scoped or local notation is confined to a namespace or section and does not globally redefine syntax for external reviewers.',
+    guidance: 'No action needed; prefer `local` or `scoped notation` over global notation.',
+  },
+  missing_default_target: {
+    title: 'No explicit default Lake target detected (informational)',
+    why: 'If `lakefile.toml`/`lakefile.lean` omits `defaultTargets` or `@[default_target]`, running bare `lake build` may compile 0 modules even when the libraries themselves are valid.',
+    guidance: 'Add `defaultTargets = ["<LibName>"]` in `lakefile.toml` or `@[default_target]` above `lean_lib` in `lakefile.lean`.',
+  },
+  zero_dep_manifest_waived: {
+    title: 'Zero-dependency manifest requirement waived (informational)',
+    why: 'Because this repository declares no external Lake dependencies (pure Lean 4 core), a `lake-manifest.json` lockfile is not needed for reproducibility.',
+    guidance: 'No action needed.',
+  },
+  third_party_manifest_deps: {
+    title: 'Non-Mathlib third-party dependencies detected (informational)',
+    why: 'Extra Git dependencies outside the standard Mathlib ecosystem add code to the trusted dependency graph and must be compiled from scratch during clean-room builds.',
+    guidance: 'Ensure external dependencies are pinned to exact commit SHAs and contain no custom axioms or `sorry`.',
+  },
+  operational_core_model: {
+    title: 'Zero-Mathlib operational/systems core detected (informational)',
+    why: 'Operational and systems formalizations often intentionally avoid Mathlib to keep builds fast and self-contained; cLEANsheet does not penalize this.',
+    guidance: 'No action needed.',
+  },
+  totalization_hazards_review: {
+    title: 'Totalized partial operations (`/` by 0, `Nat` subtraction, `log`, `sSup`) review note',
+    why: 'Lean totalizes partial functions (e.g., `x / 0 = 0`, `3 - 5 = 0` in `Nat`), which can occasionally make theorem statements hold for unintended edge-case inputs if domain guards are missing (Survey Mode #3).',
+    guidance: 'Spot-check flagged theorem statements to confirm denominators, domains, and bounds are guarded by hypotheses.',
+  },
+  excluded_non_owned_loc: {
+    title: 'Excluded vendor/generated Lean code omitted from LoC count (informational)',
+    why: 'Build caches, vendored packages, and generated files are excluded so metrics and soundness checks reflect only paper-owned source code.',
+    guidance: 'Verify that no paper-owned proof modules were accidentally placed inside an excluded directory.',
+  },
+  missing_scope_note: {
+    title: 'Optional scope/limitations note not detected (informational)',
+    why: 'A brief scope/limitations section helps readers distinguish formalized mathematical claims from modeling assumptions or empirical sections.',
+    guidance: 'Optionally add a short "Scope & Limitations" section to `README.md` or `SCOPE.md`.',
   },
 };
 

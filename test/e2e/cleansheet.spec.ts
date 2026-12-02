@@ -146,7 +146,10 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
     await expect(page.locator('.target-link')).toHaveText(
       `example-lab/gold-paper@${GOLD_SHA_NEW.slice(0, 7)}`,
     );
-    await expect(page.locator('.cat-row .status-pass')).toHaveCount(6);
+    await expect(page.locator('.findings-fixes-card .status-pass')).toHaveText('All clear');
+    await expect(page.locator('.findings-fixes-card')).toContainText(
+      'Zero blockers or warnings across all six grading categories.',
+    );
 
     // Advanced options remain collapsed by default even on permalinks, surfacing active count on button
     await expect(page.locator('#advanced-options-panel')).toHaveCount(0);

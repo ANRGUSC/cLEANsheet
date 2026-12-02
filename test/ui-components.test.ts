@@ -67,7 +67,7 @@ describe('UI components & XSS safety (happy-dom)', () => {
     expect(verdictReportLink?.getAttribute('href')).toContain('template=bug-report.yml');
     expect(verdictReportLink?.getAttribute('href')).toContain('report_type=False+positive');
     expect(verdictReportLink?.getAttribute('title')).toContain('GitHub login required');
-    expect(scorecardEl.querySelectorAll('.cat-row')).toHaveLength(6);
+    expect(scorecardEl.querySelectorAll('.finding-accordion').length).toBeGreaterThan(0);
 
     // T19: Per-finding "Report false positive (GitHub ↗)" clarifies GitHub destination & login requirement
     const disputeLink = scorecardEl.querySelector('.dispute-link');
@@ -867,7 +867,7 @@ describe('UI components & XSS safety (happy-dom)', () => {
     expect(document.getElementById('cleansheet-help-modal')).toBeNull();
   });
 
-  it('renders unified Findings & Fixes in P0 -> P1 -> P2 order with exact counts, clickable fix drawers, category filter, and per-finding Copy for AI', async () => {
+  it('renders unified Findings & Fixes as 1-line P0 -> P1 -> P2 accordions with Why it matters, How to fix, Expand all, and per-finding Copy for AI', async () => {
     const snap: RepoSnapshot = {
       sourceKind: 'github-public',
       owner: 'example-lab',
@@ -901,6 +901,9 @@ describe('UI components & XSS safety (happy-dom)', () => {
     const panel = renderFindingsAndFixes(report);
     expect(panel.textContent).toContain('Findings & Fixes');
 
+    // No category filter strip clutter
+    expect(panel.querySelector('.cat-strip')).toBeNull();
+
     // Exact warning count matches total warn findings across all 6 categories
     const totalWarnFindings = report.categories.reduce(
       (sum, c) => sum + c.findings.filter((f) => f.severity === 'warn').length,
@@ -910,11 +913,7 @@ describe('UI components & XSS safety (happy-dom)', () => {
       `${totalWarnFindings} warning`,
     );
 
-    // Compact 6-category strip has all 6 categories
-    const catPills = Array.from(panel.querySelectorAll<HTMLButtonElement>('.cat-strip-pill'));
-    expect(catPills).toHaveLength(6);
-
-    // Every warn rule (including eval_in_proof_module and missing_license which previously had no Recommended Fix card) is visible in P0 -> P1 -> P2 order
+    // Every warn rule is rendered in strict P0 -> P1 -> P2 order
     const items = Array.from(panel.querySelectorAll<HTMLLIElement>('.finding-fix-item'));
     const ruleIds = items.map((li) => li.dataset['ruleId']);
     expect(ruleIds).toContain('eval_in_proof_module');
@@ -927,24 +926,28 @@ describe('UI components & XSS safety (happy-dom)', () => {
       expect(rankMap[priorities[i]!]!).toBeGreaterThanOrEqual(rankMap[priorities[i - 1]!]!);
     }
 
-    // Per-finding clickable Fix drawer exists on every item and starts collapsed
-    const fixDrawers = Array.from(panel.querySelectorAll<HTMLDetailsElement>('.fix-drawer'));
-    expect(fixDrawers).toHaveLength(items.length);
-    for (const drawer of fixDrawers) {
-      expect(drawer.open).toBe(false);
+    // Each finding starts as a collapsed 1-line accordion with Why it matters + How to fix inside
+    const accordions = Array.from(panel.querySelectorAll<HTMLDetailsElement>('.finding-accordion'));
+    expect(accordions).toHaveLength(items.length);
+    for (const acc of accordions) {
+      expect(acc.open).toBe(false);
+      expect(acc.textContent).toContain('Why it matters');
+      expect(acc.textContent).toContain('How to fix');
     }
 
-    // Clicking a category pill filters items to that category; clicking again resets
-    const cat2Pill = catPills[1]!;
-    cat2Pill.click();
-    const visibleAfterCat2 = items.filter((li) => !li.hidden);
-    expect(visibleAfterCat2.length).toBeGreaterThan(0);
-    expect(visibleAfterCat2.every((li) => li.dataset['categoryId'] === '2')).toBe(true);
-    cat2Pill.click();
-    expect(items.every((li) => !li.hidden)).toBe(true);
+    // Expand all / Collapse all toggles every finding row
+    const expandAllBtn = panel.querySelector<HTMLButtonElement>('.expand-all-findings-btn');
+    expect(expandAllBtn).not.toBeNull();
+    expandAllBtn!.click();
+    expect(accordions.every((a) => a.open)).toBe(true);
+    expect(expandAllBtn!.textContent).toBe('Collapse all');
+    expandAllBtn!.click();
+    expect(accordions.every((a) => !a.open)).toBe(true);
+    expect(expandAllBtn!.textContent).toBe('Expand all');
 
     // Per-finding Copy for AI works even for previously unmapped rules (eval_in_proof_module)
     const evalItem = items.find((li) => li.dataset['ruleId'] === 'eval_in_proof_module')!;
+    expect(evalItem.textContent).toContain('arbitrary compiled code during module elaboration');
     const copiedTexts: string[] = [];
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
@@ -960,9 +963,10 @@ describe('UI components & XSS safety (happy-dom)', () => {
     expect(copiedTexts[0]).toContain('eval_in_proof_module');
     expect(copiedTexts[0]).toContain('`Main.lean:2`');
 
-    // Informational notes sit in a quiet collapsed drawer at the bottom
+    // Informational notes sit in a quiet collapsed drawer at the bottom with Why explanation
     const infoDrawer = panel.querySelector<HTMLDetailsElement>('.info-notes-drawer');
     expect(infoDrawer).not.toBeNull();
     expect(infoDrawer!.open).toBe(false);
+    expect(infoDrawer!.textContent).toContain('Why:');
   });
 });

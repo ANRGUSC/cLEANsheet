@@ -6,23 +6,13 @@ import {
   type FindingPriority,
 } from '../../core/remediation';
 import type {
-  CategoryId,
   CategoryVerdict,
   Finding,
   RemediationItem,
   ScorecardReportV1,
 } from '../../core/types';
-import { clearNode, copyToClipboard, downloadTextFile, flashButtonLabel, h } from '../dom';
+import { copyToClipboard, downloadTextFile, flashButtonLabel, h } from '../dom';
 import { openGlossaryPanel } from './glossary';
-
-const SHORT_CATEGORY_LABELS: Record<CategoryId, string> = {
-  1: 'Soundness',
-  2: 'Metaprog',
-  3: 'Packaging',
-  4: 'Semantics',
-  5: 'Scale',
-  6: 'Docs',
-};
 
 const PAPER_TERM_RULE_IDS = new Set([
   'post_hoc_paradigm_p1',
@@ -43,12 +33,6 @@ function hasPaperTerminology(finding: Finding): boolean {
   );
 }
 
-function statusClass(status: CategoryVerdict['status']): string {
-  if (status === 'Pass') return 'status-pass';
-  if (status === 'Warn') return 'status-warn';
-  return 'status-fail';
-}
-
 function priorityLabel(p: Exclude<FindingPriority, 'INFO'>): string {
   if (p === 'P0') return 'P0 · Blocker';
   if (p === 'P1') return 'P1 · Unlocks Gold';
@@ -66,6 +50,7 @@ interface GroupedFindingItem {
   category: CategoryVerdict;
   ruleId: string;
   title: string;
+  why: string;
   guidance: string;
   remediationItem?: RemediationItem;
   findings: Finding[];
@@ -97,16 +82,20 @@ function buildGroupedFindings(report: ScorecardReportV1): {
       const matchedRemediation = findRemediationForRule(report.remediation, finding.ruleId);
       const ruleMeta = getRuleFixGuidance(finding.ruleId);
       const title = matchedRemediation?.title ?? ruleMeta?.title ?? finding.message;
+      const why =
+        ruleMeta?.why ??
+        'This static hygiene rule flags patterns that can undermine formal soundness, reproducibility, or reviewer trust.';
       const guidance =
         matchedRemediation?.summary ??
         ruleMeta?.guidance ??
-        'Inspect the affected locations above and resolve this finding to improve audit hygiene.';
+        'Inspect the affected locations and resolve this finding to improve audit hygiene.';
 
       groupMap.set(key, {
         priority,
         category,
         ruleId: finding.ruleId,
         title,
+        why,
         guidance,
         remediationItem: matchedRemediation,
         findings: [finding],
@@ -163,7 +152,7 @@ function renderLocationChip(finding: Finding): HTMLElement | null {
 function renderGroupedFindingRow(
   report: ScorecardReportV1,
   group: GroupedFindingItem,
-): HTMLElement {
+): { itemEl: HTMLLIElement; detailsEl: HTMLDetailsElement } {
   const firstFinding = group.findings[0]!;
   const issueUrl = buildIssueReportUrl({ report, finding: firstFinding });
   const syntheticItem = buildSyntheticRemediationItem(group);
@@ -172,7 +161,7 @@ function renderGroupedFindingRow(
   copyAiBtn = h(
     'button',
     {
-      className: 'btn btn-small btn-ghost copy-ai-item-btn',
+      className: 'btn btn-small btn-secondary copy-ai-item-btn',
       type: 'button',
       title: 'Copy this finding with exact file:line locations, snippets, and fix guidance for an AI coding agent',
       onClick: async () => {
@@ -226,107 +215,84 @@ function renderGroupedFindingRow(
     );
   }
 
-  const showDiagnosticSummary =
+  const showDiagnosticDetail =
     firstFinding.message.trim().toLowerCase() !== group.title.trim().toLowerCase();
 
-  return h(
-    'li',
-    {
-      className: `action-item finding-fix-item action-${group.priority.toLowerCase()}`,
-      dataset: {
-        categoryId: String(group.category.id),
-        ruleId: group.ruleId,
-        priority: group.priority,
-      },
-    },
+  const detailsEl = h(
+    'details',
+    { className: `finding-accordion action-${group.priority.toLowerCase()}` },
     h(
-      'div',
-      { className: 'action-head' },
+      'summary',
+      { className: 'finding-accordion-summary' },
       h(
-        'div',
-        { className: 'finding-fix-title-row' },
+        'span',
+        { className: 'finding-summary-left' },
         h(
           'span',
           { className: `priority-pill priority-${group.priority.toLowerCase()}` },
           priorityLabel(group.priority),
         ),
-        h('strong', { className: 'action-title' }, group.title),
+        h('span', { className: 'finding-summary-title' }, group.title),
         group.findings.length > 1
           ? h('span', { className: 'hit-count-pill' }, `×${group.findings.length}`)
           : null,
-        h(
-          'span',
-          {
-            className: 'cat-tag-pill',
-            title: `Category ${group.category.id}: ${group.category.title}`,
-          },
-          `Cat ${group.category.id} · ${SHORT_CATEGORY_LABELS[group.category.id]}`,
-        ),
       ),
-      h(
-        'div',
-        { className: 'action-head-right' },
-        copyAiBtn,
-        glossaryBtn,
-        h(
-          'a',
-          {
-            className: 'dispute-link',
-            href: issueUrl,
-            target: '_blank',
-            rel: 'noopener noreferrer',
-            title:
-              'Opens a pre-filled GitHub Issue on ANRGUSC/cLEANsheet to report a false positive or edge case (GitHub login required)',
-          },
-          'Report false positive (GitHub ↗)',
-        ),
-      ),
+      h('span', { className: 'finding-summary-chevron', ariaHidden: 'true' }, '▾'),
     ),
-    showDiagnosticSummary
-      ? h('p', { className: 'action-summary' }, firstFinding.message)
-      : null,
-    locatedFindings.length > 0
-      ? h(
-          'div',
-          { className: 'finding-locations-block' },
-          h(
-            'div',
-            { className: 'affected-chips' },
-            ...visibleLocs.map((f) => renderLocationChip(f)),
-          ),
-          singleSnippet
-            ? h('code', { className: 'snippet-code' }, singleSnippet)
-            : null,
-          overflowLocs.length > 0
-            ? h(
-                'details',
-                { className: 'overflow-locs-drawer' },
-                h(
-                  'summary',
-                  { className: 'overflow-locs-summary' },
-                  `+${overflowLocs.length} more location${overflowLocs.length === 1 ? '' : 's'} ▾`,
-                ),
-                h(
-                  'div',
-                  { className: 'affected-chips overflow-locs-chips' },
-                  ...overflowLocs.map((f) => renderLocationChip(f)),
-                ),
-              )
-            : null,
-        )
-      : null,
     h(
-      'details',
-      { className: 'fix-drawer' },
-      h(
-        'summary',
-        { className: 'fix-drawer-summary' },
-        template ? 'Fix & template ▾' : 'How to fix ▾',
-      ),
+      'div',
+      { className: 'finding-accordion-body' },
       h(
         'div',
-        { className: 'fix-drawer-body' },
-        h('p', { className: 'fix-guidance' }, group.guidance),
+        { className: 'finding-detail-block' },
+        h('div', { className: 'finding-detail-label' }, 'Why it matters'),
+        h('p', { className: 'finding-detail-text' }, group.why),
+      ),
+      showDiagnosticDetail || locatedFindings.length > 0
+        ? h(
+            'div',
+            { className: 'finding-detail-block' },
+            h('div', { className: 'finding-detail-label' }, 'Detected'),
+            showDiagnosticDetail
+              ? h('p', { className: 'finding-detail-text finding-detail-muted' }, firstFinding.message)
+              : null,
+            locatedFindings.length > 0
+              ? h(
+                  'div',
+                  { className: 'finding-locations-block' },
+                  h(
+                    'div',
+                    { className: 'affected-chips' },
+                    ...visibleLocs.map((f) => renderLocationChip(f)),
+                  ),
+                  singleSnippet
+                    ? h('code', { className: 'snippet-code' }, singleSnippet)
+                    : null,
+                  overflowLocs.length > 0
+                    ? h(
+                        'details',
+                        { className: 'overflow-locs-drawer' },
+                        h(
+                          'summary',
+                          { className: 'overflow-locs-summary' },
+                          `+${overflowLocs.length} more location${overflowLocs.length === 1 ? '' : 's'} ▾`,
+                        ),
+                        h(
+                          'div',
+                          { className: 'affected-chips overflow-locs-chips' },
+                          ...overflowLocs.map((f) => renderLocationChip(f)),
+                        ),
+                      )
+                    : null,
+                )
+              : null,
+          )
+        : null,
+      h(
+        'div',
+        { className: 'finding-detail-block' },
+        h('div', { className: 'finding-detail-label' }, 'How to fix'),
+        h('p', { className: 'finding-detail-text' }, group.guidance),
         template
           ? h(
               'div',
@@ -341,8 +307,50 @@ function renderGroupedFindingRow(
             )
           : null,
       ),
+      h(
+        'div',
+        { className: 'finding-accordion-footer' },
+        h(
+          'span',
+          { className: 'cat-tag-pill' },
+          `Category ${group.category.id} · ${group.category.title}`,
+        ),
+        h(
+          'div',
+          { className: 'finding-accordion-actions' },
+          copyAiBtn,
+          glossaryBtn,
+          h(
+            'a',
+            {
+              className: 'dispute-link',
+              href: issueUrl,
+              target: '_blank',
+              rel: 'noopener noreferrer',
+              title:
+                'Opens a pre-filled GitHub Issue on ANRGUSC/cLEANsheet to report a false positive or edge case (GitHub login required)',
+            },
+            'Report false positive (GitHub ↗)',
+          ),
+        ),
+      ),
     ),
   );
+
+  const itemEl = h(
+    'li',
+    {
+      className: 'finding-fix-item',
+      dataset: {
+        categoryId: String(group.category.id),
+        ruleId: group.ruleId,
+        priority: group.priority,
+      },
+    },
+    detailsEl,
+  );
+
+  return { itemEl, detailsEl };
 }
 
 function renderInfoRow(
@@ -351,6 +359,7 @@ function renderInfoRow(
   finding: Finding,
 ): HTMLElement {
   const issueUrl = buildIssueReportUrl({ report, finding });
+  const ruleMeta = getRuleFixGuidance(finding.ruleId);
   const locText = finding.path
     ? `${finding.path}${finding.line ? `:${finding.line}` : ''}`
     : undefined;
@@ -395,11 +404,6 @@ function renderInfoRow(
       'div',
       { className: 'finding-head' },
       h('span', { className: 'sev-badge sev-info' }, 'INFO'),
-      h(
-        'span',
-        { className: 'cat-tag-pill' },
-        `Cat ${category.id} · ${SHORT_CATEGORY_LABELS[category.id]}`,
-      ),
       h('span', { className: 'finding-msg' }, finding.message),
       h(
         'div',
@@ -420,6 +424,9 @@ function renderInfoRow(
         ),
       ),
     ),
+    ruleMeta?.why
+      ? h('p', { className: 'finding-info-why' }, `Why: ${ruleMeta.why}`)
+      : null,
     locText
       ? h(
           'div',
@@ -443,10 +450,10 @@ function renderInfoRow(
 }
 
 /**
- * Renders the unified "Findings & Fixes" scorecard section:
- * - Single header with exact finding counts matching the Verdict Card + 1-click Copy AI Fix Prompt / Download .md
- * - Compact clickable 6-category status strip (Pass/Warn/Fail) for reviewer at-a-glance & optional category filtering
- * - Strict P0 (Blocker) -> P1 (Unlocks Gold) -> P2 (Polish) rule-grouped findings list with clickable per-finding fix & template drawers
+ * Renders the unified, minimalist "Findings & Fixes" scorecard section:
+ * - Single header with exact counts matching the Verdict Card + Expand all + Copy AI Fix Prompt / Download .md
+ * - Clean 1-line collapsed items sorted strictly P0 (Blocker) -> P1 (Unlocks Gold) -> P2 (Polish)
+ * - Clicking any row expands Why it matters, Detected locations/snippets, How to fix (+ template), and Copy for AI
  * - Quiet collapsed Informational Notes drawer at the bottom
  */
 export function renderFindingsAndFixes(report: ScorecardReportV1): HTMLElement {
@@ -470,6 +477,30 @@ export function renderFindingsAndFixes(report: ScorecardReportV1): HTMLElement {
         (report.dynamicAttestation.totalizationHazards?.count ?? 0) > 0 ||
         (report.dynamicAttestation.noncomputableStatements?.constantCount ?? 0) > 0),
   );
+
+  const renderedRows = groups.map((g) => renderGroupedFindingRow(report, g));
+  const detailElements = renderedRows.map((r) => r.detailsEl);
+
+  let expandToggleBtn: HTMLButtonElement | null = null;
+  if (detailElements.length >= 2) {
+    expandToggleBtn = h(
+      'button',
+      {
+        className: 'btn btn-small btn-ghost expand-all-findings-btn',
+        type: 'button',
+        onClick: () => {
+          const allOpen = detailElements.every((d) => d.open);
+          for (const d of detailElements) {
+            d.open = !allOpen;
+          }
+          if (expandToggleBtn) {
+            expandToggleBtn.textContent = allOpen ? 'Expand all' : 'Collapse all';
+          }
+        },
+      },
+      'Expand all',
+    );
+  }
 
   let copyAllBtn: HTMLButtonElement | null = null;
   let downloadMdBtn: HTMLButtonElement | null = null;
@@ -512,22 +543,8 @@ export function renderFindingsAndFixes(report: ScorecardReportV1): HTMLElement {
 
   const reportIssueUrl = buildIssueReportUrl({ report });
 
-  // Interactive category filter state local to this rendered card
-  let activeCategoryFilter: CategoryId | null = null;
-  const pillButtons = new Map<CategoryId, HTMLButtonElement>();
-  const findingItems: HTMLElement[] = groups.map((g) => renderGroupedFindingRow(report, g));
-  const infoItems: HTMLElement[] = infoEntries.map(({ category, finding }) =>
-    renderInfoRow(report, category, finding),
-  );
-  const filterStatusEl = h('div', { className: 'cat-filter-banner', hidden: true });
-  const emptyFilteredEl = h(
-    'p',
-    { className: 'clean-note', hidden: true },
-    'No issues detected in this category.',
-  );
-
   const infoDrawerEl =
-    infoItems.length > 0
+    infoEntries.length > 0
       ? h(
           'details',
           { className: 'info-notes-drawer' },
@@ -536,93 +553,13 @@ export function renderFindingsAndFixes(report: ScorecardReportV1): HTMLElement {
             { className: 'info-notes-summary' },
             `${totalInfoCount} informational note${totalInfoCount === 1 ? '' : 's'} (do not affect tier) ▾`,
           ),
-          h('ul', { className: 'findings-list info-notes-list' }, ...infoItems),
+          h(
+            'ul',
+            { className: 'findings-list info-notes-list' },
+            ...infoEntries.map(({ category, finding }) => renderInfoRow(report, category, finding)),
+          ),
         )
       : null;
-
-  function applyCategoryFilter(catId: CategoryId | null): void {
-    activeCategoryFilter = catId;
-    for (const [id, btn] of pillButtons.entries()) {
-      const isSelected = catId === id;
-      btn.classList.toggle('cat-strip-pill-active', isSelected);
-      btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
-    }
-
-    let visibleActionable = 0;
-    for (const el of findingItems) {
-      const matches = catId === null || el.dataset['categoryId'] === String(catId);
-      el.hidden = !matches;
-      if (matches) visibleActionable++;
-    }
-
-    let visibleInfo = 0;
-    for (const el of infoItems) {
-      const matches = catId === null || el.dataset['categoryId'] === String(catId);
-      el.hidden = !matches;
-      if (matches) visibleInfo++;
-    }
-
-    if (infoDrawerEl) {
-      infoDrawerEl.hidden = visibleInfo === 0;
-      if (catId !== null && visibleInfo > 0) {
-        (infoDrawerEl as HTMLDetailsElement).open = true;
-      }
-    }
-
-    if (catId !== null) {
-      const cat = report.categories.find((c) => c.id === catId);
-      filterStatusEl.hidden = false;
-      clearNode(filterStatusEl);
-      filterStatusEl.append(
-        h(
-          'span',
-          null,
-          `Filtered to Category ${catId}: ${cat?.title ?? SHORT_CATEGORY_LABELS[catId]}`,
-        ),
-        h(
-          'button',
-          {
-            className: 'btn btn-small btn-ghost',
-            type: 'button',
-            onClick: () => applyCategoryFilter(null),
-          },
-          'Show all',
-        ),
-      );
-      emptyFilteredEl.hidden = visibleActionable > 0 || visibleInfo > 0;
-    } else {
-      filterStatusEl.hidden = true;
-      emptyFilteredEl.hidden = true;
-    }
-  }
-
-  const orderedCats = [...report.categories].sort((a, b) => a.id - b.id);
-  const catStrip = h(
-    'div',
-    { className: 'cat-strip', role: 'group', ariaLabel: 'Six-Category Status Summary' },
-    ...orderedCats.map((cat) => {
-      const issueCount = cat.findings.filter(
-        (f) => f.severity === 'fail' || f.severity === 'warn',
-      ).length;
-      const btn = h(
-        'button',
-        {
-          className: `cat-strip-pill cat-row cat-strip-${cat.status.toLowerCase()}`,
-          type: 'button',
-          ariaPressed: 'false',
-          title: `Category ${cat.id}: ${cat.title} (${cat.status}) · Paper taxonomy: ${cat.surveyModes.join(', ')} — click to filter`,
-          onClick: () => {
-            applyCategoryFilter(activeCategoryFilter === cat.id ? null : cat.id);
-          },
-        },
-        h('span', { className: `status-pill ${statusClass(cat.status)}` }, cat.status),
-        h('span', { className: 'cat-strip-name' }, `${cat.id}. ${SHORT_CATEGORY_LABELS[cat.id]}`),
-        issueCount > 0 ? h('span', { className: 'cat-strip-count' }, `(${issueCount})`) : null,
-      );
-      pillButtons.set(cat.id, btn);
-      return btn;
-    }),
-  );
 
   return h(
     'section',
@@ -666,6 +603,7 @@ export function renderFindingsAndFixes(report: ScorecardReportV1): HTMLElement {
       h(
         'div',
         { className: 'section-head-actions' },
+        expandToggleBtn,
         copyAllBtn,
         downloadMdBtn,
         h(
@@ -682,10 +620,12 @@ export function renderFindingsAndFixes(report: ScorecardReportV1): HTMLElement {
         ),
       ),
     ),
-    catStrip,
-    filterStatusEl,
-    findingItems.length > 0
-      ? h('ol', { className: 'action-list findings-fix-list' }, ...findingItems)
+    renderedRows.length > 0
+      ? h(
+          'ol',
+          { className: 'action-list findings-fix-list' },
+          ...renderedRows.map((r) => r.itemEl),
+        )
       : h(
           'p',
           { className: 'clean-note' },
@@ -693,7 +633,6 @@ export function renderFindingsAndFixes(report: ScorecardReportV1): HTMLElement {
             ? 'Zero static blockers or warnings across all six grading categories. Use "Copy AI Fix Prompt (All Findings)" above to inspect dynamic verification notes.'
             : 'Clean sheet! Zero blockers or warnings across all six grading categories.',
         ),
-    emptyFilteredEl,
     infoDrawerEl,
   );
 }

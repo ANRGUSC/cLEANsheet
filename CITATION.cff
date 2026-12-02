@@ -12,7 +12,7 @@ authors:
 repository-code: "https://github.com/ANRGUSC/cLEANsheet"
 url: "https://anrgusc.github.io/cLEANsheet/"
 license: BSD-3-Clause
-version: "2.9.0"
+version: "2.10.0"
 preferred-citation:
   type: unpublished
   title: "Lean Adoption in Engineering Research: A Longitudinal Empirical Study of arXiv Preprints and Formal Proof Artifacts"
