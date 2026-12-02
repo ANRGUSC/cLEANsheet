@@ -17,6 +17,7 @@ import {
   type MonitorEnv,
   type MonitorRunRow,
   type OperatorTriageRow,
+  type SnapshotV1,
 } from './types';
 
 export * from './types';
@@ -150,7 +151,18 @@ export async function handleMonitorRequest(
         const triage = await env.MONITOR_DB.prepare('SELECT * FROM operator_triage WHERE entry_id = ?')
           .bind(entry.id)
           .first<OperatorTriageRow>();
-        items.push({ entry, triage });
+        let snapshot: SnapshotV1 | null = null;
+        if (env.SNAPSHOT_BUCKET) {
+          const obj = await env.SNAPSHOT_BUCKET.get(entry.snapshot_r2_key);
+          if (obj) {
+            try {
+              snapshot = await obj.json<SnapshotV1>();
+            } catch {
+              snapshot = null;
+            }
+          }
+        }
+        items.push({ entry, triage, snapshot });
       }
 
       const rendered = renderOperatorDigestEmail({ run, entries: items });

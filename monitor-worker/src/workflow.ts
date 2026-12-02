@@ -9,6 +9,7 @@ import {
 } from './arxiv/screen';
 import {
   applyDynamicDecisionToStore,
+  deriveDynamicMonitorStatus,
   evaluateAndDispatchCleanRoom,
   lookupSharedVerifyCache,
 } from './audit/dynamic';
@@ -18,6 +19,7 @@ import {
   buildFeedEntryId,
   hasExistingFeedEntry,
   hasPriorArxivVersionEntry,
+  MAX_BOT_STATIC_FILES,
   persistStaticAudit,
   runWorkerStaticAudit,
 } from './audit/static';
@@ -53,6 +55,7 @@ export interface MonitorRunParams {
   skipEmail?: boolean;
   forceSendDigest?: boolean;
   reconcileOnly?: boolean;
+  backfillOnly?: boolean;
   maxPollAttempts?: number;
   pollIntervalMs?: number;
   oaiDelayMs?: number;
@@ -148,6 +151,24 @@ async function defaultSleep(ms: number): Promise<void> {
   await new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
 
+async function loadAllEntriesFromDb(
+  env: MonitorEnv,
+): Promise<Array<{ entry: FeedEntryRow; triage: OperatorTriageRow | null }>> {
+  if (!env.MONITOR_DB) return [];
+  const { results: entries } = await env.MONITOR_DB.prepare(
+    `SELECT * FROM feed_entries ORDER BY discovered_at DESC LIMIT 100`,
+  ).all<FeedEntryRow>();
+
+  const out: Array<{ entry: FeedEntryRow; triage: OperatorTriageRow | null }> = [];
+  for (const entry of entries) {
+    const triage = await env.MONITOR_DB.prepare('SELECT * FROM operator_triage WHERE entry_id = ?')
+      .bind(entry.id)
+      .first<OperatorTriageRow>();
+    out.push({ entry, triage });
+  }
+  return out;
+}
+
 async function loadUnemailedEntriesFromDb(
   env: MonitorEnv,
 ): Promise<Array<{ entry: FeedEntryRow; triage: OperatorTriageRow | null }>> {
@@ -229,7 +250,7 @@ export async function runDailyMonitorPipeline(
   let remainingBuildQuota = maxDailyBuilds;
 
   try {
-    if (!params.reconcileOnly) {
+    if (!params.reconcileOnly && !params.backfillOnly) {
       // 1. Polite OAI-PMH harvest (each page memoized via runStep)
       const harvest = await harvestOaiWindow({
         categories,
@@ -357,7 +378,11 @@ export async function runDailyMonitorPipeline(
               staticAudit.feedEntry.dynamic_verifier_version =
                 dispatchDecision.attestation.verifierVersion ?? null;
               staticAudit.feedEntry.checked_theorems = dispatchDecision.attestation.checkedTheorems;
-              staticAudit.feedEntry.axiom_clean = dispatchDecision.attestation.axiomClean ? 1 : 0;
+              staticAudit.feedEntry.axiom_clean =
+                dispatchDecision.attestation.axiomClean &&
+                (dispatchDecision.attestation.checkedTheorems ?? 0) > 0
+                  ? 1
+                  : 0;
               staticAudit.feedEntry.attestation_url =
                 dispatchDecision.attestation.checkRunUrl ??
                 dispatchDecision.attestation.attestationUrl ??
@@ -403,7 +428,7 @@ export async function runDailyMonitorPipeline(
     let stillPendingIds: string[] = [];
 
     const maxPollAttempts =
-      params.maxPollAttempts ?? (params.dryRun ? 1 : 8);
+      params.maxPollAttempts ?? (params.dryRun || params.backfillOnly ? 1 : 8);
     const pollIntervalMs = params.pollIntervalMs ?? 3 * 60 * 1000;
 
     for (let attempt = 0; attempt < maxPollAttempts; attempt++) {
@@ -413,6 +438,8 @@ export async function runDailyMonitorPipeline(
       const rec = await runStep(`reconcile-check-${attempt + 1}`, async () =>
         reconcileQueuedEntries(env.MONITOR_DB, env.SNAPSHOT_BUCKET, env.VERIFY_CACHE, {
           now: nowFn(),
+          env,
+          fetchImpl: fetchFn,
         }),
       );
       reconciledIds = Array.from(new Set([...reconciledIds, ...rec.reconciledIds]));
@@ -423,13 +450,15 @@ export async function runDailyMonitorPipeline(
 
     run.builds_reconciled += reconciledIds.length;
 
-    // 8. Load all unemailed entries (D1-backed so replays & carry-over builds are never dropped),
-    //    refresh unclassified roles & positive-first drafts, and send operator digest.
+    // 8. Load all unemailed entries (or all entries in backfillOnly mode),
+    //    refresh unclassified roles, re-align dynamic statuses & positive-first drafts, and send operator digest.
     const digest = await runStep('finalize-and-send-digest', async () => {
-      const dbUnemailed = await loadUnemailedEntriesFromDb(env);
+      const dbEntries = params.backfillOnly
+        ? await loadAllEntriesFromDb(env)
+        : await loadUnemailedEntriesFromDb(env);
       const itemMap = new Map<string, DigestEntryItem>();
 
-      for (const row of dbUnemailed) {
+      for (const row of dbEntries) {
         itemMap.set(row.entry.id, { entry: row.entry, triage: row.triage });
       }
       for (const entry of auditedEntries) {
@@ -440,6 +469,7 @@ export async function runDailyMonitorPipeline(
 
       const digestItems: DigestEntryItem[] = [];
       const contactCache = new Map<string, PublicGitHubContactHint | null>();
+      const roleDiagnostics: Array<{ arxivId: string; label: string; model: string | null; note?: string }> = [];
 
       for (const item of itemMap.values()) {
         const entry = item.entry;
@@ -456,8 +486,11 @@ export async function runDailyMonitorPipeline(
         }
 
         // Refresh optional role tag for unclassified entries if API key is now available
-        if (entry.role_4way === 'unclassified' && env.ROLE_TAGGER_API_KEY?.trim() && env.ROLE_TAGGER_ENABLED?.toLowerCase() !== 'false') {
-          const abstractText = loadedSnap?.arxiv?.title ?? '';
+        if (
+          entry.role_4way === 'unclassified' &&
+          env.ROLE_TAGGER_API_KEY?.trim() &&
+          env.ROLE_TAGGER_ENABLED?.toLowerCase() !== 'false'
+        ) {
           const categoriesArr = (() => {
             try {
               return JSON.parse(entry.categories_json) as string[];
@@ -480,20 +513,26 @@ export async function runDailyMonitorPipeline(
                 v1SubmittedAt: entry.submitted_at,
                 latestUpdatedAt: entry.updated_at,
                 title: entry.title,
-                abstract: abstractText || entry.title,
+                abstract: entry.title,
                 authors: authorsArr,
                 primaryCategory: entry.primary_category,
                 allCategories: categoriesArr,
                 matchedTargetCategories: categoriesArr,
                 comments: null,
               },
-              repoFullName: `${entry.repo_owner}/${entry.repo_name}`,
+              repoFullName: `${entry.repo_owner}/${entry.repo_name}${entry.subdir ? `/${entry.subdir}` : ''}`,
               readmeExcerpt: '',
               sampleLeanPaths: [],
             },
             env,
             { fetchImpl: fetchFn },
           );
+          roleDiagnostics.push({
+            arxivId: entry.arxiv_id,
+            label: roleTag.label,
+            model: roleTag.model,
+            ...(roleTag.rationale ? { note: roleTag.rationale.slice(0, 160) } : {}),
+          });
           if (roleTag.label !== 'unclassified') {
             entry.role_4way = roleTag.label;
             entry.role_confidence = roleTag.confidence;
@@ -508,6 +547,23 @@ export async function runDailyMonitorPipeline(
           }
         }
 
+        // Backfill clear mega-repo debug note on Worker-capped Incomplete scans
+        if (
+          entry.static_tier === 'Incomplete' &&
+          entry.owned_lean_files > MAX_BOT_STATIC_FILES &&
+          env.MONITOR_DB
+        ) {
+          const megaNote = `Mega-repo: ${entry.owned_lean_files.toLocaleString()} .lean files exceeded the ${MAX_BOT_STATIC_FILES}-file Worker scan cap — audit via web/CLI.`;
+          if (item.triage?.debug_notes !== megaNote) {
+            await env.MONITOR_DB.prepare('UPDATE operator_triage SET debug_notes = ? WHERE entry_id = ?')
+              .bind(megaNote, entry.id)
+              .run();
+            if (item.triage) {
+              item.triage.debug_notes = megaNote;
+            }
+          }
+        }
+
         let att = loadedSnap?.dynamicAttestation ?? null;
         if (env.VERIFY_CACHE) {
           const cached = await lookupSharedVerifyCache(
@@ -519,18 +575,38 @@ export async function runDailyMonitorPipeline(
           );
           if (cached) {
             att = cached.attestation;
-            entry.dynamic_status =
-              att.buildPassed && att.axiomClean
-                ? 'verified_gold'
-                : att.buildPassed
-                  ? 'axiom_failed'
-                  : 'build_failed';
-            entry.checked_theorems = att.checkedTheorems;
-            entry.axiom_clean = att.axiomClean ? 1 : 0;
-            entry.attestation_url = att.checkRunUrl ?? att.attestationUrl ?? null;
-            if (loadedSnap) {
-              loadedSnap.dynamicAttestation = att;
-            }
+          }
+        }
+        if (att) {
+          const derivedStatus = deriveDynamicMonitorStatus(att, entry.static_tier);
+          const zeroThmReason =
+            att.buildPassed && (att.checkedTheorems ?? 0) <= 0
+              ? att.axiomCheckError ??
+                'Clean-room build exited 0, but Lean.collectAxioms audited 0 theorems (default build target compiled zero theorem declarations).'
+              : undefined;
+          entry.dynamic_status = derivedStatus;
+          entry.checked_theorems = att.checkedTheorems;
+          entry.axiom_clean = att.axiomClean && (att.checkedTheorems ?? 0) > 0 ? 1 : 0;
+          entry.attestation_url = att.checkRunUrl ?? att.attestationUrl ?? entry.attestation_url ?? null;
+          if (loadedSnap) {
+            loadedSnap.dynamicAttestation = att;
+          }
+          await applyDynamicDecisionToStore(
+            env.MONITOR_DB,
+            env.SNAPSHOT_BUCKET,
+            entry.id,
+            entry.snapshot_r2_key,
+            {
+              status: derivedStatus,
+              dispatched: false,
+              cacheHit: true,
+              forceBypassPregate: false,
+              attestation: att,
+              ...(zeroThmReason ? { reason: zeroThmReason } : {}),
+            },
+          );
+          if (zeroThmReason && item.triage) {
+            item.triage.debug_notes = zeroThmReason;
           }
         }
 
@@ -545,7 +621,7 @@ export async function runDailyMonitorPipeline(
           contactCache.set(ownerKey, contactHint);
         }
 
-        const draft = buildOutreachDraft(entry, att);
+        const draft = buildOutreachDraft(entry, att, loadedSnap?.staticReport);
         await persistOutreachDraft(env.MONITOR_DB, entry.id, draft);
         const mergedTriage: Partial<OperatorTriageRow> = {
           ...(item.triage ?? {}),
@@ -566,7 +642,7 @@ export async function runDailyMonitorPipeline(
         entries: digestItems,
         now: nowFn(),
         forceSend: params.forceSendDigest,
-        dryRun: Boolean(params.dryRun || params.skipEmail),
+        dryRun: Boolean(params.dryRun || params.skipEmail || params.backfillOnly),
       });
 
       const finishedIso = nowFn().toISOString().replace(/\.\d{3}Z$/, 'Z');
@@ -588,6 +664,12 @@ export async function runDailyMonitorPipeline(
         }
       }
       await saveRunRow(env, run);
+      if (roleDiagnostics.length > 0 && params.backfillOnly) {
+        return {
+          ...sendOutcome,
+          reason: `${sendOutcome.reason ?? 'backfill'} | roles=${JSON.stringify(roleDiagnostics.slice(0, 12))}`,
+        };
+      }
       return sendOutcome;
     });
 

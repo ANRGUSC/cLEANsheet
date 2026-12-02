@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS feed_entries (
   paradigm                  TEXT,             -- P0..P4 from src/core
   static_tier               TEXT NOT NULL,    -- 'Gold' | 'Silver' | 'Bronze' | 'Incomplete'
   static_summary_json       TEXT NOT NULL,    -- compact category pass/warn/fail + counts
-  dynamic_status            TEXT NOT NULL,    -- 'verified_gold' | 'build_failed' | 'axiom_failed' | 'queued' | 'skipped_pregate' | 'static_only_over_cap' | 'runner_failed'
+  dynamic_status            TEXT NOT NULL,    -- 'verified_gold' | 'build_passed_static_silver' | 'build_failed' | 'axiom_failed' | 'queued' | 'skipped_pregate' | 'static_only_over_cap' | 'runner_failed'
   dynamic_verifier_version  TEXT,
   checked_theorems          INTEGER,
   axiom_clean               INTEGER,          -- 0 | 1 | NULL
@@ -70,7 +70,7 @@ CREATE TABLE IF NOT EXISTS operator_triage (
   digest_emailed_at     TEXT,
   attribution_score     REAL NOT NULL DEFAULT 0,
   attribution_signals   TEXT NOT NULL DEFAULT '{}', -- JSON explanation of why repo matched paper
-  draft_outreach_kind   TEXT, -- 'celebrate_verified_gold' | 'surgical_packaging_tip' | 'review_manually' | 'skip'
+  draft_outreach_kind   TEXT, -- 'celebrate_verified_gold' | 'celebrate_build_passed_silver' | 'surgical_packaging_tip' | 'review_manually' | 'skip'
   draft_email_subject   TEXT,
   draft_email_body      TEXT,
   operator_status       TEXT NOT NULL DEFAULT 'pending', -- 'pending' | 'approved' | 'sent' | 'dismissed'

@@ -39,6 +39,7 @@ export type Role4Way =
 
 export type DynamicMonitorStatus =
   | 'verified_gold'
+  | 'build_passed_static_silver'
   | 'build_failed'
   | 'axiom_failed'
   | 'queued'
@@ -48,6 +49,7 @@ export type DynamicMonitorStatus =
 
 export type DraftOutreachKind =
   | 'celebrate_verified_gold'
+  | 'celebrate_build_passed_silver'
   | 'surgical_packaging_tip'
   | 'review_manually'
   | 'skip';

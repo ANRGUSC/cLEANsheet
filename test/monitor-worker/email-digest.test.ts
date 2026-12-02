@@ -4,6 +4,7 @@ import {
   escapeHtml,
   FINDINGS_TLDR_DISCLAIMER,
   renderOperatorDigestEmail,
+  REPO_MATCH_FOOTER_LEGEND,
   sendOperatorDigest,
   shouldSendDigest,
   type DigestEntryItem,
@@ -70,11 +71,42 @@ function makeEntry(overrides: Partial<FeedEntryRow> = {}): FeedEntryRow {
 }
 
 describe('P1-M5: outreach drafts & daily operator digest email', () => {
-  it('generates positive-first drafts for Verified Gold & default-target tips, and routes Bronze/over-cap to manual review', () => {
+  it('generates positive-first softened drafts, never claims Verified Gold on Silver or 0-thm repos, and calls out static warnings', () => {
     const goldDraft = buildOutreachDraft(makeEntry({ dynamic_status: 'verified_gold', checked_theorems: 88 }));
     expect(goldDraft.kind).toBe('celebrate_verified_gold');
+    expect(goldDraft.body).toContain('Dear Alice and co-authors,');
+    expect(goldDraft.body).toContain('leading edge of Lean theorem proving in our domains');
     expect(goldDraft.body).toContain('cLEANsheet Verified Gold');
     expect(goldDraft.body).toContain('88 audited theorems');
+
+    // T1: Silver repo passing clean-room build NEVER claims Verified Gold and lists static warnings
+    const silverDraft = buildOutreachDraft(
+      makeEntry({
+        authors_json: JSON.stringify(['Elliot Hariri']),
+        static_tier: 'Silver',
+        dynamic_status: 'build_passed_static_silver',
+        checked_theorems: 93,
+        static_summary_json: JSON.stringify({
+          topFindings: [
+            { categoryId: 2, severity: 'warn', title: 'Compile-time `#eval` / `run_cmd` command in proof module.' },
+            { categoryId: 3, severity: 'warn', title: 'No GitHub Actions / GitLab CI workflow running `lake build` detected.' },
+          ],
+        }),
+      }),
+    );
+    expect(silverDraft.kind).toBe('celebrate_build_passed_silver');
+    expect(silverDraft.body).toContain('Dear Elliot,');
+    expect(silverDraft.body).toContain('leading edge of Lean theorem proving in our domains');
+    expect(silverDraft.body).toContain('cLEANsheet Static Silver');
+    expect(silverDraft.body).not.toContain('earned cLEANsheet Verified Gold');
+    expect(silverDraft.body).toContain('Category 2: Compile-time `#eval`');
+
+    // T2: 0-theorem run NEVER gets celebrate_verified_gold
+    const zeroThmDraft = buildOutreachDraft(
+      makeEntry({ static_tier: 'Gold', dynamic_status: 'verified_gold', checked_theorems: 0 }),
+    );
+    expect(zeroThmDraft.kind).toBe('review_manually');
+    expect(zeroThmDraft.body).toBeNull();
 
     const tipDraft = buildOutreachDraft(
       makeEntry({ static_tier: 'Silver', dynamic_status: 'build_failed' }),
@@ -91,6 +123,7 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     );
     expect(tipDraft.kind).toBe('surgical_packaging_tip');
     expect(tipDraft.body).toContain('@[default_target]');
+    expect(tipDraft.body).toContain('leading edge of Lean theorem proving in our domains');
 
     const bronzeDraft = buildOutreachDraft(makeEntry({ static_tier: 'Bronze', dynamic_status: 'skipped_pregate' }));
     expect(bronzeDraft.kind).toBe('review_manually');
@@ -141,11 +174,70 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     expect(rendered.html).toContain(escapeHtml(FINDINGS_TLDR_DISCLAIMER));
     expect(rendered.html).toContain('Public Contact Hint (Operator Only)');
     expect(rendered.html).toContain('contact@example.edu');
+    expect(rendered.html).toContain('<strong>Repo Match:</strong> 0.95');
+    expect(rendered.html).not.toContain('<strong>Attr:</strong>');
+    expect(rendered.html).toContain(escapeHtml(REPO_MATCH_FOOTER_LEGEND));
     expect(rendered.text).toContain(FINDINGS_TLDR_DISCLAIMER);
+    expect(rendered.text).toContain(REPO_MATCH_FOOTER_LEGEND);
     expect(rendered.text).toContain('Public GitHub email: contact@example.edu');
     expect(rendered.html.indexOf('Engineering Algorithmic Proofs')).toBeLessThan(
       rendered.html.indexOf('Pure Math / TCS'),
     );
+  });
+
+  it('clarifies mega-repo Worker file cap cards and surfaces debug_notes in Findings TL;DR (T4 & T5)', () => {
+    const megaRepo = makeEntry({
+      id: 'id-mega',
+      arxiv_id: '2611.37789',
+      repo_owner: 'AscendFoam',
+      repo_name: 'hilbert16-power-lower-bound-lean',
+      owned_loc: 0,
+      owned_lean_files: 2023,
+      static_tier: 'Incomplete',
+      dynamic_status: 'skipped_pregate',
+      checked_theorems: null,
+    });
+    const bronzeRepo = makeEntry({
+      id: 'id-bronze',
+      arxiv_id: '2611.39596',
+      repo_owner: 'LeGenAI',
+      repo_name: 'nmds-four-designs',
+      static_tier: 'Bronze',
+      dynamic_status: 'skipped_pregate',
+      checked_theorems: null,
+    });
+    const silverPassed = makeEntry({
+      id: 'id-silver',
+      arxiv_id: '2611.41829',
+      repo_owner: 'severus-tux',
+      repo_name: 'alpha_efx_lean',
+      static_tier: 'Silver',
+      dynamic_status: 'build_passed_static_silver',
+      checked_theorems: 305,
+    });
+
+    const rendered = renderOperatorDigestEmail({
+      run: SAMPLE_RUN,
+      entries: [
+        { entry: megaRepo, triage: { attribution_score: 1.0, debug_notes: 'Static scan is incomplete.' } },
+        {
+          entry: bronzeRepo,
+          triage: {
+            attribution_score: 0.7,
+            debug_notes: 'Contains 6 live soundness bypass finding(s) (sorry/admit/native_decide/undisclosed axiom).',
+          },
+        },
+        { entry: silverPassed, triage: { attribution_score: 0.45 } },
+      ],
+      now: new Date('2026-12-01T23:45:00Z'),
+    });
+
+    expect(rendered.html).toContain('2,023 .lean files &gt; 800-file Worker cap');
+    expect(rendered.html).not.toContain('· 0 LoC ·');
+    expect(rendered.html).toContain('Pre-gate note: Contains 6 live soundness bypass finding(s)');
+    expect(rendered.html).toContain('Clean-Room Passed (Static Silver — review warnings · 305 thms)');
+    expect(rendered.text).toContain('2,023 .lean files > 800-file Worker cap');
+    expect(rendered.text).toContain('Pre-gate note: Contains 6 live soundness bypass finding(s)');
   });
 
   it('suppresses quiet Mon-Thu digests, sends Friday heartbeats, and delivers via scotthmoeller.com binding', async () => {

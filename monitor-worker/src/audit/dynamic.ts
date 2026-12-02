@@ -8,6 +8,7 @@ import {
 import { resolveDispatchGitHubToken } from '../../../cloudflare-worker/src/github-app';
 import type { WorkerKvStore } from '../../../cloudflare-worker/src/verify';
 import { MONITOR_USER_AGENT } from '../arxiv/oai';
+import { MAX_BOT_STATIC_FILES } from './static';
 import {
   DEFAULT_BOT_MAX_OWNED_LOC,
   parsePositiveInt,
@@ -42,12 +43,21 @@ export interface DispatchDecision {
   cacheHit: boolean;
   forceBypassPregate: boolean;
   attestation?: DynamicAttestationV2;
+  actionsUrl?: string;
   reason?: string;
 }
 
-export function deriveDynamicMonitorStatus(att: DynamicAttestationV2): DynamicMonitorStatus {
-  if (att.buildPassed && att.axiomClean) return 'verified_gold';
-  if (att.buildPassed && !att.axiomClean) return 'axiom_failed';
+export function deriveDynamicMonitorStatus(
+  att: DynamicAttestationV2,
+  staticTier?: string,
+): DynamicMonitorStatus {
+  const checkedTheorems = Number.isFinite(att.checkedTheorems) ? att.checkedTheorems : 0;
+  if (att.buildPassed && att.axiomClean && checkedTheorems > 0) {
+    return staticTier === 'Gold' ? 'verified_gold' : 'build_passed_static_silver';
+  }
+  if (att.buildPassed && (!att.axiomClean || checkedTheorems <= 0)) {
+    return 'axiom_failed';
+  }
   return 'build_failed';
 }
 
@@ -94,12 +104,18 @@ export async function evaluateAndDispatchCleanRoom(
 
   if (!preGate.eligible) {
     const onlyOverCap = preGate.exceedsCompactCeiling && preGate.reasons.length === 1;
+    const isMegaRepoCap =
+      staticReport.summary.incompleteScan &&
+      staticReport.summary.ownedLeanFiles > MAX_BOT_STATIC_FILES;
+    const reason = isMegaRepoCap
+      ? `Mega-repo: ${staticReport.summary.ownedLeanFiles.toLocaleString()} .lean files exceeded the ${MAX_BOT_STATIC_FILES}-file Worker scan cap — audit via web/CLI.`
+      : preGate.reasons.join(' ');
     return {
       status: onlyOverCap ? 'static_only_over_cap' : 'skipped_pregate',
       dispatched: false,
       cacheHit: false,
       forceBypassPregate: false,
-      reason: preGate.reasons.join(' '),
+      reason,
     };
   }
 
@@ -112,12 +128,20 @@ export async function evaluateAndDispatchCleanRoom(
     entry.subdir,
   );
   if (cached) {
+    const staticTier = staticReport.summary.incompleteScan ? 'Incomplete' : staticReport.summary.tier;
+    const status = deriveDynamicMonitorStatus(cached.attestation, staticTier);
+    const zeroThmReason =
+      cached.attestation.buildPassed && (cached.attestation.checkedTheorems ?? 0) <= 0
+        ? cached.attestation.axiomCheckError ??
+          'Clean-room build exited 0, but Lean.collectAxioms audited 0 theorems (default build target compiled zero theorem declarations).'
+        : undefined;
     return {
-      status: deriveDynamicMonitorStatus(cached.attestation),
+      status,
       dispatched: false,
       cacheHit: true,
       forceBypassPregate: false,
       attestation: cached.attestation,
+      ...(zeroThmReason ? { reason: zeroThmReason } : {}),
     };
   }
 
@@ -243,8 +267,8 @@ export async function applyDynamicDecisionToStore(
         decision.status,
         att?.verifierVersion ?? null,
         att ? att.checkedTheorems : null,
-        att ? (att.axiomClean ? 1 : 0) : null,
-        att?.checkRunUrl ?? att?.attestationUrl ?? null,
+        att ? (att.axiomClean && (att.checkedTheorems ?? 0) > 0 ? 1 : 0) : null,
+        att?.checkRunUrl ?? att?.attestationUrl ?? decision.actionsUrl ?? null,
         entryId,
       )
       .run();

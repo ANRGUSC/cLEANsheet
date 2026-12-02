@@ -82,7 +82,7 @@ jobs:
   verify:
     # Strictly standard public ubuntu-latest runners ($0/min on public repositories)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       max-parallel: 2
       matrix:

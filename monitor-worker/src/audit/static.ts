@@ -154,6 +154,7 @@ export async function runWorkerStaticAudit(
   const subdirPrefix = discovered.subdir ? `${discovered.subdir}/` : '';
 
   const relevantBlobs = discovered.blobs.filter((b) => isAuditRelevantPath(b.path, subdirPrefix));
+  const leanBlobCount = relevantBlobs.filter((b) => b.path.toLowerCase().endsWith('.lean')).length;
   const totalBytes = relevantBlobs.reduce((sum, b) => sum + b.size, 0);
   const overWorkerFetchBudget =
     relevantBlobs.length > MAX_BOT_STATIC_FILES || totalBytes > MAX_BOT_STATIC_BYTES;
@@ -169,7 +170,7 @@ export async function runWorkerStaticAudit(
     await fetchBlobs(discovered, minimalBlobs, files, failedFetches, fetchFn);
     failedFetches.push({
       path: '*',
-      reason: `Scope (${relevantBlobs.length} files, ${(totalBytes / (1024 * 1024)).toFixed(1)} MB) exceeded Worker static fetch budget.`,
+      reason: `Mega-repo: ${leanBlobCount.toLocaleString()} .lean files (${relevantBlobs.length.toLocaleString()} audit files, ${(totalBytes / (1024 * 1024)).toFixed(1)} MB) exceeded the ${MAX_BOT_STATIC_FILES}-file Worker scan cap.`,
     });
   } else {
     await fetchBlobs(discovered, relevantBlobs, files, failedFetches, fetchFn);
@@ -299,7 +300,9 @@ export async function runWorkerStaticAudit(
     draft_email_subject: null,
     draft_email_body: null,
     operator_status: 'pending',
-    debug_notes: overWorkerFetchBudget ? 'Skipped full static fetch: exceeded Worker blob budget.' : null,
+    debug_notes: overWorkerFetchBudget
+      ? `Mega-repo: ${leanBlobCount.toLocaleString()} .lean files exceeded the ${MAX_BOT_STATIC_FILES}-file Worker scan cap — audit via web/CLI.`
+      : null,
   };
 
   const snapshot: SnapshotV1 = {

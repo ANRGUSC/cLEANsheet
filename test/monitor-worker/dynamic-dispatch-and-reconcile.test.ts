@@ -8,9 +8,13 @@ import {
 import type { WorkerKvStore } from '../../cloudflare-worker/src/verify';
 import {
   applyDynamicDecisionToStore,
+  deriveDynamicMonitorStatus,
   evaluateAndDispatchCleanRoom,
 } from '../../monitor-worker/src/audit/dynamic';
-import { reconcileQueuedEntries } from '../../monitor-worker/src/audit/reconcile';
+import {
+  DEFAULT_RECONCILE_STALE_MINUTES,
+  reconcileQueuedEntries,
+} from '../../monitor-worker/src/audit/reconcile';
 import type {
   FeedEntryRow,
   MonitorD1Database,
@@ -34,26 +38,40 @@ function makeMemoryKv(): WorkerKvStore & { store: Map<string, string> } {
   };
 }
 
-function makeReport(lineCount: number, extraMain = '') {
+function makeReport(lineCount: number, extraMain = '', gold = false) {
   const fillers = Array.from({ length: Math.max(1, lineCount - 2) }, (_, i) => `def f${i} : Nat := ${i}`).join(
     '\n',
   );
+  const allPaths = ['lean-toolchain', 'lakefile.toml', 'lake-manifest.json', 'Main.lean', 'README.md'];
+  const files: Record<string, string> = {
+    'lean-toolchain': 'leanprover/lean4:v4.14.0\n',
+    'lakefile.toml': 'name = "proof"\n[[lean_lib]]\nname = "Main"\n',
+    'lake-manifest.json': JSON.stringify({
+      packages: [{ type: 'git', name: 'mathlib', rev: DEP_SHA }],
+    }),
+    'Main.lean': [
+      'theorem ok : True := trivial',
+      ...(gold ? ['#print axioms ok'] : []),
+      extraMain,
+      fillers,
+    ]
+      .filter(Boolean)
+      .join('\n'),
+    'README.md': '# Proof\n',
+  };
+  if (gold) {
+    allPaths.push('.github/workflows/ci.yml', 'LICENSE');
+    files['.github/workflows/ci.yml'] = 'steps:\n  - run: lake build\n';
+    files['LICENSE'] = 'MIT\n';
+  }
   const snap: RepoSnapshot = {
     sourceKind: 'github-public',
     owner: 'lab',
     repo: 'proof',
     commitSha: SHA_1,
     defaultBranch: 'main',
-    allPaths: ['lean-toolchain', 'lakefile.toml', 'lake-manifest.json', 'Main.lean', 'README.md'],
-    files: {
-      'lean-toolchain': 'leanprover/lean4:v4.14.0\n',
-      'lakefile.toml': 'name = "proof"\n[[lean_lib]]\nname = "Main"\n',
-      'lake-manifest.json': JSON.stringify({
-        packages: [{ type: 'git', name: 'mathlib', rev: DEP_SHA }],
-      }),
-      'Main.lean': ['theorem ok : True := trivial', extraMain, fillers].filter(Boolean).join('\n'),
-      'README.md': '# Proof\n',
-    },
+    allPaths,
+    files,
   };
   return analyzeSnapshot(snap);
 }
@@ -150,7 +168,7 @@ describe('P1-M4: clean-room dispatch & shared VERIFY_CACHE reconciliation', () =
 
     const hit = await evaluateAndDispatchCleanRoom(
       ENTRY_STUB,
-      makeReport(500),
+      makeReport(500, '', true),
       { VERIFY_CACHE: kv },
       {
         fetchImpl: async () => {
@@ -161,6 +179,26 @@ describe('P1-M4: clean-room dispatch & shared VERIFY_CACHE reconciliation', () =
     expect(hit.cacheHit).toBe(true);
     expect(hit.dispatched).toBe(false);
     expect(hit.status).toBe('verified_gold');
+
+    // T1: Static Silver with passing clean-room build maps to build_passed_static_silver (never verified_gold)
+    const silverHit = await evaluateAndDispatchCleanRoom(
+      ENTRY_STUB,
+      makeReport(500, '', false),
+      { VERIFY_CACHE: kv },
+      {
+        fetchImpl: async () => {
+          throw new Error('Should not dispatch on KV hit');
+        },
+      },
+    );
+    expect(silverHit.status).toBe('build_passed_static_silver');
+
+    // T2: Zero audited theorems maps to axiom_failed even on Static Gold
+    expect(
+      deriveDynamicMonitorStatus({ ...attestation, checkedTheorems: 0 }, 'Gold'),
+    ).toBe('axiom_failed');
+    expect(deriveDynamicMonitorStatus(attestation, 'Silver')).toBe('build_passed_static_silver');
+    expect(deriveDynamicMonitorStatus(attestation, 'Gold')).toBe('verified_gold');
 
     // Verify reconciliation updates D1 and merges dynamicAttestation into R2 snapshot
     const updates: Array<{ sql: string; args: unknown[] }> = [];
@@ -180,6 +218,7 @@ describe('P1-M4: clean-room dispatch & shared VERIFY_CACHE reconciliation', () =
               results: [
                 {
                   ...ENTRY_STUB,
+                  static_tier: 'Gold',
                   discovered_at: '2026-11-19T03:00:00Z',
                 },
               ] as T[],
@@ -240,5 +279,112 @@ describe('P1-M4: clean-room dispatch & shared VERIFY_CACHE reconciliation', () =
 
     // Direct store helper sanity check
     await applyDynamicDecisionToStore(fakeDb, fakeBucket, 'entry-1', ENTRY_STUB.snapshot_r2_key, hit);
+  });
+
+  it('resolves timed-out / cancelled GitHub Actions runs immediately and defaults stale threshold to 20 min (T3)', async () => {
+    expect(DEFAULT_RECONCILE_STALE_MINUTES).toBe(20);
+    const kv = makeMemoryKv();
+    const cacheKey = buildDynamicCacheKey('lab', 'proof', SHA_1, '');
+    await kv.put(
+      `pending:${cacheKey}`,
+      JSON.stringify({
+        status: 'queued',
+        phase: 'offline_build',
+        actionsUrl: 'https://github.com/ANRGUSC/cLEANsheet/actions/runs/46766512101',
+        dispatchedAt: '2026-12-01T23:06:00Z',
+      }),
+    );
+
+    const updates: Array<{ sql: string; args: unknown[] }> = [];
+    const fakeDb: MonitorD1Database = {
+      prepare(sql: string) {
+        let bound: unknown[] = [];
+        return {
+          bind(...vals: unknown[]) {
+            bound = vals;
+            return this;
+          },
+          async first() {
+            return null;
+          },
+          async all<T>() {
+            return {
+              results: [
+                {
+                  ...ENTRY_STUB,
+                  static_tier: 'Gold',
+                  discovered_at: '2026-12-01T23:06:00Z',
+                },
+              ] as T[],
+            };
+          },
+          async run() {
+            updates.push({ sql, args: bound });
+            return { success: true };
+          },
+        };
+      },
+    };
+
+    const recCancelled = await reconcileQueuedEntries(fakeDb, undefined, kv, {
+      now: new Date('2026-12-01T23:22:00Z'),
+      fetchImpl: async (url) => {
+        expect(String(url)).toBe(
+          'https://api.github.com/repos/ANRGUSC/cLEANsheet/actions/runs/46766512101',
+        );
+        return new Response(JSON.stringify({ status: 'completed', conclusion: 'cancelled' }), {
+          status: 200,
+        });
+      },
+    });
+    expect(recCancelled.failedIds).toEqual(['entry-1']);
+    expect(
+      updates.some(
+        (u) =>
+          u.sql.includes('UPDATE feed_entries') &&
+          u.args[0] === 'runner_failed' &&
+          u.args[4] === 'https://github.com/ANRGUSC/cLEANsheet/actions/runs/46766512101',
+      ),
+    ).toBe(true);
+
+    // Without pending actionsUrl, 21-min-old queued entry hits the 20-min stale threshold
+    const kv2 = makeMemoryKv();
+    const updates2: Array<{ sql: string; args: unknown[] }> = [];
+    const fakeDb2: MonitorD1Database = {
+      prepare(sql: string) {
+        let bound: unknown[] = [];
+        return {
+          bind(...vals: unknown[]) {
+            bound = vals;
+            return this;
+          },
+          async first() {
+            return null;
+          },
+          async all<T>() {
+            return {
+              results: [
+                {
+                  ...ENTRY_STUB,
+                  static_tier: 'Gold',
+                  discovered_at: '2026-12-01T23:00:00Z',
+                },
+              ] as T[],
+            };
+          },
+          async run() {
+            updates2.push({ sql, args: bound });
+            return { success: true };
+          },
+        };
+      },
+    };
+    const recStale = await reconcileQueuedEntries(fakeDb2, undefined, kv2, {
+      now: new Date('2026-12-01T23:21:00Z'),
+    });
+    expect(recStale.failedIds).toEqual(['entry-1']);
+    expect(updates2.some((u) => u.sql.includes('debug_notes') && String(u.args[0]).includes('20m'))).toBe(
+      true,
+    );
   });
 });
