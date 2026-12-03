@@ -148,6 +148,104 @@ export function computeImpactDelta(baseline: {
   };
 }
 
+/**
+ * Returns true when an improvement is a **material upgrade** worthy of a one-time
+ * operator digest note (Option A): a static tier jump (e.g., Bronze -> Silver, Silver -> Gold),
+ * a clean-room / Verified Gold upgrade, or clearing all remaining static blockers to zero.
+ */
+export function isMaterialImpactUpgrade(
+  baseline: {
+    staticTier: string;
+    dynamicStatus: DynamicMonitorStatus;
+    blockers: number;
+    warnings: number;
+  },
+  latest: {
+    staticTier: string;
+    dynamicStatus: DynamicMonitorStatus;
+    blockers: number;
+    warnings: number;
+  },
+): boolean {
+  const baseTierRank = STATIC_TIER_RANK[baseline.staticTier] ?? 0;
+  const nextTierRank = STATIC_TIER_RANK[latest.staticTier] ?? 0;
+  const baseDynRank = dynamicStatusRank(baseline.dynamicStatus);
+  const nextDynRank = dynamicStatusRank(latest.dynamicStatus);
+
+  if (latest.blockers > baseline.blockers && nextTierRank <= baseTierRank && nextDynRank <= baseDynRank) {
+    return false;
+  }
+
+  return (
+    nextTierRank > baseTierRank ||
+    nextDynRank > baseDynRank ||
+    (baseline.blockers > 0 && latest.blockers === 0)
+  );
+}
+
+/**
+ * Determines whether a detected improvement should be surfaced in the next operator digest
+ * email. Enforces Option A's one-time notification rule: only material upgrades whose
+ * `(latest_commit_sha, improvement_summary)` has not already been notified are included.
+ */
+export function shouldNotifyImpactImprovement(
+  existing: Pick<RepoImpactCheckRow, 'last_notified_commit_sha' | 'last_notified_summary'> | null | undefined,
+  latestSha: string,
+  delta: ImpactDeltaResult,
+  isMaterial: boolean,
+): boolean {
+  if (!delta.improved || !isMaterial) return false;
+  const prevSha = existing?.last_notified_commit_sha?.toLowerCase() ?? null;
+  const prevSummary = existing?.last_notified_summary ?? null;
+  if (prevSha && prevSha === latestSha.toLowerCase()) return false;
+  if (prevSummary && delta.summary && prevSummary === delta.summary) return false;
+  return true;
+}
+
+async function loadExistingImpactCheck(
+  db: MonitorD1Database,
+  entryId: string,
+): Promise<RepoImpactCheckRow | null> {
+  try {
+    return await db
+      .prepare('SELECT * FROM repo_impact_checks WHERE entry_id = ?')
+      .bind(entryId)
+      .first<RepoImpactCheckRow>();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Stamps `last_notified_commit_sha`, `last_notified_at`, and `last_notified_summary` after
+ * an operator digest email containing `improvements` is successfully sent, preventing
+ * duplicate Friday notifications for the same upgrade.
+ */
+export async function markImpactImprovementsNotified(
+  db: MonitorD1Database | undefined,
+  improvements: readonly DigestImpactImprovement[],
+  notifiedAtIso: string,
+): Promise<void> {
+  if (!db || improvements.length === 0) return;
+  for (const imp of improvements) {
+    const c = imp.check;
+    try {
+      await db
+        .prepare(
+          `UPDATE repo_impact_checks
+           SET last_notified_commit_sha = ?,
+               last_notified_at = ?,
+               last_notified_summary = ?
+           WHERE entry_id = ?`,
+        )
+        .bind(c.latest_commit_sha, notifiedAtIso, c.improvement_summary, c.entry_id)
+        .run();
+    } catch {
+      // Graceful degradation if migration 0003 has not been applied yet
+    }
+  }
+}
+
 const IMPACT_DOC_BASENAMES = new Set([
   'readme.md',
   'license',
@@ -356,24 +454,35 @@ export async function runImpactCheckJob(
   const limit = Math.min(100, Math.max(1, options.limit ?? 50));
   const webBaseUrl = env.CLEANSHEET_WEB_URL?.trim() || DEFAULT_CLEANSHEET_WEB_URL;
 
+  const fetchLimit = Math.min(200, Math.max(limit * 2, limit));
   const { results: entries } = await env.MONITOR_DB.prepare(
     `SELECT * FROM feed_entries
      WHERE visibility = 'public'
      ORDER BY discovered_at DESC
      LIMIT ?`,
   )
-    .bind(limit)
+    .bind(fetchLimit)
     .all<FeedEntryRow>();
 
-  // Deduplicate by repo_owner/repo_name/subdir (check the most recent baseline entry per target)
-  const seenTargets = new Set<string>();
-  const uniqueEntries: FeedEntryRow[] = [];
+  // Group by repo_owner/repo_name/subdir and keep the EARLIEST discovered entry as the
+  // original baseline (so newer commits persisted for the public feed never mask the baseline delta),
+  // while preserving most-recently-active target ordering up to `limit`.
+  const baselineByTarget = new Map<string, FeedEntryRow>();
+  const targetOrder: string[] = [];
   for (const e of entries) {
     const key = `${e.repo_owner.toLowerCase()}/${e.repo_name.toLowerCase()}::${e.subdir}`;
-    if (seenTargets.has(key)) continue;
-    seenTargets.add(key);
-    uniqueEntries.push(e);
+    const prev = baselineByTarget.get(key);
+    if (!prev) {
+      if (targetOrder.length >= limit) continue;
+      targetOrder.push(key);
+      baselineByTarget.set(key, e);
+    } else if (e.discovered_at < prev.discovered_at) {
+      baselineByTarget.set(key, e);
+    }
   }
+  const uniqueEntries: FeedEntryRow[] = targetOrder
+    .map((k) => baselineByTarget.get(k))
+    .filter((e): e is FeedEntryRow => Boolean(e));
 
   const token = await resolveReadOnlyGitHubToken(env, fetchFn);
   const headers = buildGitHubHeaders(token ?? null);
@@ -491,6 +600,22 @@ export async function runImpactCheckJob(
         },
       );
 
+      const existingCheck = await loadExistingImpactCheck(env.MONITOR_DB, entry.id);
+      const isMaterial = isMaterialImpactUpgrade(
+        {
+          staticTier: entry.static_tier,
+          dynamicStatus: entry.dynamic_status,
+          blockers: baselineCounts.blockers,
+          warnings: baselineCounts.warnings,
+        },
+        {
+          staticTier: latestStaticTier,
+          dynamicStatus: latestDynamicStatus,
+          blockers: latestBlockers,
+          warnings: latestWarnings,
+        },
+      );
+
       const row: RepoImpactCheckRow = {
         entry_id: entry.id,
         repo_owner: entry.repo_owner,
@@ -510,13 +635,16 @@ export async function runImpactCheckJob(
         improved: delta.improved ? 1 : 0,
         improvement_summary: delta.summary,
         last_checked_at: nowIso,
-        first_improved_at: delta.improved ? nowIso : null,
+        first_improved_at: existingCheck?.first_improved_at ?? (delta.improved ? nowIso : null),
+        last_notified_commit_sha: existingCheck?.last_notified_commit_sha ?? null,
+        last_notified_at: existingCheck?.last_notified_at ?? null,
+        last_notified_summary: existingCheck?.last_notified_summary ?? null,
       };
 
       await upsertImpactCheckRow(env.MONITOR_DB, row);
       checkRows.push(row);
 
-      if (delta.improved) {
+      if (shouldNotifyImpactImprovement(existingCheck, latestSha, delta, isMaterial)) {
         improvements.push({
           check: row,
           arxivId: entry.arxiv_id,
@@ -539,7 +667,7 @@ export async function runImpactCheckJob(
   return {
     checked: checkRows.length,
     commitsChanged: checkRows.filter((r) => r.commits_changed === 1).length,
-    improvedCount: improvements.length,
+    improvedCount: checkRows.filter((r) => r.improved === 1).length,
     results: checkRows,
     improvements,
   };

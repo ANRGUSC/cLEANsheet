@@ -406,6 +406,72 @@ export async function hasPriorArxivVersionEntry(
   return Boolean(row?.id);
 }
 
+/**
+ * Returns true if the exact `(repo_owner, repo_name, commit_sha, subdir)` target has
+ * already been audited in `feed_entries` (e.g., an arXiv `v2+` revision pointing to the
+ * same Lean commit that was already audited on `v1`).
+ */
+export async function hasExistingRepoTargetAtCommit(
+  db: MonitorD1Database,
+  owner: string,
+  repo: string,
+  commitSha: string,
+  subdir: string,
+): Promise<boolean> {
+  const row = await db
+    .prepare(
+      `SELECT id FROM feed_entries
+       WHERE LOWER(repo_owner) = LOWER(?)
+         AND LOWER(repo_name) = LOWER(?)
+         AND subdir = ?
+         AND LOWER(commit_sha) = LOWER(?)
+       LIMIT 1`,
+    )
+    .bind(owner, repo, subdir, commitSha)
+    .first<{ id: string }>();
+  return Boolean(row?.id);
+}
+
+/**
+ * Returns true if an operator digest alert has ALREADY been sent (`digest_emailed_at IS NOT NULL`)
+ * for either the same base `arxiv_id` OR the same `(repo_owner, repo_name, subdir)` target.
+ * Used to guarantee a paper/repo is never re-raised as a duplicate discovery card or cold outreach draft.
+ */
+export async function hasPriorEmailedPaperOrRepo(
+  db: MonitorD1Database,
+  arxivId: string,
+  owner: string,
+  repo: string,
+  subdir: string,
+  excludeEntryId?: string,
+): Promise<boolean> {
+  const sql = excludeEntryId
+    ? `SELECT f.id
+       FROM feed_entries f
+       INNER JOIN operator_triage t ON t.entry_id = f.id
+       WHERE t.digest_emailed_at IS NOT NULL
+         AND f.id != ?
+         AND (
+           f.arxiv_id = ?
+           OR (LOWER(f.repo_owner) = LOWER(?) AND LOWER(f.repo_name) = LOWER(?) AND f.subdir = ?)
+         )
+       LIMIT 1`
+    : `SELECT f.id
+       FROM feed_entries f
+       INNER JOIN operator_triage t ON t.entry_id = f.id
+       WHERE t.digest_emailed_at IS NOT NULL
+         AND (
+           f.arxiv_id = ?
+           OR (LOWER(f.repo_owner) = LOWER(?) AND LOWER(f.repo_name) = LOWER(?) AND f.subdir = ?)
+         )
+       LIMIT 1`;
+  const stmt = excludeEntryId
+    ? db.prepare(sql).bind(excludeEntryId, arxivId, owner, repo, subdir)
+    : db.prepare(sql).bind(arxivId, owner, repo, subdir);
+  const row = await stmt.first<{ id: string }>();
+  return Boolean(row?.id);
+}
+
 export async function persistStaticAudit(
   db: MonitorD1Database | undefined,
   bucket: MonitorR2Bucket | undefined,

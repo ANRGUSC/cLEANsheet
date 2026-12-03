@@ -77,6 +77,9 @@ export interface RepoImpactCheckRow {
   improvement_summary: string | null;
   last_checked_at: string;
   first_improved_at: string | null;
+  last_notified_commit_sha?: string | null;
+  last_notified_at?: string | null;
+  last_notified_summary?: string | null;
 }
 
 export interface MonitorD1PreparedStatement {

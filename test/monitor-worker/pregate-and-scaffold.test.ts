@@ -114,5 +114,15 @@ describe('P1-M0: monitor-worker scaffold & D1 migration invariants', () => {
     const feedColumns = (feedTableMatch?.[1] ?? '').toLowerCase();
     expect(feedColumns).not.toContain('author_email');
     expect(feedColumns).not.toContain('draft_email');
+
+    const m3Path = path.resolve(
+      process.cwd(),
+      'monitor-worker/migrations/0003_dedup_and_notify_watermark.sql',
+    );
+    const m3 = readFileSync(m3Path, 'utf8');
+    expect(m3).toContain('last_notified_commit_sha');
+    expect(m3).toContain('last_notified_at');
+    expect(m3).toContain('last_notified_summary');
+    expect(m3).toContain('idx_feed_repo_target');
   });
 });

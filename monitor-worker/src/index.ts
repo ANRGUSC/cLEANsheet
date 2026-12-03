@@ -39,8 +39,11 @@ export { runDailyMonitorPipeline, type MonitorRunParams, type PipelineRunSummary
 export { seedHistoricalEntries, seedHistoricalEntry, type SeedTargetInput, type SeedEntryOutcome } from './audit/seed';
 export {
   computeImpactDelta,
+  isMaterialImpactUpgrade,
   loadImpactChecksFromDb,
+  markImpactImprovementsNotified,
   runImpactCheckJob,
+  shouldNotifyImpactImprovement,
   type ImpactCheckSummary,
 } from './audit/impact';
 

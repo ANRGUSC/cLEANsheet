@@ -13,13 +13,18 @@ import {
   evaluateAndDispatchCleanRoom,
   lookupSharedVerifyCache,
 } from './audit/dynamic';
-import { runImpactCheckJob } from './audit/impact';
+import {
+  markImpactImprovementsNotified,
+  runImpactCheckJob,
+} from './audit/impact';
 import { reconcileQueuedEntries } from './audit/reconcile';
 import { classifyRole4Way, persistRoleTag } from './audit/role-tagger';
 import {
   buildFeedEntryId,
   hasExistingFeedEntry,
+  hasExistingRepoTargetAtCommit,
   hasPriorArxivVersionEntry,
+  hasPriorEmailedPaperOrRepo,
   MAX_BOT_STATIC_FILES,
   persistStaticAudit,
   runWorkerStaticAudit,
@@ -330,8 +335,32 @@ export async function runDailyMonitorPipeline(
               return { audited: false as const };
             }
 
+            // Skip redundant re-audit if an earlier arXiv version already audited this exact repo+commit
+            if (
+              env.MONITOR_DB &&
+              (await hasExistingRepoTargetAtCommit(
+                env.MONITOR_DB,
+                discovered.meta.owner,
+                discovered.meta.repo,
+                discovered.commitSha,
+                discovered.subdir,
+              ))
+            ) {
+              return { audited: false as const };
+            }
+
             const hasPrior = env.MONITOR_DB
               ? await hasPriorArxivVersionEntry(env.MONITOR_DB, cand.record.arxivId, cand.record.version)
+              : false;
+            const priorEmailed = env.MONITOR_DB
+              ? await hasPriorEmailedPaperOrRepo(
+                  env.MONITOR_DB,
+                  cand.record.arxivId,
+                  discovered.meta.owner,
+                  discovered.meta.repo,
+                  discovered.subdir,
+                  entryId,
+                )
               : false;
 
             const staticAudit = await runWorkerStaticAudit(discovered, cand.record, {
@@ -340,6 +369,17 @@ export async function runDailyMonitorPipeline(
               fetchImpl: fetchFn,
               now: nowFn(),
             });
+
+            // Option A: If this paper or repo+subdir was already emailed, keep the public
+            // feed/showcase fresh with the new commit, but suppress any repeat discovery card
+            // or cold outreach draft (material upgrades surface once via the impact banner).
+            if (priorEmailed) {
+              const suppressedIso = nowFn().toISOString().replace(/\.\d{3}Z$/, 'Z');
+              staticAudit.triage.digest_emailed_at = suppressedIso;
+              staticAudit.triage.operator_status = 'dismissed';
+              staticAudit.triage.debug_notes =
+                'Suppressed repeat digest card: prior alert already sent for this paper or repository.';
+            }
 
             await persistStaticAudit(env.MONITOR_DB, env.SNAPSHOT_BUCKET, staticAudit);
 
@@ -484,8 +524,66 @@ export async function runDailyMonitorPipeline(
         itemMap.set(row.entry.id, { entry: row.entry, triage: row.triage });
       }
       for (const entry of auditedEntries) {
+        const triage = triageByEntryId.get(entry.id) ?? null;
+        if (!params.backfillOnly && triage?.digest_emailed_at) {
+          continue;
+        }
         if (!itemMap.has(entry.id)) {
-          itemMap.set(entry.id, { entry, triage: triageByEntryId.get(entry.id) ?? null });
+          itemMap.set(entry.id, { entry, triage });
+        }
+      }
+
+      // Option A deduplication safety net: never email a paper or repo+subdir that was already
+      // emailed in a prior digest (or twice within the same batch).
+      const candidateItems = Array.from(itemMap.values()).sort((a, b) => {
+        const cmpDiscovered = b.entry.discovered_at.localeCompare(a.entry.discovered_at);
+        if (cmpDiscovered !== 0) return cmpDiscovered;
+        return b.entry.arxiv_version - a.entry.arxiv_version;
+      });
+      const dedupedItems: DigestEntryItem[] = [];
+      if (params.backfillOnly) {
+        dedupedItems.push(...candidateItems);
+      } else {
+        const seenArxivInBatch = new Set<string>();
+        const seenRepoInBatch = new Set<string>();
+        const suppressIso = nowFn().toISOString().replace(/\.\d{3}Z$/, 'Z');
+        for (const item of candidateItems) {
+          const e = item.entry;
+          const arxivKey = e.arxiv_id.toLowerCase();
+          const repoKey = `${e.repo_owner.toLowerCase()}/${e.repo_name.toLowerCase()}::${e.subdir}`;
+          const dupInBatch = seenArxivInBatch.has(arxivKey) || seenRepoInBatch.has(repoKey);
+          const dupInHistory =
+            !dupInBatch && env.MONITOR_DB
+              ? await hasPriorEmailedPaperOrRepo(
+                  env.MONITOR_DB,
+                  e.arxiv_id,
+                  e.repo_owner,
+                  e.repo_name,
+                  e.subdir,
+                  e.id,
+                )
+              : false;
+          if (dupInBatch || dupInHistory) {
+            if (env.MONITOR_DB) {
+              await env.MONITOR_DB.prepare(
+                `UPDATE operator_triage
+                 SET digest_emailed_at = COALESCE(digest_emailed_at, ?),
+                     operator_status = CASE WHEN operator_status = 'pending' THEN 'dismissed' ELSE operator_status END,
+                     debug_notes = COALESCE(debug_notes, ?)
+                 WHERE entry_id = ?`,
+              )
+                .bind(
+                  suppressIso,
+                  'Suppressed repeat digest card: prior alert already sent for this paper or repository.',
+                  e.id,
+                )
+                .run();
+            }
+            continue;
+          }
+          seenArxivInBatch.add(arxivKey);
+          seenRepoInBatch.add(repoKey);
+          dedupedItems.push(item);
         }
       }
 
@@ -493,7 +591,7 @@ export async function runDailyMonitorPipeline(
       const contactCache = new Map<string, PublicGitHubContactHint | null>();
       const roleDiagnostics: Array<{ arxivId: string; label: string; model: string | null; note?: string }> = [];
 
-      for (const item of itemMap.values()) {
+      for (const item of dedupedItems) {
         const entry = item.entry;
         let loadedSnap: SnapshotV1 | null = null;
         if (env.SNAPSHOT_BUCKET) {
@@ -632,6 +730,12 @@ export async function runDailyMonitorPipeline(
           }
         }
 
+        // Keep in-memory auditedEntries synchronized with reconciled DB fields
+        const auditedIdx = auditedEntries.findIndex((a) => a.id === entry.id);
+        if (auditedIdx >= 0) {
+          auditedEntries[auditedIdx] = { ...entry };
+        }
+
         const ownerKey = entry.repo_owner.toLowerCase();
         let contactHint: PublicGitHubContactHint | null = null;
         if (contactCache.has(ownerKey)) {
@@ -686,6 +790,7 @@ export async function runDailyMonitorPipeline(
               .bind(run.run_id, finishedIso, item.entry.id)
               .run();
           }
+          await markImpactImprovementsNotified(env.MONITOR_DB, impactImprovements, finishedIso);
         }
       }
       await saveRunRow(env, run);

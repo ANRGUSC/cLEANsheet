@@ -5,7 +5,9 @@ import {
   computeImpactDelta,
   handleMonitorRequest,
   handleMonitorScheduled,
+  isMaterialImpactUpgrade,
   runDailyMonitorPipeline,
+  shouldNotifyImpactImprovement,
 } from '../../monitor-worker/src/index';
 import type {
   FeedEntryRow,
@@ -72,9 +74,76 @@ function makeInMemoryD1(): MonitorD1Database & {
             const id = String(args[0]);
             return (feedEntries.has(id) ? { id } : null) as T | null;
           }
+          if (
+            sql.includes('SELECT id FROM feed_entries') &&
+            sql.includes('LOWER(commit_sha) = LOWER(?)')
+          ) {
+            const owner = String(args[0]).toLowerCase();
+            const repo = String(args[1]).toLowerCase();
+            const subdir = String(args[2]);
+            const sha = String(args[3]).toLowerCase();
+            for (const f of feedEntries.values()) {
+              if (
+                f.repo_owner.toLowerCase() === owner &&
+                f.repo_name.toLowerCase() === repo &&
+                f.subdir === subdir &&
+                f.commit_sha.toLowerCase() === sha
+              ) {
+                return { id: f.id } as T;
+              }
+            }
+            return null;
+          }
+          if (
+            sql.includes('INNER JOIN operator_triage t ON t.entry_id = f.id') &&
+            sql.includes('t.digest_emailed_at IS NOT NULL')
+          ) {
+            const hasExclude = sql.includes('f.id != ?');
+            const excludeId = hasExclude ? String(args[0]) : null;
+            const offset = hasExclude ? 1 : 0;
+            const arxivId = String(args[offset]);
+            const owner = String(args[offset + 1]).toLowerCase();
+            const repo = String(args[offset + 2]).toLowerCase();
+            const subdir = String(args[offset + 3]);
+            for (const f of feedEntries.values()) {
+              if (excludeId && f.id === excludeId) continue;
+              const t = triageRows.get(f.id);
+              if (!t?.digest_emailed_at) continue;
+              if (
+                f.arxiv_id === arxivId ||
+                (f.repo_owner.toLowerCase() === owner &&
+                  f.repo_name.toLowerCase() === repo &&
+                  f.subdir === subdir)
+              ) {
+                return { id: f.id } as T;
+              }
+            }
+            return null;
+          }
+          if (sql.includes('SELECT * FROM operator_triage WHERE entry_id = ?')) {
+            const id = String(args[0]);
+            return (triageRows.get(id) ?? null) as T | null;
+          }
+          if (sql.includes('SELECT * FROM repo_impact_checks WHERE entry_id = ?')) {
+            const id = String(args[0]);
+            return (impactChecks.get(id) ?? null) as T | null;
+          }
           return null;
         },
         async all<T>() {
+          if (
+            sql.includes('FROM feed_entries f') &&
+            sql.includes('LEFT JOIN operator_triage t ON t.entry_id = f.id') &&
+            sql.includes('WHERE t.digest_emailed_at IS NULL')
+          ) {
+            const rows = Array.from(feedEntries.values())
+              .filter((f) => {
+                const t = triageRows.get(f.id);
+                return !t || t.digest_emailed_at === null;
+              })
+              .sort((a, b) => b.discovered_at.localeCompare(a.discovered_at));
+            return { results: rows as T[] };
+          }
           if (sql.includes('FROM repo_impact_checks')) {
             let rows = Array.from(impactChecks.values());
             if (sql.includes('WHERE improved = 1')) {
@@ -198,7 +267,42 @@ function makeInMemoryD1(): MonitorD1Database & {
               improvement_summary: (args[16] as string | null) ?? null,
               last_checked_at: String(args[17]),
               first_improved_at: existing?.first_improved_at ?? ((args[18] as string | null) ?? null),
+              last_notified_commit_sha: existing?.last_notified_commit_sha ?? null,
+              last_notified_at: existing?.last_notified_at ?? null,
+              last_notified_summary: existing?.last_notified_summary ?? null,
             });
+          } else if (
+            sql.includes('UPDATE repo_impact_checks') &&
+            sql.includes('SET last_notified_commit_sha = ?')
+          ) {
+            const id = String(args[3]);
+            const row = impactChecks.get(id);
+            if (row) {
+              row.last_notified_commit_sha = (args[0] as string | null) ?? null;
+              row.last_notified_at = (args[1] as string | null) ?? null;
+              row.last_notified_summary = (args[2] as string | null) ?? null;
+            }
+          } else if (
+            sql.includes('UPDATE operator_triage') &&
+            sql.includes('SET first_digest_run_id = COALESCE(first_digest_run_id, ?)')
+          ) {
+            const id = String(args[2]);
+            const row = triageRows.get(id);
+            if (row) {
+              row.first_digest_run_id = row.first_digest_run_id ?? String(args[0]);
+              row.digest_emailed_at = row.digest_emailed_at ?? String(args[1]);
+            }
+          } else if (
+            sql.includes('UPDATE operator_triage') &&
+            sql.includes('SET digest_emailed_at = COALESCE(digest_emailed_at, ?)')
+          ) {
+            const id = String(args[2]);
+            const row = triageRows.get(id);
+            if (row) {
+              row.digest_emailed_at = row.digest_emailed_at ?? String(args[0]);
+              if (row.operator_status === 'pending') row.operator_status = 'dismissed';
+              row.debug_notes = row.debug_notes ?? String(args[1]);
+            }
           } else if (sql.includes('UPDATE feed_entries') && sql.includes('SET dynamic_status = ?')) {
             const id = String(args[5]);
             const row = feedEntries.get(id);
@@ -848,5 +952,387 @@ describe('P1-M6: end-to-end daily monitor pipeline, Workflow & admin routes', ()
     const getJson = (await getRes.json()) as { improvedCount: number; checks: RepoImpactCheckRow[] };
     expect(getJson.improvedCount).toBe(1);
     expect(getJson.checks[0]?.latest_commit_sha).toBe(newSha);
+  });
+
+  it('T21 (Option A): suppresses repeat discovery emails across arXiv v2+ / new commits / same repo, while keeping public feed updated', async () => {
+    const db = makeInMemoryD1();
+    const r2Map = new Map<string, string>();
+    const r2: MonitorR2Bucket = {
+      async get(key) {
+        const raw = r2Map.get(key);
+        if (!raw) return null;
+        return { text: async () => raw, json: async <T>() => JSON.parse(raw) as T };
+      },
+      async put(key, val) {
+        r2Map.set(key, typeof val === 'string' ? val : '');
+      },
+    };
+
+    const shaV1 = 'a'.repeat(40);
+    const shaV2 = 'b'.repeat(40);
+    const shaOtherPaper = 'c'.repeat(40);
+    let currentSha = shaV1;
+    let currentOaiXml = SAMPLE_OAI_XML;
+
+    const rawFiles: Record<string, string> = {
+      'README.md': '# Verified Lyapunov Control Bounds\narXiv:2611.77777 by Alice Researcher.\n',
+      LICENSE: 'MIT\n',
+      'lean-toolchain': 'leanprover/lean4:v4.14.0\n',
+      'lakefile.toml': 'name = "lyapunov"\n[[lean_lib]]\nname = "Lyapunov"\n',
+      'lake-manifest.json': JSON.stringify({
+        packages: [{ type: 'git', name: 'mathlib', rev: DEP_SHA }],
+      }),
+      'Lyapunov.lean': 'theorem stable : True := trivial\n#print axioms stable\n',
+      '.github/workflows/ci.yml': 'steps:\n  - run: lake build\n',
+    };
+
+    const sentEmails: MonitorEmailPayload[] = [];
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.startsWith('https://oaipmh.arxiv.org/oai')) {
+        if (url.includes('set=eess%3Aeess%3ASY')) {
+          return new Response(currentOaiXml, { status: 200 });
+        }
+        return new Response(EMPTY_OAI_XML, { status: 200 });
+      }
+      if (url === 'https://api.github.com/repos/alice-lab/lyapunov-control-lean') {
+        return new Response(
+          JSON.stringify({
+            owner: { login: 'alice-lab' },
+            name: 'lyapunov-control-lean',
+            default_branch: 'main',
+            description: 'Lean 4 Lyapunov control bounds',
+            created_at: '2026-11-10T00:00:00Z',
+            pushed_at: '2026-11-16T00:00:00Z',
+            private: false,
+            fork: false,
+            license: { spdx_id: 'MIT' },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith('/commits/main')) {
+        return new Response(JSON.stringify({ sha: currentSha }), { status: 200 });
+      }
+      if (url.includes(`/git/trees/${currentSha}`)) {
+        return new Response(
+          JSON.stringify({
+            tree: Object.entries(rawFiles).map(([p, content]) => ({
+              path: p,
+              type: 'blob',
+              size: content.length,
+            })),
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith(`https://raw.githubusercontent.com/alice-lab/lyapunov-control-lean/${currentSha}/`)) {
+        const rel = decodeURIComponent(
+          url.slice(`https://raw.githubusercontent.com/alice-lab/lyapunov-control-lean/${currentSha}/`.length),
+        );
+        return rel in rawFiles ? new Response(rawFiles[rel], { status: 200 }) : new Response('404', { status: 404 });
+      }
+      return new Response(`Unexpected URL: ${url}`, { status: 500 });
+    };
+
+    const env = {
+      ARXIV_CATEGORIES: 'eess.SY',
+      OPERATOR_EMAIL: 'electronjoe@gmail.com',
+      DIGEST_FROM: 'cLEANsheet Monitor <cleansheet@scotthmoeller.com>',
+      MONITOR_DB: db,
+      SNAPSHOT_BUCKET: r2,
+      EMAIL: {
+        async send(msg: MonitorEmailPayload) {
+          sentEmails.push(msg);
+        },
+      },
+    };
+
+    // Day 1: initial v1 discovery -> emailed once
+    const run1 = await runDailyMonitorPipeline(
+      env,
+      { fromDate: '2026-11-16', untilDate: '2026-11-17', oaiDelayMs: 0, pollIntervalMs: 0, maxPollAttempts: 1, skipDispatch: true, checkImpact: false },
+      { fetchImpl: fakeFetch, sleepImpl: async () => {}, now: () => new Date('2026-11-17T03:00:00Z') },
+    );
+    expect(run1.run.repos_audited).toBe(1);
+    expect(run1.digest.sent).toBe(true);
+    expect(sentEmails).toHaveLength(1);
+
+    // Day 2: arXiv v2 pushed pointing to the EXACT SAME commit SHA -> skipped completely, 0 emails
+    currentOaiXml = SAMPLE_OAI_XML.replace(
+      '<version version="v1"><date>Mon, 16 Nov 2026 16:00:00 GMT</date></version>',
+      '<version version="v1"><date>Mon, 16 Nov 2026 16:00:00 GMT</date></version><version version="v2"><date>Tue, 17 Nov 2026 16:00:00 GMT</date></version>',
+    );
+    const run2 = await runDailyMonitorPipeline(
+      env,
+      { fromDate: '2026-11-17', untilDate: '2026-11-18', oaiDelayMs: 0, pollIntervalMs: 0, maxPollAttempts: 1, skipDispatch: true, checkImpact: false },
+      { fetchImpl: fakeFetch, sleepImpl: async () => {}, now: () => new Date('2026-11-18T03:00:00Z') },
+    );
+    expect(run2.run.repos_audited).toBe(0);
+    expect(run2.digest.sent).toBe(false);
+    expect(sentEmails).toHaveLength(1);
+
+    // Day 3: arXiv v2 with a NEW commit SHA -> audited silently for public feed, NO repeat email
+    currentSha = shaV2;
+    const run3 = await runDailyMonitorPipeline(
+      env,
+      { fromDate: '2026-11-18', untilDate: '2026-11-19', oaiDelayMs: 0, pollIntervalMs: 0, maxPollAttempts: 1, skipDispatch: true, checkImpact: false },
+      { fetchImpl: fakeFetch, sleepImpl: async () => {}, now: () => new Date('2026-11-19T03:00:00Z') },
+    );
+    expect(run3.run.repos_audited).toBe(1);
+    expect(db.feedEntries.size).toBe(2);
+    expect(run3.digest.sent).toBe(false);
+    expect(sentEmails).toHaveLength(1);
+
+    // Day 4 (Monday): a DIFFERENT arXiv paper pointing to the SAME repo+subdir -> suppressed from discovery email
+    currentSha = shaOtherPaper;
+    currentOaiXml = SAMPLE_OAI_XML.replace(/2611\.77777/g, '2611.88888');
+    const run4 = await runDailyMonitorPipeline(
+      env,
+      { fromDate: '2026-11-22', untilDate: '2026-11-23', oaiDelayMs: 0, pollIntervalMs: 0, maxPollAttempts: 1, skipDispatch: true, checkImpact: false },
+      { fetchImpl: fakeFetch, sleepImpl: async () => {}, now: () => new Date('2026-11-23T03:00:00Z') },
+    );
+    expect(run4.digest.sent).toBe(false);
+    expect(sentEmails).toHaveLength(1);
+  });
+
+  it('T21 (Option A): emits a one-time compact note only for material upgrades and never repeats on subsequent Fridays', async () => {
+    // Pure checks for material upgrade & watermark gating
+    expect(
+      isMaterialImpactUpgrade(
+        { staticTier: 'Silver', dynamicStatus: 'skipped_pregate', blockers: 0, warnings: 3 },
+        { staticTier: 'Silver', dynamicStatus: 'skipped_pregate', blockers: 0, warnings: 2 },
+      ),
+    ).toBe(false);
+    expect(
+      isMaterialImpactUpgrade(
+        { staticTier: 'Silver', dynamicStatus: 'build_passed_static_silver', blockers: 0, warnings: 2 },
+        { staticTier: 'Gold', dynamicStatus: 'skipped_pregate', blockers: 0, warnings: 0 },
+      ),
+    ).toBe(true);
+    expect(
+      isMaterialImpactUpgrade(
+        { staticTier: 'Bronze', dynamicStatus: 'skipped_pregate', blockers: 2, warnings: 1 },
+        { staticTier: 'Bronze', dynamicStatus: 'skipped_pregate', blockers: 0, warnings: 1 },
+      ),
+    ).toBe(true);
+    expect(
+      shouldNotifyImpactImprovement(
+        { last_notified_commit_sha: '2'.repeat(40), last_notified_summary: 'Silver → Gold, -2 warnings' },
+        '2'.repeat(40),
+        { improved: true, summary: 'Silver → Gold, -2 warnings' },
+        true,
+      ),
+    ).toBe(false);
+
+    const db = makeInMemoryD1();
+    const kvStore = new Map<string, string>();
+    const kv: WorkerKvStore = {
+      async get(key) {
+        return kvStore.get(key) ?? null;
+      },
+      async put(key, val) {
+        kvStore.set(key, val);
+      },
+    };
+    const oldSha = '1'.repeat(40);
+    const goldSha = '2'.repeat(40);
+    const goldTypoSha = '3'.repeat(40);
+    const v1Id = '1111111111111111111111111111111111111111111111111111111111111111';
+    const v2Id = '2222222222222222222222222222222222222222222222222222222222222222';
+
+    // Baseline v1 (Static Silver, already emailed) + newer v2 (Static Gold, silently persisted)
+    db.feedEntries.set(v1Id, {
+      id: v1Id,
+      arxiv_id: '2611.40571',
+      arxiv_version: 1,
+      is_retroactive_addition: 0,
+      submitted_at: '2026-11-30T06:00:00Z',
+      updated_at: '2026-11-30T06:00:00Z',
+      discovered_at: '2026-12-01T03:00:00Z',
+      primary_category: 'cs.IT',
+      categories_json: JSON.stringify(['cs.IT']),
+      title: 'Optimal Matrix Completion',
+      authors_json: JSON.stringify(['Emaan Hariri']),
+      repo_owner: 'ehariri',
+      repo_name: 'optimal-matrix-completion',
+      commit_sha: oldSha,
+      subdir: '',
+      lean_toolchain: 'leanprover/lean4:v4.24.0',
+      owned_loc: 3883,
+      owned_lean_files: 50,
+      paradigm: 'P1',
+      static_tier: 'Silver',
+      static_summary_json: JSON.stringify({
+        categories: [{ id: 3, status: 'Warn', findingCount: 2 }],
+      }),
+      dynamic_status: 'build_passed_static_silver',
+      dynamic_verifier_version: '2.1.0',
+      checked_theorems: 93,
+      axiom_clean: 1,
+      attestation_url: null,
+      permalink_url: `https://anrgusc.github.io/cLEANsheet/?repo=ehariri%2Foptimal-matrix-completion&ref=${oldSha}`,
+      snapshot_r2_key: 'snapshots/2611.40571/v1/key.v1.json',
+      role_4way: 'eng_algorithmic_proof',
+      role_confidence: 0.95,
+      role_model: 'gemini-flash-latest',
+      visibility: 'public',
+    });
+    db.triageRows.set(v1Id, {
+      entry_id: v1Id,
+      first_digest_run_id: 'run-1',
+      digest_emailed_at: '2026-12-01T03:10:00Z',
+      attribution_score: 0.95,
+      attribution_signals: '{}',
+      draft_outreach_kind: 'celebrate_build_passed_silver',
+      draft_email_subject: null,
+      draft_email_body: null,
+      operator_status: 'sent',
+      debug_notes: null,
+    });
+    db.feedEntries.set(v2Id, {
+      ...db.feedEntries.get(v1Id)!,
+      id: v2Id,
+      arxiv_version: 2,
+      discovered_at: '2026-12-03T03:00:00Z',
+      commit_sha: goldSha,
+      static_tier: 'Gold',
+      static_summary_json: JSON.stringify({ categories: [] }),
+    });
+    db.triageRows.set(v2Id, {
+      entry_id: v2Id,
+      first_digest_run_id: null,
+      digest_emailed_at: '2026-12-03T03:00:00Z',
+      attribution_score: 0.95,
+      attribution_signals: '{}',
+      draft_outreach_kind: null,
+      draft_email_subject: null,
+      draft_email_body: null,
+      operator_status: 'dismissed',
+      debug_notes: 'Suppressed repeat digest card',
+    });
+
+    const goldFiles: Record<string, string> = {
+      'README.md': '# Optimal Matrix Completion\n| Claim | Lean |\n| :--- | :--- |\n| Thm 1 | `ok` |\nScope: Bernoulli.\n',
+      LICENSE: 'MIT\n',
+      'lean-toolchain': 'leanprover/lean4:v4.24.0\n',
+      'lakefile.toml': 'name = "mc"\ndefaultTargets = ["MC"]\n[[lean_lib]]\nname = "MC"\n',
+      'lake-manifest.json': JSON.stringify({ packages: [{ type: 'git', name: 'mathlib', rev: DEP_SHA }] }),
+      'MC.lean': 'theorem ok : True := trivial\nexample : ∃ x : Nat, x = 0 := ⟨0, rfl⟩\n#print axioms ok\n',
+      '.github/workflows/lean-ci.yml': 'steps:\n  - run: lake build\n',
+    };
+
+    let headSha = goldSha;
+    const sentEmails: MonitorEmailPayload[] = [];
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.startsWith('https://oaipmh.arxiv.org/oai')) {
+        return new Response(EMPTY_OAI_XML, { status: 200 });
+      }
+      if (url === 'https://api.github.com/repos/ehariri/optimal-matrix-completion') {
+        return new Response(
+          JSON.stringify({ default_branch: 'main', private: false, license: { spdx_id: 'MIT' } }),
+          { status: 200 },
+        );
+      }
+      if (url === 'https://api.github.com/repos/ehariri/optimal-matrix-completion/commits/main') {
+        return new Response(JSON.stringify({ sha: headSha }), { status: 200 });
+      }
+      if (url.includes(`/git/trees/${headSha}`)) {
+        return new Response(
+          JSON.stringify({
+            tree: Object.entries(goldFiles).map(([p, c]) => ({ path: p, type: 'blob', size: c.length })),
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith(`https://raw.githubusercontent.com/ehariri/optimal-matrix-completion/${headSha}/`)) {
+        const rel = decodeURIComponent(
+          url.slice(`https://raw.githubusercontent.com/ehariri/optimal-matrix-completion/${headSha}/`.length),
+        );
+        return rel in goldFiles ? new Response(goldFiles[rel], { status: 200 }) : new Response('404', { status: 404 });
+      }
+      return new Response(`Unexpected URL: ${url}`, { status: 500 });
+    };
+
+    const env = {
+      ARXIV_CATEGORIES: 'cs.IT',
+      OPERATOR_EMAIL: 'electronjoe@gmail.com',
+      DIGEST_FROM: 'cLEANsheet Monitor <cleansheet@scotthmoeller.com>',
+      MONITOR_DB: db,
+      VERIFY_CACHE: kv,
+      EMAIL: {
+        async send(msg: MonitorEmailPayload) {
+          sentEmails.push(msg);
+        },
+      },
+    };
+
+    // Friday 1: detects Silver -> Gold from earliest baseline v1@oldSha and notifies ONCE
+    const fri1 = await runDailyMonitorPipeline(
+      env,
+      { fromDate: '2026-12-03', untilDate: '2026-12-04', oaiDelayMs: 0, pollIntervalMs: 0, maxPollAttempts: 1, checkImpact: true },
+      { fetchImpl: fakeFetch, sleepImpl: async () => {}, now: () => new Date('2026-12-04T03:00:00Z') },
+    );
+    expect(fri1.digest.sent).toBe(true);
+    expect(sentEmails).toHaveLength(1);
+    expect(sentEmails[0]?.subject).toContain('1 Author Improvement');
+    expect(sentEmails[0]?.text).toContain('ehariri/optimal-matrix-completion');
+    expect(sentEmails[0]?.text).toContain('Silver → Gold');
+    expect(db.impactChecks.get(v1Id)?.last_notified_commit_sha).toBe(goldSha);
+
+    // Friday 2 (same SHA): Friday heartbeat sends, but already-notified improvement is NOT repeated!
+    const fri2 = await runDailyMonitorPipeline(
+      env,
+      { fromDate: '2026-12-10', untilDate: '2026-12-11', oaiDelayMs: 0, pollIntervalMs: 0, maxPollAttempts: 1, checkImpact: true },
+      { fetchImpl: fakeFetch, sleepImpl: async () => {}, now: () => new Date('2026-12-11T03:00:00Z') },
+    );
+    expect(fri2.digest.sent).toBe(true);
+    expect(sentEmails).toHaveLength(2);
+    expect(sentEmails[1]?.subject).toContain('Heartbeat - 0 new Lean 4 repos');
+    expect(sentEmails[1]?.subject).not.toContain('Author Improvement');
+    expect(sentEmails[1]?.text).not.toContain('ehariri/optimal-matrix-completion');
+
+    // Friday 3 (unrelated commit still at same Silver -> Gold summary): still NOT repeated!
+    headSha = goldTypoSha;
+    const fri3 = await runDailyMonitorPipeline(
+      env,
+      { fromDate: '2026-12-17', untilDate: '2026-12-18', oaiDelayMs: 0, pollIntervalMs: 0, maxPollAttempts: 1, checkImpact: true },
+      { fetchImpl: fakeFetch, sleepImpl: async () => {}, now: () => new Date('2026-12-18T03:00:00Z') },
+    );
+    expect(fri3.digest.sent).toBe(true);
+    expect(sentEmails).toHaveLength(3);
+    expect(sentEmails[2]?.subject).not.toContain('Author Improvement');
+    expect(sentEmails[2]?.text).not.toContain('ehariri/optimal-matrix-completion');
+
+    // Friday 4: clean-room passes -> upgrades further to Verified Gold -> notifies ONCE for new upgrade!
+    const cacheKey = buildDynamicCacheKey('ehariri', 'optimal-matrix-completion', goldTypoSha, '');
+    await kv.put(
+      `result:${cacheKey}`,
+      JSON.stringify({
+        status: 'cached',
+        cachedAt: '2026-12-20T00:00:00Z',
+        attestation: {
+          source: 'worker-verified-cache',
+          schemaVersion: 'cleansheet-dynamic.v2',
+          verifierVersion: '2.1.0',
+          commitSha: goldTypoSha,
+          buildStatus: 'pass',
+          buildPassed: true,
+          axiomClean: true,
+          checkedTheorems: 94,
+          unexpectedAxioms: [],
+        } satisfies DynamicAttestationV2,
+      }),
+    );
+    const fri4 = await runDailyMonitorPipeline(
+      env,
+      { fromDate: '2026-12-24', untilDate: '2026-12-25', oaiDelayMs: 0, pollIntervalMs: 0, maxPollAttempts: 1, checkImpact: true },
+      { fetchImpl: fakeFetch, sleepImpl: async () => {}, now: () => new Date('2026-12-25T03:00:00Z') },
+    );
+    expect(fri4.digest.sent).toBe(true);
+    expect(sentEmails).toHaveLength(4);
+    expect(sentEmails[3]?.subject).toContain('1 Author Improvement');
+    expect(sentEmails[3]?.text).toContain('Static Silver → Verified Gold');
   });
 });
