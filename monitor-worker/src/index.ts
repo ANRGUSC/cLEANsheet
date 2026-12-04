@@ -35,7 +35,12 @@ import {
 } from './types';
 
 export * from './types';
-export { runDailyMonitorPipeline, type MonitorRunParams, type PipelineRunSummary } from './workflow';
+export {
+  compareDigestCandidatePriority,
+  runDailyMonitorPipeline,
+  type MonitorRunParams,
+  type PipelineRunSummary,
+} from './workflow';
 export { seedHistoricalEntries, seedHistoricalEntry, type SeedTargetInput, type SeedEntryOutcome } from './audit/seed';
 export {
   computeImpactDelta,

@@ -236,4 +236,53 @@ describe('P1-M1: deterministic Lean 4 metadata screener & URL extractor', () => 
     expect(res.githubTargets).toHaveLength(1);
     expect(res.githubTargets[0]?.repo).toBe('my-proof');
   });
+
+  it('collapses multiple historical commit-pinned blob URLs for the same repo to a single unpinned HEAD target', () => {
+    const tex = [
+      'See https://github.com/serhatemrecoban/PerfectFunctionalRepresentationsLean/blob/9e659bd111111111111111111111111111111111/PFR/Main.lean',
+      'and https://github.com/serhatemrecoban/PerfectFunctionalRepresentationsLean/blob/ceef879222222222222222222222222222222222/docs/ReuseAudit.md.',
+      'Also root + blob: https://github.com/serhatemrecoban/LeanInfoTheory/blob/d12af2d/Info/Entropy.lean',
+      'and https://github.com/serhatemrecoban/LeanInfoTheory.',
+      'And distinct monorepo subdirs: https://github.com/org/mono/tree/main/paperA and https://github.com/org/mono/tree/main/paperB.',
+      'And single commit tree pin: https://github.com/alice/pinned-repo/tree/abcdef1.',
+    ].join('\n');
+
+    expect(extractGithubTargetsFromText(tex)).toEqual([
+      {
+        owner: 'serhatemrecoban',
+        repo: 'PerfectFunctionalRepresentationsLean',
+        requestedRef: undefined,
+        subdir: '',
+        rawUrl: 'https://github.com/serhatemrecoban/PerfectFunctionalRepresentationsLean',
+      },
+      {
+        owner: 'serhatemrecoban',
+        repo: 'LeanInfoTheory',
+        requestedRef: undefined,
+        subdir: '',
+        rawUrl: 'https://github.com/serhatemrecoban/LeanInfoTheory',
+      },
+      {
+        owner: 'org',
+        repo: 'mono',
+        requestedRef: 'main',
+        subdir: 'paperA',
+        rawUrl: 'https://github.com/org/mono/tree/main/paperA',
+      },
+      {
+        owner: 'org',
+        repo: 'mono',
+        requestedRef: 'main',
+        subdir: 'paperB',
+        rawUrl: 'https://github.com/org/mono/tree/main/paperB',
+      },
+      {
+        owner: 'alice',
+        repo: 'pinned-repo',
+        requestedRef: 'abcdef1',
+        subdir: '',
+        rawUrl: 'https://github.com/alice/pinned-repo/tree/abcdef1',
+      },
+    ]);
+  });
 });

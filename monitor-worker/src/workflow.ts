@@ -86,6 +86,54 @@ export interface PipelineRunSummary {
   digest: SendDigestOutcome;
 }
 
+const DIGEST_STATIC_TIER_RANK: Record<string, number> = {
+  Incomplete: 0,
+  Bronze: 1,
+  Silver: 2,
+  Gold: 3,
+};
+
+function digestDynamicStatusRank(status: FeedEntryRow['dynamic_status']): number {
+  switch (status) {
+    case 'verified_gold':
+      return 6;
+    case 'build_passed_static_silver':
+      return 5;
+    case 'static_only_over_cap':
+      return 4;
+    case 'queued':
+      return 3;
+    case 'skipped_pregate':
+      return 2;
+    default:
+      return 1;
+  }
+}
+
+/**
+ * Deterministic priority comparator used when deduplicating multiple candidate entries
+ * for the same arXiv paper or repository within a digest batch.
+ * Prefers stronger verification outcomes and static tiers over incomplete/pre-gate scans,
+ * then higher attribution score, then newer arXiv version and discovery timestamp.
+ */
+export function compareDigestCandidatePriority(a: DigestEntryItem, b: DigestEntryItem): number {
+  const dynDiff = digestDynamicStatusRank(b.entry.dynamic_status) - digestDynamicStatusRank(a.entry.dynamic_status);
+  if (dynDiff !== 0) return dynDiff;
+
+  const tierDiff =
+    (DIGEST_STATIC_TIER_RANK[b.entry.static_tier] ?? 0) -
+    (DIGEST_STATIC_TIER_RANK[a.entry.static_tier] ?? 0);
+  if (tierDiff !== 0) return tierDiff;
+
+  const attrDiff = (b.triage?.attribution_score ?? 0) - (a.triage?.attribution_score ?? 0);
+  if (attrDiff !== 0) return attrDiff;
+
+  const verDiff = b.entry.arxiv_version - a.entry.arxiv_version;
+  if (verDiff !== 0) return verDiff;
+
+  return b.entry.discovered_at.localeCompare(a.entry.discovered_at);
+}
+
 function formatUtcDate(d: Date): string {
   return d.toISOString().slice(0, 10);
 }
@@ -311,6 +359,7 @@ export async function runDailyMonitorPipeline(
       // 3-6. GitHub repo verification, static audit, role tag, and clean-room dispatch
       let targetIdx = 0;
       for (const cand of candidates) {
+        const seenResolvedTargetForPaper = new Set<string>();
         for (const target of cand.targets) {
           targetIdx += 1;
           const stepQuota = remainingBuildQuota;
@@ -319,6 +368,11 @@ export async function runDailyMonitorPipeline(
               fetchImpl: fetchFn,
             });
             if (!discovered.ok) {
+              return { audited: false as const };
+            }
+
+            const resolvedRepoKey = `${discovered.meta.owner.toLowerCase()}/${discovered.meta.repo.toLowerCase()}::${discovered.subdir.toLowerCase()}`;
+            if (seenResolvedTargetForPaper.has(resolvedRepoKey)) {
               return { audited: false as const };
             }
 
@@ -450,6 +504,8 @@ export async function runDailyMonitorPipeline(
           });
 
           if (stepResult.audited) {
+            const resolvedRepoKey = `${stepResult.entry.repo_owner.toLowerCase()}/${stepResult.entry.repo_name.toLowerCase()}::${stepResult.entry.subdir.toLowerCase()}`;
+            seenResolvedTargetForPaper.add(resolvedRepoKey);
             run.repos_audited += 1;
             if (stepResult.dispatched) {
               run.builds_dispatched += 1;
@@ -494,6 +550,7 @@ export async function runDailyMonitorPipeline(
     run.builds_reconciled += reconciledIds.length;
 
     // 7b. Weekly Friday (or explicitly requested) automatic feedback-impact check (T18)
+    // Only check entries discovered and emailed in PRIOR runs (exclude entries audited in this run).
     const shouldCheckImpact =
       params.checkImpact === true ||
       (params.checkImpact !== false && !params.backfillOnly && nowFn().getUTCDay() === 5);
@@ -503,6 +560,8 @@ export async function runDailyMonitorPipeline(
             const impact = await runImpactCheckJob(env, {
               fetchImpl: fetchFn,
               now: nowFn(),
+              excludeEntryIds: auditedEntries.map((e) => e.id),
+              discoveredBeforeIso: run.started_at,
             });
             return impact.improvements;
           } catch {
@@ -535,11 +594,9 @@ export async function runDailyMonitorPipeline(
 
       // Option A deduplication safety net: never email a paper or repo+subdir that was already
       // emailed in a prior digest (or twice within the same batch).
-      const candidateItems = Array.from(itemMap.values()).sort((a, b) => {
-        const cmpDiscovered = b.entry.discovered_at.localeCompare(a.entry.discovered_at);
-        if (cmpDiscovered !== 0) return cmpDiscovered;
-        return b.entry.arxiv_version - a.entry.arxiv_version;
-      });
+      // Rank candidates by verification quality & attribution score so a paper linking to multiple
+      // repos/commits surfaces its strongest verified result rather than an arbitrary last-audited row.
+      const candidateItems = Array.from(itemMap.values()).sort(compareDigestCandidatePriority);
       const dedupedItems: DigestEntryItem[] = [];
       if (params.backfillOnly) {
         dedupedItems.push(...candidateItems);

@@ -442,6 +442,8 @@ export async function runImpactCheckJob(
     limit?: number;
     fetchImpl?: typeof fetch;
     now?: Date;
+    excludeEntryIds?: readonly string[];
+    discoveredBeforeIso?: string;
   } = {},
 ): Promise<ImpactCheckSummary> {
   if (!env.MONITOR_DB) {
@@ -453,12 +455,18 @@ export async function runImpactCheckJob(
   const nowIso = now.toISOString().replace(/\.\d{3}Z$/, 'Z');
   const limit = Math.min(100, Math.max(1, options.limit ?? 50));
   const webBaseUrl = env.CLEANSHEET_WEB_URL?.trim() || DEFAULT_CLEANSHEET_WEB_URL;
+  const excludedIds = new Set(options.excludeEntryIds ?? []);
+  const discoveredBeforeMs = options.discoveredBeforeIso
+    ? Date.parse(options.discoveredBeforeIso)
+    : Number.NaN;
 
   const fetchLimit = Math.min(200, Math.max(limit * 2, limit));
   const { results: entries } = await env.MONITOR_DB.prepare(
-    `SELECT * FROM feed_entries
-     WHERE visibility = 'public'
-     ORDER BY discovered_at DESC
+    `SELECT f.* FROM feed_entries f
+     LEFT JOIN operator_triage t ON t.entry_id = f.id
+     WHERE f.visibility = 'public'
+       AND (t.entry_id IS NULL OR t.digest_emailed_at IS NOT NULL)
+     ORDER BY f.discovered_at DESC
      LIMIT ?`,
   )
     .bind(fetchLimit)
@@ -466,10 +474,15 @@ export async function runImpactCheckJob(
 
   // Group by repo_owner/repo_name/subdir and keep the EARLIEST discovered entry as the
   // original baseline (so newer commits persisted for the public feed never mask the baseline delta),
-  // while preserving most-recently-active target ordering up to `limit`.
+  // while skipping entries discovered in the current run before they have been emailed.
   const baselineByTarget = new Map<string, FeedEntryRow>();
   const targetOrder: string[] = [];
   for (const e of entries) {
+    if (excludedIds.has(e.id)) continue;
+    if (Number.isFinite(discoveredBeforeMs)) {
+      const discMs = Date.parse(e.discovered_at);
+      if (Number.isFinite(discMs) && discMs >= discoveredBeforeMs) continue;
+    }
     const key = `${e.repo_owner.toLowerCase()}/${e.repo_name.toLowerCase()}::${e.subdir}`;
     const prev = baselineByTarget.get(key);
     if (!prev) {
@@ -510,9 +523,14 @@ export async function runImpactCheckJob(
         { headers },
       );
       if (!commitRes.ok) continue;
-      const commitJson = (await commitRes.json()) as { sha?: string };
+      const commitJson = (await commitRes.json()) as {
+        sha?: string;
+        commit?: { committer?: { date?: string }; author?: { date?: string } };
+      };
       const latestSha = (commitJson.sha ?? '').toLowerCase();
       if (!SHA40_RE.test(latestSha)) continue;
+      const latestCommitDate =
+        commitJson.commit?.committer?.date ?? commitJson.commit?.author?.date ?? null;
 
       let baselineSnap: SnapshotV1 | null = null;
       if (env.SNAPSHOT_BUCKET) {
@@ -527,6 +545,15 @@ export async function runImpactCheckJob(
       }
       const baselineCounts = countBaselineIssues(entry, baselineSnap);
       const commitsChanged = latestSha !== entry.commit_sha.toLowerCase();
+      // If GitHub reports a commit timestamp strictly older than `entry.discovered_at`,
+      // the HEAD commit already existed before we discovered the entry (e.g., the paper
+      // linked to a historical commit SHA), so it is not a post-discovery author improvement.
+      const isPreDiscoveryHeadCommit = (() => {
+        if (!commitsChanged || !latestCommitDate) return false;
+        const commitMs = Date.parse(latestCommitDate);
+        const discMs = Date.parse(entry.discovered_at);
+        return Number.isFinite(commitMs) && Number.isFinite(discMs) && commitMs < discMs;
+      })();
 
       let latestStaticTier = entry.static_tier;
       let latestDynamicStatus: DynamicMonitorStatus = entry.dynamic_status;
@@ -585,7 +612,7 @@ export async function runImpactCheckJob(
         }
       }
 
-      const delta = computeImpactDelta(
+      const rawDelta = computeImpactDelta(
         {
           staticTier: entry.static_tier,
           dynamicStatus: entry.dynamic_status,
@@ -599,6 +626,9 @@ export async function runImpactCheckJob(
           warnings: latestWarnings,
         },
       );
+      const delta: ImpactDeltaResult = isPreDiscoveryHeadCommit
+        ? { improved: false, summary: null }
+        : rawDelta;
 
       const existingCheck = await loadExistingImpactCheck(env.MONITOR_DB, entry.id);
       const isMaterial = isMaterialImpactUpgrade(

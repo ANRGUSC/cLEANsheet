@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildDynamicCacheKey, type DynamicAttestationV2 } from '../../src/core';
 import type { WorkerKvStore } from '../../cloudflare-worker/src/verify';
 import {
+  compareDigestCandidatePriority,
   computeImpactDelta,
   handleMonitorRequest,
   handleMonitorScheduled,
@@ -168,6 +169,12 @@ function makeInMemoryD1(): MonitorD1Database & {
           }
           if (sql.includes('FROM feed_entries') && sql.includes("visibility = 'public'")) {
             let rows = Array.from(feedEntries.values()).filter((e) => e.visibility === 'public');
+            if (sql.includes('t.entry_id IS NULL OR t.digest_emailed_at IS NOT NULL')) {
+              rows = rows.filter((e) => {
+                const t = triageRows.get(e.id);
+                return !t || t.digest_emailed_at !== null;
+              });
+            }
             let idx = 0;
             if (sql.includes('dynamic_status = ?')) {
               const status = String(args[idx++]);
@@ -1334,5 +1341,247 @@ describe('P1-M6: end-to-end daily monitor pipeline, Workflow & admin routes', ()
     expect(sentEmails).toHaveLength(4);
     expect(sentEmails[3]?.subject).toContain('1 Author Improvement');
     expect(sentEmails[3]?.text).toContain('Static Silver → Verified Gold');
+  });
+
+  it('regression: skips same-run and pre-discovery-HEAD entries in impact checks and ranks batch dedup by verification quality', async () => {
+    // 1. Direct unit check of compareDigestCandidatePriority
+    const baseEntry: FeedEntryRow = {
+      id: 'base',
+      arxiv_id: '2612.03923',
+      arxiv_version: 1,
+      is_retroactive_addition: 0,
+      submitted_at: '2026-12-03T18:00:00Z',
+      updated_at: '2026-12-03T18:00:00Z',
+      discovered_at: '2026-12-04T10:31:00Z',
+      primary_category: 'cs.IT',
+      categories_json: JSON.stringify(['cs.IT']),
+      title: 'LeanInfoTheory: A Lean 4 Library for Information Theory',
+      authors_json: JSON.stringify(['Serhat Emre Coban']),
+      repo_owner: 'serhatemrecoban',
+      repo_name: 'PerfectFunctionalRepresentationsLean',
+      commit_sha: '1'.repeat(40),
+      subdir: '',
+      lean_toolchain: 'leanprover/lean4:v4.33.1',
+      owned_loc: 34072,
+      owned_lean_files: 58,
+      paradigm: 'P1',
+      static_tier: 'Incomplete',
+      static_summary_json: JSON.stringify({ categories: [] }),
+      dynamic_status: 'skipped_pregate',
+      dynamic_verifier_version: null,
+      checked_theorems: null,
+      axiom_clean: null,
+      attestation_url: null,
+      permalink_url: 'https://anrgusc.github.io/cLEANsheet/',
+      snapshot_r2_key: 'snapshots/a.json',
+      role_4way: 'eng_algorithmic_proof',
+      role_confidence: 0.9,
+      role_model: 'gemini-flash-latest',
+      visibility: 'public',
+    };
+
+    const incompleteLater = {
+      entry: { ...baseEntry, id: 'inc', discovered_at: '2026-12-04T10:32:22Z', static_tier: 'Incomplete', dynamic_status: 'skipped_pregate' as const },
+      triage: { attribution_score: 0.7 },
+    };
+    const silverEarlier = {
+      entry: { ...baseEntry, id: 'sil', repo_name: 'LeanInfoTheory', discovered_at: '2026-12-04T10:31:12Z', static_tier: 'Silver', dynamic_status: 'static_only_over_cap' as const },
+      triage: { attribution_score: 0.95 },
+    };
+    const goldEarlier = {
+      entry: { ...baseEntry, id: 'gld', repo_name: 'Shannon1948Lean', discovered_at: '2026-12-04T10:31:23Z', static_tier: 'Gold', dynamic_status: 'verified_gold' as const },
+      triage: { attribution_score: 0.7 },
+    };
+
+    const ranked = [incompleteLater, silverEarlier, goldEarlier].sort(compareDigestCandidatePriority);
+    expect(ranked.map((r) => r.entry.id)).toEqual(['gld', 'sil', 'inc']);
+
+    // 2. Same-run Friday discovery must NOT emit a false "Author Improvement" even when default-branch HEAD is newer/Gold
+    //    AND when a paper links to multiple repos, batch dedup keeps the Gold/Silver repo rather than the last-discovered Incomplete repo.
+    const db = makeInMemoryD1();
+    const kvStore = new Map<string, string>();
+    const kv: WorkerKvStore = {
+      async get(key) {
+        return kvStore.get(key) ?? null;
+      },
+      async put(key, val) {
+        kvStore.set(key, val);
+      },
+    };
+    const goldSha = 'a'.repeat(40);
+    const oldPinnedSha = 'b'.repeat(40);
+    const headGoldSha = 'c'.repeat(40);
+
+    // Pre-seed cache so GoodRepo resolves to Verified Gold immediately
+    await kv.put(
+      `result:${buildDynamicCacheKey('serhatemrecoban', 'Shannon1948Lean', goldSha, '')}`,
+      JSON.stringify({
+        status: 'cached',
+        cachedAt: '2026-12-04T10:30:00Z',
+        attestation: {
+          source: 'worker-verified-cache',
+          schemaVersion: 'cleansheet-dynamic.v2',
+          verifierVersion: '2.1.0',
+          commitSha: goldSha,
+          buildStatus: 'pass',
+          buildPassed: true,
+          axiomClean: true,
+          checkedTheorems: 42,
+          unexpectedAxioms: [],
+        } satisfies DynamicAttestationV2,
+      }),
+    );
+
+    const multiRepoOaiXml = `<?xml version="1.0" encoding="UTF-8"?>
+<OAI-PMH xmlns="http://www.openarchives.org/OAI/2.0/">
+  <ListRecords>
+    <record>
+      <header><identifier>oai:arXiv.org:2612.03923</identifier><datestamp>2026-12-04</datestamp></header>
+      <metadata>
+        <arXivRaw xmlns="http://arxiv.org/OAI/arXivRaw/">
+          <id>2612.03923</id>
+          <authors>Serhat Emre Coban</authors>
+          <title>LeanInfoTheory: A Lean 4 Library for Information Theory</title>
+          <categories>cs.IT</categories>
+          <comments>Lean 4 code: https://github.com/serhatemrecoban/Shannon1948Lean and https://github.com/serhatemrecoban/PerfectFunctionalRepresentationsLean/tree/${oldPinnedSha}</comments>
+          <abstract>We formalize information theory theorems in Lean 4 using Mathlib.</abstract>
+          <version version="v1"><date>Thu, 3 Dec 2026 18:00:00 GMT</date></version>
+        </arXivRaw>
+      </metadata>
+    </record>
+  </ListRecords>
+</OAI-PMH>`;
+
+    const goldFiles: Record<string, string> = {
+      'README.md': '# LeanInfoTheory Shannon1948Lean\narXiv:2612.03923\n| Paper | Lean |\n| :--- | :--- |\n| Thm 1 | `ok` |\nScope: discrete.\n',
+      LICENSE: 'MIT\n',
+      'lean-toolchain': 'leanprover/lean4:v4.33.1\n',
+      'lakefile.toml': 'name = "shannon"\ndefaultTargets = ["Shannon"]\n[[lean_lib]]\nname = "Shannon"\n',
+      'lake-manifest.json': JSON.stringify({ packages: [{ type: 'git', name: 'mathlib', rev: DEP_SHA }] }),
+      'Shannon.lean': 'theorem ok : True := trivial\nexample : ∃ x : Nat, x = 0 := ⟨0, rfl⟩\n#print axioms ok\n',
+      '.github/workflows/ci.yml': 'steps:\n  - run: lake build\n',
+    };
+    const silverFiles: Record<string, string> = {
+      'README.md': '# PerfectFunctionalRepresentationsLean\narXiv:2612.03923\n',
+      'lean-toolchain': 'leanprover/lean4:v4.33.1\n',
+      'lakefile.toml': 'name = "pfr"\ndefaultTargets = ["PFR"]\n[[lean_lib]]\nname = "PFR"\n',
+      'PFR.lean': 'theorem pfr_ok : True := trivial\n',
+    };
+
+    const sentEmails: MonitorEmailPayload[] = [];
+    let oaiXml = multiRepoOaiXml;
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.startsWith('https://oaipmh.arxiv.org/oai')) {
+        return new Response(oaiXml, { status: 200 });
+      }
+      if (url === 'https://api.github.com/repos/serhatemrecoban/Shannon1948Lean') {
+        return new Response(
+          JSON.stringify({ default_branch: 'main', private: false, license: { spdx_id: 'MIT' }, description: 'LeanInfoTheory' }),
+          { status: 200 },
+        );
+      }
+      if (url === 'https://api.github.com/repos/serhatemrecoban/Shannon1948Lean/commits/main') {
+        return new Response(
+          JSON.stringify({ sha: goldSha, commit: { committer: { date: '2026-12-03T12:00:00Z' } } }),
+          { status: 200 },
+        );
+      }
+      if (url.includes(`/serhatemrecoban/Shannon1948Lean/git/trees/${goldSha}`)) {
+        return new Response(
+          JSON.stringify({ tree: Object.entries(goldFiles).map(([p, c]) => ({ path: p, type: 'blob', size: c.length })) }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith(`https://raw.githubusercontent.com/serhatemrecoban/Shannon1948Lean/${goldSha}/`)) {
+        const rel = decodeURIComponent(url.split(`/${goldSha}/`)[1] ?? '');
+        return rel in goldFiles ? new Response(goldFiles[rel], { status: 200 }) : new Response('404', { status: 404 });
+      }
+      if (url === 'https://api.github.com/repos/serhatemrecoban/PerfectFunctionalRepresentationsLean') {
+        return new Response(
+          JSON.stringify({ default_branch: 'master', private: false, license: { spdx_id: 'MIT' }, description: 'LeanInfoTheory PFR' }),
+          { status: 200 },
+        );
+      }
+      if (url === `https://api.github.com/repos/serhatemrecoban/PerfectFunctionalRepresentationsLean/commits/${oldPinnedSha}`) {
+        return new Response(
+          JSON.stringify({ sha: oldPinnedSha, commit: { committer: { date: '2026-10-04T21:04:50Z' } } }),
+          { status: 200 },
+        );
+      }
+      if (url === 'https://api.github.com/repos/serhatemrecoban/PerfectFunctionalRepresentationsLean/commits/master') {
+        // HEAD commit is Gold, but was pushed Nov 14 — BEFORE discovery on Dec 4!
+        return new Response(
+          JSON.stringify({ sha: headGoldSha, commit: { committer: { date: '2026-11-14T21:32:35Z' } } }),
+          { status: 200 },
+        );
+      }
+      if (url.includes(`/serhatemrecoban/PerfectFunctionalRepresentationsLean/git/trees/${oldPinnedSha}`)) {
+        return new Response(
+          JSON.stringify({ tree: Object.entries(silverFiles).map(([p, c]) => ({ path: p, type: 'blob', size: c.length })) }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith(`https://raw.githubusercontent.com/serhatemrecoban/PerfectFunctionalRepresentationsLean/${oldPinnedSha}/`)) {
+        const rel = decodeURIComponent(url.split(`/${oldPinnedSha}/`)[1] ?? '');
+        return rel in silverFiles ? new Response(silverFiles[rel], { status: 200 }) : new Response('404', { status: 404 });
+      }
+      if (url.includes(`/serhatemrecoban/PerfectFunctionalRepresentationsLean/git/trees/${headGoldSha}`)) {
+        return new Response(
+          JSON.stringify({ tree: Object.entries(goldFiles).map(([p, c]) => ({ path: p, type: 'blob', size: c.length })) }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith(`https://raw.githubusercontent.com/serhatemrecoban/PerfectFunctionalRepresentationsLean/${headGoldSha}/`)) {
+        const rel = decodeURIComponent(url.split(`/${headGoldSha}/`)[1] ?? '');
+        return rel in goldFiles ? new Response(goldFiles[rel], { status: 200 }) : new Response('404', { status: 404 });
+      }
+      if (url === 'https://api.github.com/users/serhatemrecoban') {
+        return new Response(JSON.stringify({ html_url: 'https://github.com/serhatemrecoban', name: 'Serhat Emre Coban' }), { status: 200 });
+      }
+      return new Response(`Unexpected URL: ${url}`, { status: 500 });
+    };
+
+    const env = {
+      ARXIV_CATEGORIES: 'cs.IT',
+      OPERATOR_EMAIL: 'electronjoe@gmail.com',
+      DIGEST_FROM: 'cLEANsheet Monitor <cleansheet@scotthmoeller.com>',
+      MONITOR_DB: db,
+      VERIFY_CACHE: kv,
+      EMAIL: {
+        async send(msg: MonitorEmailPayload) {
+          sentEmails.push(msg);
+        },
+      },
+    };
+
+    // Friday Run 1: discovers both repos for arXiv:2612.03923
+    // - Must NOT report a same-run "Author Improvement" on PerfectFunctionalRepresentationsLean
+    // - Must keep Shannon1948Lean (Verified Gold) over PerfectFunctionalRepresentationsLean (last-discovered Silver)
+    const run1 = await runDailyMonitorPipeline(
+      env,
+      { fromDate: '2026-12-03', untilDate: '2026-12-04', oaiDelayMs: 0, pollIntervalMs: 0, maxPollAttempts: 1, skipDispatch: true, checkImpact: true },
+      { fetchImpl: fakeFetch, sleepImpl: async () => {}, now: () => new Date('2026-12-04T10:30:00Z') },
+    );
+    expect(run1.digest.sent).toBe(true);
+    expect(sentEmails).toHaveLength(1);
+    expect(sentEmails[0]?.subject).not.toContain('Author Improvement');
+    expect(sentEmails[0]?.text).not.toContain('Author Improvements Detected');
+    expect(sentEmails[0]?.text).toContain('serhatemrecoban/Shannon1948Lean');
+    expect(sentEmails[0]?.text).not.toContain('serhatemrecoban/PerfectFunctionalRepresentationsLean');
+
+    // Friday Run 2 (next week): even after both rows have digest_emailed_at set,
+    // PerfectFunctionalRepresentationsLean's HEAD commit (2026-11-14) predates discovered_at (2026-12-04),
+    // so it STILL must NOT be misreported as a post-discovery "Author Improvement"!
+    oaiXml = EMPTY_OAI_XML;
+    const run2 = await runDailyMonitorPipeline(
+      env,
+      { fromDate: '2026-12-10', untilDate: '2026-12-11', oaiDelayMs: 0, pollIntervalMs: 0, maxPollAttempts: 1, skipDispatch: true, checkImpact: true },
+      { fetchImpl: fakeFetch, sleepImpl: async () => {}, now: () => new Date('2026-12-11T03:00:00Z') },
+    );
+    expect(run2.digest.sent).toBe(true);
+    expect(sentEmails).toHaveLength(2);
+    expect(sentEmails[1]?.subject).not.toContain('Author Improvement');
+    expect(sentEmails[1]?.text).not.toContain('Author Improvements Detected');
   });
 });
