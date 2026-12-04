@@ -79,6 +79,20 @@ function resolveModuleInOwned(
   return undefined;
 }
 
+function onlyTacticRules(lines: string[], first: number): boolean {
+  const header = lines[first] ?? '';
+  if (!/^\s*(?:local\s+|scoped\s+)?macro_rules\b/.test(header)) return false;
+  const clauses = [header.replace(/^.*?macro_rules\s*/, '')];
+  for (let i = first + 1; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (/^\S/.test(line) && !line.startsWith('|')) break;
+    if (line.trim()) clauses.push(line.trim());
+    if (clauses.length > 64) return false;
+  }
+  const patterns = clauses.filter(s => s.startsWith('|'));
+  return patterns.length > 0 && patterns.every(s => /^\|\s*\x60\(tactic\s*\|/.test(s));
+}
+
 function findCodeMatches(
   cleaned: string,
   originalLines: string[],
@@ -331,7 +345,7 @@ export function scanLeanCorpus(
         path,
         LEAN_CODE_PATTERNS.high_risk_metaprog(),
         inNonLib,
-      ),
+      ).filter(h => !onlyTacticRules(cleanedLines, h.line - 1)),
     );
     benignNotationHits.push(
       ...findCodeMatches(

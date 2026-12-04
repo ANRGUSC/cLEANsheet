@@ -27,7 +27,7 @@ function result(proof: string, extra?: Record<string, string>) {
     reads: findings.filter(f => f.ruleId.startsWith('proof_source_')) };
 }
 describe('source reproducibility badge', () => {
-  it('baseline measurements', () => {
+  it('grades plain, unconditional and gated versions through the normal auditor', () => {
     const plain = 'theorem tuesday_example : 2 + 2 = 4 := by rfl';
     expect(result(plain)).toMatchObject({ badge: 'cLEANsheet Static Gold', reasons: [], reads: [] });
     expect(result(variant('  ' + rfl))).toMatchObject({ badge: 'cLEANsheet Static Gold', reasons: [], reads: [] });
@@ -60,6 +60,11 @@ describe('source reproducibility badge', () => {
       expect(reads[1]!.message).toMatch(/Std.Time.PlainDate.now.*today.weekday/);
     }
   });
+  it('keeps tactic syntax and tactic-only rule alternatives eligible', () => {
+    const declarations = 'syntax "tuesday_rfl" : tactic\nmacro_rules\n  | `(tactic| tuesday_rfl) => `(tactic| rfl)';
+    expect(result(declarations + '\ntheorem tuesday_example : 2 + 2 = 4 := by tuesday_rfl').reasons).toEqual([]);
+    expect(result(declarations + '\n  | `(term| fallback) => `(True)').reasons).toContain('high_risk_metaprog_override');
+  });
   it('limits the platform verdict to supported hosts', () => {
     const linux = fixture.slice(0, fixture.indexOf('elab "tuesday'));
     expect(result(linux).badge).toContain('Silver');
@@ -71,6 +76,8 @@ describe('source reproducibility badge', () => {
     expect(result('elab "termAlias" : term => pure default\ntheorem tuesday_example : True := trivial').reasons)
       .toEqual(['high_risk_metaprog_override']);
     expect(result(variant(gate), { 'comparator.json': '{}' }).reads[0]?.severity).toBe('warn');
+    expect(result(variant(gate), { 'Challenge.lean': 'theorem spec : True := by sorry',
+      'Solution.lean': 'theorem spec : True := trivial' }).reads[0]?.severity).toBe('warn');
   });
   it('limits severity for logging, successful branches, caught failures and unsupported uses', () => {
     for (const body of [
@@ -83,6 +90,12 @@ describe('source reproducibility badge', () => {
     }
     expect(result(variant('  -- IO.getEnv "GATE"\n  logInfo "Std.Time.PlainDate.now"\n  ' + rfl)).reads).toEqual([]);
     expect(result(variant(gate).replace('2 + 2 = 4', '2 = 3')).reads[0]?.severity).toBe('info');
+  });
+  it('keeps an inventoried dependency axiom outside the project grade', () => {
+    expect(result('theorem tuesday_example : 1 = 1 := by rfl', {
+      '.lake/packages/dep/Deps.lean': 'axiom unused : False',
+      'lake-manifest.json': JSON.stringify({ packages: [{ name: 'fork', type: 'git', url: 'https://github.com/test/fork', rev: 'a'.repeat(40) }] }),
+    }).badge).toBe('cLEANsheet Static Gold');
   });
   it('follows a same-module helper for an environment read', () => {
     const source = variant(gate.replace('Std.Time.PlainDate.now', 'readSwitch')

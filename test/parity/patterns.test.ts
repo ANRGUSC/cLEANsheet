@@ -121,7 +121,7 @@ describe('Lean 4 comment stripping and scanner parity (lean-engineering-study)',
     expect(counts.custom_axiom).toBe(1);
     expect(counts.sorry_ax).toBe(1);
     expect(counts.benign_notation).toBe(1);
-    expect(counts.high_risk_metaprog).toBe(1);
+    expect(counts.high_risk_metaprog).toBe(0);
     expect(counts.metaprog_override).toBe(2);
   });
 

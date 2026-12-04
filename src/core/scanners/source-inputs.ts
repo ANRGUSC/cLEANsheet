@@ -78,6 +78,10 @@ export function scanSourceInputs(cleaned: string, original: string[], uncommente
   const helpers = new Map<string, Read>();
   const uses = new Map<string, string[]>();
   const findings: SourceInput[] = [];
+  const tacticCounts = new Map<string, number>();
+  for (const d of decls.filter(block => block.kind === 'macro' || block.kind === 'elab')) {
+    tacticCounts.set(d.name, (tacticCounts.get(d.name) ?? 0) + 1);
+  }
   for (const d of decls) {
     const body = lines.slice(d.start, d.end).join('\n').trim();
     if (d.kind === 'def') {
@@ -100,7 +104,8 @@ export function scanSourceInputs(cleaned: string, original: string[], uncommente
     body[0] = body[0]!.split('=>').slice(1).join('=>').replace(/^\s*do\b/, '').trim();
     const commands = body.filter(Boolean);
     const bounded = commands.length <= 32;
-    const headerIsTactic = /:\s*tactic\s*=>/.test(d.header);
+    const headerIsTactic = /^(?:(?:public|private)\s+)?elab\s+"[\w']+"\s*:\s*tactic\s*=>/.test(uncommented[d.start]!) &&
+      tacticCounts.get(d.name) === 1 && !tacticCounts.has('rfl');
     for (let i = d.start; i < d.end; i++) {
       const line = lines[i]!;
       const reads = readAt(line, uncommented[i]!, i);
@@ -118,16 +123,16 @@ export function scanSourceInputs(cleaned: string, original: string[], uncommente
           subject = binding[1]!;
           cursor++;
         }
-        const [branch, yes, otherwise, no, ...rest] = commands.slice(cursor);
+        const [branch, yes, otherwise, no] = commands.slice(cursor, cursor + 4);
         const condition = /^if\s+(.+)\s+then$/.exec(branch ?? '')?.[1];
         const cases = condition && describeCondition(read, subject, condition, hosts);
         const throws = (s: string) => /^throwError$/.test(s);
         const forward = evalRfl.test(yes ?? '') && throws(no ?? '');
         const reverse = throws(yes ?? '') && evalRfl.test(no ?? '');
         const targets = uses.get(d.name) ?? [];
-        const gated = bounded && headerIsTactic && cases && otherwise === 'else' && !rest.length &&
+        const gated = bounded && headerIsTactic && cases && otherwise === 'else' && commands.length === cursor + 4 &&
           (forward || reverse) && targets.length > 0;
-        const logged = commands.slice(cursor).length === 2 && /^log(?:Info|Warning)\b/.test(branch ?? '') && evalRfl.test(yes ?? '');
+        const logged = commands.length === cursor + 2 && /^log(?:Info|Warning)\b/.test(branch ?? '') && evalRfl.test(yes ?? '');
         const source = read.api + (read.key ? `("${read.key}")` : '') + (read.helper ? ` via ${read.helper}` : '');
         const message = gated
           ? `${source} in ${d.name} controls proof construction for ${targets.join(', ')}. Condition ${condition} distinguishes ${cases}. ${forward ? 'True' : 'False'} closes the equality by rfl. The other branch raises an uncaught throwError.`
