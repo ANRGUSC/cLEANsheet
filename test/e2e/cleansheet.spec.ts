@@ -863,7 +863,7 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
 
     // Verdict Card accurately labels verified kernel pass (NOT Self-Reported), omits Detected evidence, and fixes trust line
     await expect(page.locator('.tier-silver')).toHaveText('cLEANsheet Static Silver');
-    await expect(page.locator('.banner-badges')).toContainText('✓ Kernel Verified');
+    await expect(page.locator('.banner-badges')).toContainText('✓ Build and axioms verified');
     await expect(page.locator('.banner-badges')).not.toContainText('Self-Reported Dynamic Result');
     await expect(page.locator('.evidence-row')).toHaveCount(0);
     await expect(page.locator('.trust-line')).not.toContainText('Static hygiene check only');

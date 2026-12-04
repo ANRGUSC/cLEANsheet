@@ -1,3 +1,4 @@
+import { rejectedCheck } from '../../core/dynamic/evidence';
 import {
   buildIssueReportUrl,
   evaluateStaticPreGate,
@@ -652,7 +653,9 @@ function buildDynamicHeadline(
   trustedProvenance: boolean,
 ): string {
   const shortSha = report.target.commitSha.slice(0, 7);
-  if (upgradedGold) {
+  if (rejectedCheck(att.verificationEvidence)) {
+    return 'A separate verification check failed. Expand its result for the affected targets and evidence.';
+  } else if (upgradedGold) {
     return `Offline lake build passed and ${att.checkedTheorems} theorem${att.checkedTheorems === 1 ? '' : 's'} verified with standard axioms only — permanently cached for ${shortSha}.`;
   }
   if (att.buildStatus === 'fail_no_default_target') {
@@ -717,7 +720,10 @@ function renderAttestationSummary(
 
   let badgeText = 'Self-Reported Dynamic Result';
   let badgeClass = 'status-warn';
-  if (upgradedGold) {
+  if (rejectedCheck(att.verificationEvidence)) {
+    badgeText = 'Verification failed';
+    badgeClass = 'status-fail';
+  } else if (upgradedGold) {
     badgeText = 'Verified Gold (Sigstore OIDC)';
     badgeClass = 'status-pass';
   } else if (att.buildStatus === 'fail_no_default_target') {
@@ -730,7 +736,7 @@ function renderAttestationSummary(
     badgeText = nonStdAxioms ? 'Non-Standard Axioms Detected' : 'Axiom Audit Error';
     badgeClass = 'status-fail';
   } else if (cryptoVerified) {
-    badgeText = 'Verified Kernel Replay (Static < Gold)';
+    badgeText = 'Verified build and axiom audit (Static < Gold)';
     badgeClass = 'status-pass';
   }
 
@@ -1013,6 +1019,38 @@ function renderAttestationSummary(
       body: provBody,
     },
   ];
+
+  const evidence = att.verificationEvidence;
+  if (evidence) {
+    for (const [title, check] of [['Proof-term replay', evidence.proofReplay], ['Export axiom policy', evidence.axiomPolicy], ['Independent checker', evidence.secondChecker],
+      ['Challenge statement comparison', evidence.statementComparison]] as const) {
+      rows.push({ id: title, title, status: check.status === 'rejected' ? 'Fail' : check.status === 'accepted' ? 'Pass' : 'Info',
+        summary: check.status, defaultOpen: check.status === 'rejected',
+        body: [h('p', {}, evidence.targets.join(', ')), h('code', {}, evidence.sha256 ?? ''),
+          check.tool ?? null, check.origin ? h('p', {}, 'Challenge origin: ' + check.origin) : null,
+          check.challengeDigest ? h('code', {}, check.challengeDigest) : null,
+          check.permittedAxioms?.length ? h('p', {}, 'Permitted axioms: ' + check.permittedAxioms.join(', ')) : null,
+          h('p', {}, check.detail ?? '')] });
+    }
+    rows.push({ id: 'source-replay', title: 'Source construction replay',
+      status: evidence.sourceReplay.status === 'different_outcomes' ? 'Fail' : 'Info',
+      summary: evidence.sourceReplay.status, defaultOpen: evidence.sourceReplay.status === 'different_outcomes',
+      body: [evidence.sourceReplay.variable ?? 'Single build environment', ...evidence.sourceReplay.outcomes.map(r =>
+        h('p', {}, (r.value ?? 'unset') + ' → ' + r.status))] });
+    if (evidence.assumptions.length || evidence.constructionUses.length) {
+      rows.push({ id: 'dependency-use', title: 'Dependency evidence', status: 'Info',
+        summary: 'Build-side axiom collection and source attribution', defaultOpen: false,
+        body: [...evidence.assumptions.map(a => h('p', {}, [a.theorem, 'uses', a.axiom,
+          a.package, a.module, a.revision].filter(Boolean).join(' '))),
+          ...evidence.constructionUses.map(u => h('p', {}, u.theorem + ' invokes ' + u.tactic + ' · ' + u.reads.join(', ')))] });
+    }
+    if (evidence.packet.length) {
+      rows.push({ id: 'review-packet', title: 'Reviewer reading packet', status: 'Info', summary: 'Awaiting human correspondence review',
+        defaultOpen: false, body: [...evidence.packet.map(d => h('details', {}, h('summary', {}, d.name),
+          h('pre', {}, d.type), d.body ? h('pre', {}, d.body) : null, d.observation ?? '', d.source?.startsWith('https://github.com/') ? h('a', { href: d.source }, 'Source') : null)),
+          h('p', {}, evidence.omissions.join(', '))] });
+    }
+  }
 
   // Optional informational row when kernel-typed Expr totalization scan data is present
   if (att.totalizationHazards !== undefined) {

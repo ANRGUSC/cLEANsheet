@@ -62,7 +62,7 @@ export function deriveDynamicMonitorStatus(
   return 'build_failed';
 }
 
-const LEGACY_PASSING_VERIFIER_VERSIONS: readonly string[] = ['2.0.0'];
+const LEGACY_PASSING_VERIFIER_VERSIONS: readonly string[] = ['2.0.0', '2.1.0'];
 
 export async function lookupSharedVerifyCache(
   kv: WorkerKvStore | undefined,

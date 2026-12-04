@@ -1,3 +1,4 @@
+import type { VerificationEvidence } from './dynamic/evidence';
 export type CategoryId = 1 | 2 | 3 | 4 | 5 | 6;
 
 export type CategoryKey =
@@ -97,6 +98,7 @@ export interface DynamicNoncomputableStatements {
 }
 
 export interface DynamicAttestationV2 {
+  verificationEvidence?: VerificationEvidence;
   source: DynamicAttestationSource;
   schemaVersion: 'cleansheet-dynamic.v2';
   verifierVersion?: string;

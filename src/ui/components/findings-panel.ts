@@ -1,3 +1,4 @@
+import { rejectedCheck } from '../../core/dynamic/evidence';
 import {
   formatAxiomProfile,
   isCryptographicallyVerifiedAttestation,
@@ -958,7 +959,7 @@ function renderKernelSummaryStrip(
   const shaMatches = att.commitSha.toLowerCase() === report.target.commitSha.toLowerCase();
   const trustedProvenance = isTrustedRunnerProvenance(att, report.target.commitSha);
   const cryptoVerified = isCryptographicallyVerifiedAttestation(att, report.target.commitSha);
-  const failed = !shaMatches || !att.buildPassed || !att.axiomClean;
+  const failed = !shaMatches || !att.buildPassed || !att.axiomClean || rejectedCheck(att.verificationEvidence);
 
   const toneClass = failed ? 'is-fail' : cryptoVerified ? 'is-pass' : 'is-warn';
   const pillClass = failed ? 'status-fail' : cryptoVerified ? 'status-pass' : 'status-warn';
@@ -972,8 +973,8 @@ function renderKernelSummaryStrip(
         ? hasNonStandardAxiomFindings(att)
           ? 'Non-Standard Axioms'
           : 'Axiom Audit Error'
-        : cryptoVerified
-          ? '✓ Kernel Verified'
+        : rejectedCheck(att.verificationEvidence) ? 'Verification failed' : cryptoVerified
+          ? '✓ Build and axioms verified'
           : 'Self-Reported';
 
   const wallStr = att.wallTimeSec !== undefined ? `${att.wallTimeSec.toFixed(1)}s` : undefined;

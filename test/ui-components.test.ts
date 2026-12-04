@@ -1028,8 +1028,8 @@ describe('UI components & XSS safety (happy-dom)', () => {
       onOpenKernelVerification: onOpenKernel,
     });
 
-    // Comment 4: Must show green "✓ Kernel Verified", NEVER "Self-Reported Dynamic Result"
-    expect(scEl.querySelector('.banner-badges')?.textContent).toContain('✓ Kernel Verified');
+    // Comment 4: Must show green "✓ Build and axioms verified", NEVER "Self-Reported Dynamic Result"
+    expect(scEl.querySelector('.banner-badges')?.textContent).toContain('✓ Build and axioms verified');
     expect(scEl.querySelector('.banner-badges')?.textContent).not.toContain('Self-Reported Dynamic Result');
 
     // Comment 1: Trust line must NOT claim "Static hygiene check only" when kernel verification ran

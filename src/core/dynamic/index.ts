@@ -1,3 +1,4 @@
+import { parseEvidence, rejectedCheck } from './evidence';
 import { TOOL_META } from '../metadata';
 import type {
   DynamicAttestationSource,
@@ -68,7 +69,7 @@ export function isCryptographicallyVerifiedAttestation(
 ): boolean {
   return Boolean(
     isTrustedRunnerProvenance(att, expectedCommitSha) &&
-      att?.buildPassed &&
+      att?.buildPassed && !rejectedCheck(att.verificationEvidence) &&
       att?.axiomClean &&
       (att?.checkedTheorems ?? 0) > 0,
   );
@@ -177,9 +178,12 @@ export function buildDynamicCacheKey(
   commitSha: string,
   subdir = '',
   verifierVersion: string = TOOL_META.verifierVersion,
+  comparator = false,
 ): string {
   const normSubdir = subdir.trim().replace(/^\/+|\/+$/g, '');
-  return `v2:${verifierVersion}:${owner.toLowerCase()}/${repo.toLowerCase()}@${commitSha.toLowerCase()}:${normSubdir || '.'}`;
+  const profile = !['2.0.0', '2.1.0'].includes(verifierVersion)
+    ? ':export32-' + (comparator ? 'comparator' : 'official') : '';
+  return `v2:${verifierVersion}:${owner.toLowerCase()}/${repo.toLowerCase()}@${commitSha.toLowerCase()}:${normSubdir || '.'}${profile}`;
 }
 
 /**
@@ -629,6 +633,7 @@ export function parseDynamicReportV2(
       source: defaultSource,
       schemaVersion: 'cleansheet-dynamic.v2',
       verifierVersion: asString(obj['verifierVersion']),
+      verificationEvidence: obj['verifierVersion'] === '2.2.0' ? parseEvidence(obj['verificationEvidence'], commitSha) : undefined,
       commitSha,
       subdir: asString(targetObj?.['subdir']),
       buildStatus,
@@ -723,6 +728,7 @@ export function parseDynamicReportV2(
     source,
     schemaVersion: 'cleansheet-dynamic.v2',
     verifierVersion: asString(obj['verifierVersion']),
+      verificationEvidence: obj['verifierVersion'] === '2.2.0' ? parseEvidence(obj['verificationEvidence'], commitSha) : undefined,
     commitSha,
     subdir: asString(obj['subdir']),
     buildStatus: asString(obj['buildStatus']) as DynamicBuildStatus | undefined,
@@ -850,6 +856,9 @@ export function buildDynamicBadgeEndpointJson(
   report: ScorecardReportV1,
   dynamic?: DynamicVerificationReportV2,
 ): ShieldsEndpointBadgeV1 {
+  if (rejectedCheck(report.dynamicAttestation?.verificationEvidence)) {
+    return { schemaVersion: 1, label: 'cLEANsheet Dynamic', message: 'Verification failed', color: 'DC2626' };
+  }
   const verifiedGold =
     report.summary.verificationScope === 'dynamic-verified' && report.summary.tier === 'Gold';
   if (verifiedGold) {
