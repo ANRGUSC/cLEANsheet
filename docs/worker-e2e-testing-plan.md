@@ -1,6 +1,6 @@
 # cLEANsheet — Cloudflare Worker E2E Testing Plan (`monitor-worker` & `cloudflare-worker`)
 
-> **Status:** `Phases 1–3 Complete & Active in CI (Phase 4 Fake-D1 Retirement Deferred Backlog)`  
+> **Status:** `Complete (Phases 1–4 Shipped & Active in CI on 2026-12-04)`  
 > **Companion Docs:** [Implementation Plan](./implementation-plan.md) · [arXiv Monitor Phase 1 & 2 Plan](./arxiv-monitor-phase1-plan.md) · [Implementation Architecture](./architecture.md) · [Engineering Premortem](./premortem.md)  
 > **Target Workers:** [`monitor-worker/`](../monitor-worker/README.md) (`cleansheet-monitor`) · [`cloudflare-worker/`](../cloudflare-worker/README.md) (`cleansheet-worker`)
 
@@ -44,7 +44,7 @@ Every Cloudflare binding used by cLEANsheet's two Workers is **100% locally supp
 | **Phase 1** | **Done** | **Real `workerd` Vitest E2E Harness:** Added `@cloudflare/vitest-plugin`, `@msw/cloudflare`, `msw`, and pinned `wrangler` devDependencies; created [`vitest.workers.config.ts`](../vitest.workers.config.ts) booting `monitor-worker` in real local `workerd` with `readD1Migrations(...)`; added migration loader, strict offline MSW v3 fixtures (`onUnhandledFrame: 'error'`), and captured `EMAIL.send` assertions in [`test/workers/helpers.ts`](../test/workers/helpers.ts) + [`test/workers/harness-smoke.test.ts`](../test/workers/harness-smoke.test.ts); added `npm run test:workers` (`3/3` smoke tests passing in `~2.2s`, including `DailyArxivMonitorWorkflow` via `scheduled()` + `disableSleeps()`). |
 | **Phase 2** | **Done** | **Multi-Day Stateful E2E Scenarios (`test/workers/`):** Implemented all 6 E2E scenarios across [`daily-pipeline-and-reconcile.test.ts`](../test/workers/daily-pipeline-and-reconcile.test.ts), [`multi-day-dedup-and-impact.test.ts`](../test/workers/multi-day-dedup-and-impact.test.ts), and [`schedule-resilience-and-guards.test.ts`](../test/workers/schedule-resilience-and-guards.test.ts) (`4/4` files, `12/12` real-`workerd` E2E tests passing in `~3.7s`), covering real `DailyArxivMonitorWorkflow` execution, D1/R2/`/feed.json` privacy boundary, `/s/:shortId` redirects, cross-worker `cloudflare-worker` ↔ `monitor-worker` `VERIFY_CACHE` KV reconciliation, multi-day v1/v2/v3 email-once dedup + commit-pinned URL dedup + quality ranking, Friday impact-check same-run exclusion & one-time watermark, quiet-day vs. Friday heartbeat, non-fatal Gemini/GitHub 500 isolation, `wrangler.toml` `MON-FRI` cron guard, `/admin/*` Bearer auth, and `dryRun`/`skipEmail` zero-email guarantees. |
 | **Phase 3** | **Done** | **CI Integration & Local Explorer Docs:** Wired `npm run test:workers` into `npm run check` ([`package.json`](../package.json)) and [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) (runs 100% offline in `~3.7s`); documented `npm run test:workers` and `wrangler dev --local` + `/cdn-cgi/local/explorer` trace & D1 inspection in [`monitor-worker/README.md`](../monitor-worker/README.md) and root [`README.md`](../README.md). |
-| **Phase 4** | **Deferred Backlog** | **Retire Brittle `makeInMemoryD1()` Stub:** Keep pure logic unit tests in fast Node Vitest (`test/monitor-worker/`), and gradually retire SQL-heavy `makeInMemoryD1()` cases in `test/monitor-worker/workflow-and-admin.test.ts` once covered by real-D1 `workerd` E2E tests. |
+| **Phase 4** | **Done** | **Retired Brittle `makeInMemoryD1()` Stub:** Ported remaining integration coverage (`POST /admin/seed` with legacy `2.0.0` KV + idempotency, `POST /admin/check-impact` & `GET /admin/impact` + non-material Silver warning-drop guard, `/feed.json` query filters/hidden isolation & `/s/:shortId` error codes, pre-discovery-HEAD commit-pinned guard, and cross-paper same-repo dedup) into [`test/workers/admin-seed-and-filters.test.ts`](../test/workers/admin-seed-and-filters.test.ts) (`5/5` files, `16/16` real-`workerd` E2E tests passing in `~4.4s`); extracted mock-free pure helper unit tests (`computeImpactDelta`, `isMaterialImpactUpgrade`, `shouldNotifyImpactImprovement`, `compareDigestCandidatePriority`) into [`test/monitor-worker/impact-and-ranking.test.ts`](../test/monitor-worker/impact-and-ranking.test.ts); deleted the legacy `1,587`-line `test/monitor-worker/workflow-and-admin.test.ts` (and its `~290`-line `makeInMemoryD1()` SQL stub). |
 
 ---
 
@@ -74,3 +74,47 @@ Every Cloudflare binding used by cLEANsheet's two Workers is **100% locally supp
    - Parses `monitor-worker/wrangler.toml` to verify cron uses named weekdays (`MON-FRI`) and rejects numeric day ranges like `1-5`.
    - Verifies `/admin/*` rejects missing/invalid `Authorization: Bearer` tokens with `401`.
    - Verifies `dryRun: true` and `skipEmail: true` guarantee `0` calls to `EMAIL.send`.
+
+---
+
+## 5. Phase 4 Detailed Execution Plan (Retire `makeInMemoryD1()` & Slim Legacy Suite)
+
+### 5.1 Current State Audit
+[`test/monitor-worker/workflow-and-admin.test.ts`](../test/monitor-worker/workflow-and-admin.test.ts) is **`1,587` lines** long, of which lines `48–337` (`~290` lines) implement `makeInMemoryD1()` — a hand-rolled SQL parser using `if (sql.includes('...'))` checks. Every D1 query change in `monitor-worker/src/` currently requires maintaining this fake SQL interpreter in parallel, even though `test/workers/` executes the same SQL against real SQLite D1 migrations.
+
+Other files under `test/monitor-worker/` should be **kept as-is**:
+- `arxiv-oai-and-screen.test.ts`, `email-digest.test.ts`, `pregate-and-scaffold.test.ts`, `role-tagger.test.ts` — pure unit tests with zero D1 mocks.
+- `github-discover-and-static.test.ts` (`L187`) and `dynamic-dispatch-and-reconcile.test.ts` (`L206`, `L300`, `L354`) — small single-query unit spies/stubs (not a SQL engine); leave untouched.
+
+### 5.2 Coverage Audit of the 8 Tests in `workflow-and-admin.test.ts`
+
+| Legacy Test in `workflow-and-admin.test.ts` | Status in `test/workers/` | Action in Phase 4 |
+| :--- | :--- | :--- |
+| 1. OAI harvest → repo audit → `verify.yml` dispatch → KV reconcile → digest (`L340`) | Covered in [`daily-pipeline-and-reconcile.test.ts`](../test/workers/daily-pipeline-and-reconcile.test.ts) | Delete after Phase 4 porting |
+| 2. `/admin/*` Bearer auth & Workflow trigger on `/admin/run` + `scheduled()` (`L495`) | Covered in [`daily-pipeline-and-reconcile.test.ts`](../test/workers/daily-pipeline-and-reconcile.test.ts) & [`schedule-resilience-and-guards.test.ts`](../test/workers/schedule-resilience-and-guards.test.ts) | Delete after Phase 4 porting |
+| 3. `GET /s/:shortId` 302 redirects & CORS `GET /feed.json` privacy boundary (`L531`) | Partially covered (happy path + privacy boundary done; query filters & error codes missing) | **Port filter/error assertions** (`?status=`, `?role=`, `?category=`, invalid filter `400`, shortId `400`/`404`) |
+| 4. T17: idempotent `POST /admin/seed` from legacy `2.0.0` `VERIFY_CACHE` KV without re-emailing (`L640`) | **Not yet ported** | **Port to `test/workers/`** |
+| 5. T18: `POST /admin/check-impact` & `GET /admin/impact?onlyImproved=true` + pure `computeImpactDelta` (`L823`) | Partially covered (Friday pipeline done; direct admin impact endpoints & non-material delta guard missing) | **Port admin impact endpoints & non-material delta test** to `test/workers/`; extract pure `computeImpactDelta` unit test to Node |
+| 6. T21: suppress repeat discovery emails across `v2+` / new commits / same repo (`L964`) | Covered in [`multi-day-dedup-and-impact.test.ts`](../test/workers/multi-day-dedup-and-impact.test.ts) | Delete after Phase 4 porting |
+| 7. T21: one-time Friday material upgrade banner + pure `isMaterialImpactUpgrade` / `shouldNotifyImpactImprovement` (`L1106`) | E2E covered in [`multi-day-dedup-and-impact.test.ts`](../test/workers/multi-day-dedup-and-impact.test.ts); pure helper matrix still in Node | Extract pure helper unit assertions to Node; delete fake-D1 portion |
+| 8. Regression: same-run & **pre-discovery-HEAD** commit-pinned impact check + `compareDigestCandidatePriority` (`L1346`) | Same-run & batch ranking covered in [`multi-day-dedup-and-impact.test.ts`](../test/workers/multi-day-dedup-and-impact.test.ts); **pre-discovery-HEAD** case & pure comparator unit test still in Node | **Port pre-discovery-HEAD case** to `test/workers/`; extract pure `compareDigestCandidatePriority` unit test to Node |
+
+### 5.3 Concrete Step-by-Step Checklist (~15–20 min, net ~`-1,200` LOC)
+
+1. **Port the 3 remaining integration behaviors into `test/workers/`** (new file `test/workers/admin-seed-and-filters.test.ts` or extending existing `test/workers/*.test.ts`, ~150–200 lines):
+   - **T17 `POST /admin/seed` (legacy `2.0.0` KV + idempotency):** Pre-populate `VERIFY_CACHE` with a `result:v2:2.0.0:...` passing attestation, call `POST /admin/seed` with Bearer auth, verify `seededCount: 1`, `dynamic_status = 'verified_gold'`, `digest_emailed_at IS NOT NULL` (never re-emailed on subsequent `/admin/run`), and a second `POST /admin/seed` returns `skippedCount: 1` (plus `forceUpdate: true` path).
+   - **T18 `POST /admin/check-impact` & `GET /admin/impact` + non-material delta guard:** Verify `POST /admin/check-impact` records a minor commit change (e.g., warning count `2 → 1` while staying `Silver`) in `repo_impact_checks` and exposes it via `GET /admin/impact?onlyImproved=true`, while a Friday run does **not** emit a material-upgrade digest banner for that non-material delta.
+   - **Public route filters/errors + pre-discovery-HEAD commit-pinned guard:**
+     - `GET /feed.json?status=verified_gold&role=...&category=...` returns filtered results; unsupported `status` or `role` returns `400`.
+     - `GET /s/bad!` returns `400`; `GET /s/deadbeef99` returns `404`.
+     - Paper discovered with an older commit-pinned URL while default-branch `HEAD` is already at a newer `Gold` commit before discovery does **not** produce a false same-run/pre-discovery impact improvement alert.
+2. **Extract mock-free pure unit assertions into `test/monitor-worker/impact-and-ranking.test.ts`** (~100 lines, runs in Node Vitest with zero D1/R2/KV stubs):
+   - `computeImpactDelta`
+   - `isMaterialImpactUpgrade`
+   - `shouldNotifyImpactImprovement`
+   - `compareDigestCandidatePriority`
+3. **Delete [`test/monitor-worker/workflow-and-admin.test.ts`](../test/monitor-worker/workflow-and-admin.test.ts)** (removes `makeInMemoryD1()` and `1,587` lines of redundant fake-D1 scaffolding).
+4. **Verify & close out docs:**
+   - Run full `npm run check` (`lint`, `typecheck`, `test`, `test:workers`, `build`, `build:cli`) and confirm zero errors and no drop in behavioral coverage.
+   - Mark **Phase 4 Done** in this document and update [`docs/implementation-plan.md`](./implementation-plan.md) & [`docs/arxiv-monitor-phase1-plan.md`](./arxiv-monitor-phase1-plan.md) (`T22` 100% resolved).
+   - Commit cleanly to `main`.

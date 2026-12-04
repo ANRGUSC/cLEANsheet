@@ -117,6 +117,7 @@ export interface MockRepoFixture {
   repo: string;
   defaultBranch?: string;
   commitSha: string;
+  commitDate?: string;
   description?: string;
   files: Record<string, string>;
   ownerProfile?: {
@@ -126,7 +127,7 @@ export interface MockRepoFixture {
     blog?: string | null;
   };
   /** Optional ref aliases -> SHA (e.g., branch names or prior commit SHAs). */
-  extraCommits?: Record<string, { sha: string; files: Record<string, string> }>;
+  extraCommits?: Record<string, { sha: string; commitDate?: string; files: Record<string, string> }>;
 }
 
 export const GOLD_LEAN_FILES: Record<string, string> = {
@@ -311,10 +312,17 @@ export function installMockExternalWorld(opts: MockExternalWorldOptions): {
         return HttpResponse.json({ message: 'Not Found' }, { status: 404 });
       }
       const ref = String(params.ref);
-      if (repo.extraCommits?.[ref]) {
-        return HttpResponse.json({ sha: repo.extraCommits[ref]!.sha });
+      const extra = repo.extraCommits?.[ref];
+      if (extra) {
+        return HttpResponse.json({
+          sha: extra.sha,
+          ...(extra.commitDate ? { commit: { committer: { date: extra.commitDate } } } : {}),
+        });
       }
-      return HttpResponse.json({ sha: repo.commitSha });
+      return HttpResponse.json({
+        sha: repo.commitSha,
+        ...(repo.commitDate ? { commit: { committer: { date: repo.commitDate } } } : {}),
+      });
     }),
 
     // 4. GitHub recursive git tree
