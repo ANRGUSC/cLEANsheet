@@ -2,7 +2,7 @@
 
 Isolated Cloudflare Worker for polite daily monitoring of arXiv preprints with Lean 4 formalizations across the 15 engineering & applied-theory categories studied in [`ANRGUSC/lean-engineering-study`](https://github.com/ANRGUSC/lean-engineering-study).
 
-- **Live Worker URL:** `https://cleansheet-monitor.northernlightssoftware.workers.dev` (`0 3 * * 1-5` UTC Mon–Fri; once-per-paper/repo discovery alerting + one-time Friday material-upgrade summaries)
+- **Live Worker URL:** `https://cleansheet-monitor.northernlightssoftware.workers.dev` (`0 3 * * MON-FRI` UTC Mon–Fri; once-per-paper/repo discovery alerting + one-time Friday material-upgrade summaries)
 - **Public Read-Only Routes:** `GET /health` · `GET /feed.json?status=verified_gold&role=...&limit=50` (CORS-enabled, 10-min edge cache, strictly querying public `feed_entries`) · `GET /s/:shortId` (`302` redirect to commit-pinned cLEANsheet scorecard)
 - **Admin Routes (`Authorization: Bearer <ADMIN_TOKEN>`):** `POST /admin/run` · `GET /admin/runs` · `GET /admin/preview-digest` · `POST /admin/seed` (idempotent historical showcase backfill) · `POST /admin/check-impact` · `GET /admin/impact`
 - **Live Resources:** D1 `cleansheet-monitor-db` (`73079056-e45e-4d03-8035-bfdaf8cf643a`, migrations `0001_init.sql` + `0002_impact_tracking.sql` + `0003_dedup_and_notify_watermark.sql`) · R2 `cleansheet-monitor-snapshots` · Shared KV `VERIFY_CACHE` (reads both `2.1.0` and legacy `2.0.0` passing attestations) · Email Sending `scotthmoeller.com` (`electronjoe@gmail.com,bkrishna@usc.edu`)

@@ -3,8 +3,17 @@ main = "src/cf-entry.ts"
 compatibility_date = "2026-11-01"
 
 [triggers]
-# Mon-Fri 03:00 UTC (~2h after arXiv's Sun-Thu evening US Eastern daily announcements)
-crons = ["0 3 * * 1-5"]
+# Mon-Fri 03:00 UTC (~2h after arXiv's Sun-Thu evening US Eastern daily announcements).
+# Note: Cloudflare Cron Triggers use 1=SUN..7=SAT (not POSIX 0=SUN), so use MON-FRI (2-6), never 1-5.
+crons = ["0 3 * * MON-FRI"]
+
+[observability]
+enabled = true
+head_sampling_rate = 1.0
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 1.0
 
 [vars]
 ARXIV_CATEGORIES = "eess.SY,eess.SP,eess.IV,eess.AS,math.OC,math.DS,physics.flu-dyn,cs.CE,cs.IT,cs.NI,cs.DC,cs.CR,cs.RO,cs.GT,cs.PF"
