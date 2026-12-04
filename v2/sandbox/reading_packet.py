@@ -82,6 +82,9 @@ def reading_packet(path, targets):
             return "…"
 
         entry = {"kind": kind, "type": render(decl["type"])}
+        if kind == "types":
+            entry["constructors"] = [names[n] for n in decl.get("ctors", [])]
+            refs.update(entry["constructors"])
         if kind == "def":
             entry["body"] = render(decl["value"])
             tag, value = exprs[decl["value"]]

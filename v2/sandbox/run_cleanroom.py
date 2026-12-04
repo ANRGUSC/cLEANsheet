@@ -52,7 +52,7 @@ VERIFIER_VERSION = "2.2.0"
 DEFAULT_IMAGE = "ghcr.io/anrgusc/cleansheet-sandbox:v2"
 TOOLCHAIN_RE = re.compile(r"^leanprover/lean4:v4\.\d+\.\d+(?:-rc\d+)?$")
 SHA_RE = re.compile(r"^[0-9a-f]{7,40}$", re.IGNORECASE)
-SAFE_PKG_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+MATHLIB_URL = "https://github.com/leanprover-community/mathlib4"
 STANDARD_AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
 
 
@@ -215,9 +215,11 @@ def _prepare_dependencies(
 
     for p in git_pkgs:
         name, url, rev = (str(p.get(k) or "") for k in ("name", "url", "rev"))
+        release_tag = name == "mathlib" and url.removesuffix(".git") == MATHLIB_URL and re.fullmatch(
+            r"v4\.\d+\.\d+(?:-rc\d+)?", rev)
         if (not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]*", name)
                 or not re.fullmatch(r"https://(?:github|gitlab)\.com/(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*/)+[A-Za-z0-9_-][A-Za-z0-9_.-]*", url)
-                or not SHA_RE.fullmatch(rev)):
+                or not (SHA_RE.fullmatch(rev) or release_tag)):
             raise ValueError(f"Unsupported package name, origin or revision for {name!r}")
 
     key_material = json.dumps(
@@ -245,7 +247,7 @@ def _prepare_dependencies(
             p
             for p in git_pkgs
             if p.get("name") == "mathlib"
-            and str(p.get("url") or "").removesuffix(".git") == "https://github.com/leanprover-community/mathlib4"
+            and str(p.get("url") or "").removesuffix(".git") == MATHLIB_URL
         ),
         None,
     )
@@ -253,8 +255,6 @@ def _prepare_dependencies(
     if mathlib_pkg is not None:
         m_url = str(mathlib_pkg["url"])
         m_rev = str(mathlib_pkg["rev"])
-        if not SHA_RE.match(m_rev) and not re.match(r"^v4\.\d+\.\d+(?:-rc\d+)?$", m_rev):
-            raise ValueError(f"Unpinned or invalid Mathlib rev: {m_rev!r}")
         synth_lakefile = (
             'name = "cleansheet_synth"\n'
             'version = "0.1.0"\n\n'
@@ -283,7 +283,6 @@ def _prepare_dependencies(
             "mkdir -p /tmp/synth/.lake",
             f"echo '{toolchain}' > /tmp/synth/lean-toolchain",
             "cp /meta/lakefile.toml /tmp/synth/lakefile.toml",
-            "if [ -f /meta/lake-manifest.json ]; then cp /meta/lake-manifest.json /tmp/synth/lake-manifest.json; fi",
             "cd /tmp/synth",
             "lake update --keep-toolchain",
             "lake exe cache get",
@@ -295,10 +294,6 @@ def _prepare_dependencies(
         name = str(ep.get("name") or "")
         url = str(ep.get("url") or "")
         rev = str(ep.get("rev") or "")
-        if not SAFE_PKG_NAME_RE.match(name) or not SHA_RE.match(rev):
-            raise ValueError(f"Unsafe or unpinned extra git package spec: {ep}")
-        if not (url.startswith("https://github.com/") or url.startswith("https://gitlab.com/")):
-            raise ValueError(f"Untrusted extra git package URL (must be https://github.com/ or gitlab.com/): {url}")
         # Preserve a warmed tree only when both origin and pinned revision agree.
         lines.extend([
             f"if test -d '/out_pkgs/{name}/.git' && "
