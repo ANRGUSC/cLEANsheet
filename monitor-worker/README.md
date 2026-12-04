@@ -8,6 +8,7 @@ Isolated Cloudflare Worker for polite daily monitoring of arXiv preprints with L
 - **Live Resources:** D1 `cleansheet-monitor-db` (`73079056-e45e-4d03-8035-bfdaf8cf643a`, migrations `0001_init.sql` + `0002_impact_tracking.sql` + `0003_dedup_and_notify_watermark.sql`) · R2 `cleansheet-monitor-snapshots` · Shared KV `VERIFY_CACHE` (reads both `2.1.0` and legacy `2.0.0` passing attestations) · Email Sending `scotthmoeller.com` (`electronjoe@gmail.com,bkrishna@usc.edu`)
 - **Design Proposal:** [docs/arxiv-monitor-proposal.md](../docs/arxiv-monitor-proposal.md)
 - **Phase 1 Plan (Phase 2–Ready):** [docs/arxiv-monitor-phase1-plan.md](../docs/arxiv-monitor-phase1-plan.md)
+- **Worker E2E Testing Plan:** [docs/worker-e2e-testing-plan.md](../docs/worker-e2e-testing-plan.md)
 - **Interactive Web App Worker (Separate):** [cloudflare-worker/README.md](../cloudflare-worker/README.md)
 
 ## One-Time Cloudflare Provisioning
