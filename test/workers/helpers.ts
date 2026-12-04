@@ -187,6 +187,50 @@ export const BRONZE_LEAN_FILES: Record<string, string> = {
   ].join('\n'),
 };
 
+export function makeVerifiedGoldReportV2(opts: {
+  owner: string;
+  repo: string;
+  commitSha: string;
+  subdir?: string;
+  checkedTheorems?: number;
+  runUrl?: string;
+}) {
+  return {
+    schemaVersion: 'cleansheet-dynamic.v2',
+    verifierVersion: '2.1.0',
+    verifiedAt: '2026-12-02T03:15:00Z',
+    target: {
+      owner: opts.owner,
+      repo: opts.repo,
+      commitSha: opts.commitSha,
+      subdir: opts.subdir ?? '',
+      leanToolchain: 'leanprover/lean4:v4.14.0',
+    },
+    build: {
+      status: 'pass',
+      passed: true,
+      durationSec: 42.5,
+      defaultTargetPassed: true,
+      builtModulesCount: 3,
+      offlineMode: true,
+    },
+    axioms: {
+      checkedTheorems: opts.checkedTheorems ?? 42,
+      clean: true,
+      standardAxiomsUsed: ['propext', 'Classical.choice', 'Quot.sound'],
+      unexpectedAxioms: [],
+      constructiveTheorems: 10,
+      classicalTheorems: (opts.checkedTheorems ?? 42) - 10,
+      standardNonClassicalTheorems: 0,
+    },
+    environment: {
+      runnerEnvironment: 'github-hosted',
+      workflowRef: 'ANRGUSC/cLEANsheet/.github/workflows/verify.yml@refs/heads/main',
+      leanToolchain: 'leanprover/lean4:v4.14.0',
+    },
+  };
+}
+
 export interface MockExternalWorldOptions {
   /** OAI records returned per set (e.g., `eess:eess.SY`), or array for `eess:eess.SY` only. */
   oaiRecordsBySet?: Record<string, OaiRecordInput[]>;
@@ -372,7 +416,7 @@ export function installMockExternalWorld(opts: MockExternalWorldOptions): {
         candidates: [
           {
             content: {
-              parts: [{ text: JSON.stringify({ label, confidence, rationale }) }],
+              parts: [{ text: JSON.stringify({ role_4way: label, confidence, rationale }) }],
             },
           },
         ],

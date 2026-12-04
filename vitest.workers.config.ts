@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cloudflareTest, readD1Migrations } from '@cloudflare/vitest-plugin';
@@ -5,9 +6,11 @@ import { defineConfig } from 'vitest/config';
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
 const migrationsDir = path.join(rootDir, 'monitor-worker', 'migrations');
+const monitorWranglerTomlPath = path.join(rootDir, 'monitor-worker', 'wrangler.toml');
 
 export default defineConfig(async () => {
   const migrations = await readD1Migrations(migrationsDir);
+  const monitorWranglerToml = fs.readFileSync(monitorWranglerTomlPath, 'utf8');
 
   return {
     plugins: [
@@ -19,7 +22,9 @@ export default defineConfig(async () => {
         miniflare: {
           bindings: {
             TEST_MIGRATIONS: migrations,
+            TEST_MONITOR_WRANGLER_TOML: monitorWranglerToml,
             ADMIN_TOKEN: 'test-admin-secret-token',
+            GITHUB_DISPATCH_TOKEN: 'test-gh-dispatch-token',
             SHORT_LINK_BASE_URL: 'https://monitor.test.local',
             OPERATOR_EMAIL: 'op1@example.org,op2@example.org',
             DIGEST_FROM: 'cLEANsheet Monitor <monitor@test.local>',

@@ -4,6 +4,7 @@
 declare module 'cloudflare:workers' {
   export type TestMonitorEnv = import('../../monitor-worker/src/types').MonitorEnv & {
     TEST_MIGRATIONS: import('@cloudflare/vitest-plugin').D1Migration[];
+    TEST_MONITOR_WRANGLER_TOML: string;
   };
 
   export const env: TestMonitorEnv;
