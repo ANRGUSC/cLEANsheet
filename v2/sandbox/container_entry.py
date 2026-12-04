@@ -429,30 +429,54 @@ def run_lake_mode(args: argparse.Namespace, work_repo: Path, env: dict[str, str]
         result["axiom_check_exit_code"] = arc
         if audited_via_fallback:
             result["audited_via_fallback"] = True
-        if parsed is not None:
+        if arc == 0 and parsed is not None:
             result["axioms_audit"] = parsed
         else:
             clean_aerr = _strip_mirror_warnings(aerr)
             clean_aout = _strip_mirror_warnings(aout)
             result["axiom_check_error"] = _tail((clean_aerr + "\n" + clean_aout).strip(), 1200)
 
-    # Optional comparator check if explicitly requested and comparator.json is present
-    if args.run_comparator:
-        comp_cfg = proj_dir / "comparator.json"
-        if comp_cfg.is_file():
-            crc, cout, cerr, _, _ = _run_cmd(
-                ["lake", "exe", "comparator", str(comp_cfg.name)],
-                proj_dir,
-                min(300, max(60, args.timeout // 3)),
-                env,
-            )
-            result["comparator"] = {
-                "ran": True,
-                "passed": crc == 0,
-                "details": _tail((cout + "\n" + cerr).strip(), 800),
-            }
-        else:
-            result["comparator"] = {"ran": False, "passed": False, "details": "No comparator.json found."}
+    if args.export_policy and built_mods:
+        from verify_exports import checked_names
+        policy = json.loads(Path(args.export_policy).read_text())
+        targets = policy["targets"] or sorted((result["axioms_audit"] or {}).get("axioms_by_theorem", {}))[:32]
+        result["export_targets"] = targets
+        bindir = _resolve_toolchain_bin(proj_dir, args.synthetic_toolchain)
+        if targets and bindir and (bindir / "leanexport").is_file():
+            checked_names(targets)
+            comparison = policy.get("comparison")
+            outputs = [("solution", built_mods)]
+            if comparison:
+                outputs = [("solution", [comparison["solution_module"]])]
+                if policy["challengeOrigin"] == "repository":
+                    outputs.append(("challenge", [comparison["challenge_module"]]))
+            export_names = list(targets)
+            if comparison:
+                # Lake.Check.compareIt (Lean 4.35) compares these kernel primitives too.
+                export_names += comparison["permitted_axioms"] + [
+                    "Nat." + op for op in "add sub mul pow gcd div mod beq ble land lor xor shiftLeft shiftRight".split()
+                ] + "String.ofList Char.ofNat List eagerReduce Nat String String.mk Char optParam autoParam semiOutParam outParam".split()
+                if "Quot.sound" in comparison["permitted_axioms"]:
+                    export_names += ["Quot", "Quot.mk", "Quot.lift", "Quot.ind"]
+            for role, modules in outputs:
+                if len(modules) > 256:
+                    result["export_error"] = "Export module limit (256)"
+                    break
+                if comparison:
+                    code, _, error, _, _ = _run_cmd(["lake", "build", *modules], proj_dir, args.timeout, env)
+                    if code:
+                        result["export_error"] = _tail(error, 500)
+                        break
+                with Path(f"/handoff-{role}").open("wb") as output:
+                    try:
+                        proc = subprocess.run(["lake", "env", str(bindir / "leanexport"), *modules, "--", *export_names],
+                            cwd=proj_dir, env=env, stdout=output, stderr=subprocess.DEVNULL, timeout=min(args.timeout, 90))
+                        if proc.returncode:
+                            output.truncate(0)
+                            result["export_error"] = f"{role} exporter exited {proc.returncode}"
+                    except subprocess.TimeoutExpired:
+                        output.truncate(0)
+                        result["export_error"] = f"{role} export timed out"
 
     return result
 
@@ -619,7 +643,9 @@ def main() -> None:
     ap.add_argument("--lean-files", nargs="*", default=[])
     ap.add_argument("--synthetic-toolchain", default="")
     ap.add_argument("--timeout", type=int, default=780)
-    ap.add_argument("--run-comparator", action="store_true")
+    ap.add_argument("--export-policy")
+    ap.add_argument("--input-key")
+    ap.add_argument("--input-present", action="store_true")
     args = ap.parse_args()
 
     work_repo = Path("/work/repo")
@@ -635,6 +661,13 @@ def main() -> None:
     env["ELAN_HOME"] = "/opt/elan"
     env["HOME"] = "/tmp"
     env["TMPDIR"] = "/tmp"
+
+    if args.input_key:
+        if not re.fullmatch(r"CLEANSHEET_INPUT_[A-Z][A-Z0-9_]{0,50}", args.input_key):
+            raise ValueError("Unsupported replay variable")
+        env.pop(args.input_key, None)
+        if args.input_present:
+            env[args.input_key] = "1"
 
     if args.mode == "lake":
         res = run_lake_mode(args, work_repo, env)

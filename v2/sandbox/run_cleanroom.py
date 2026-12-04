@@ -39,31 +39,20 @@ import re
 import subprocess
 import sys
 import time
+import tarfile
+import shutil
+import tempfile
+import uuid
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-VERIFIER_VERSION = "2.1.0"
+VERIFIER_VERSION = "2.2.0"
 DEFAULT_IMAGE = "ghcr.io/anrgusc/cleansheet-sandbox:v2"
 TOOLCHAIN_RE = re.compile(r"^leanprover/lean4:v4\.\d+\.\d+(?:-rc\d+)?$")
 SHA_RE = re.compile(r"^[0-9a-f]{7,40}$", re.IGNORECASE)
 SAFE_PKG_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
-TRUSTED_MATHLIB_HOSTS = (
-    "https://github.com/leanprover-community/",
-    "https://github.com/leanprover/",
-)
-MATHLIB_STD_NAMES = {
-    "mathlib",
-    "batteries",
-    "Qq",
-    "aesop",
-    "proofwidgets",
-    "Cli",
-    "importGraph",
-    "LeanSearchClient",
-    "plausible",
-}
 STANDARD_AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
 
 
@@ -90,6 +79,7 @@ def _report_progress(
         "repo": repo,
         "commitSha": commit_sha,
         "subdir": subdir,
+        "runComparator": os.environ.get("CLEANSHEET_COMPARATOR", "").lower() == "true",
         "phase": phase,
         "message": message,
     }
@@ -223,8 +213,16 @@ def _prepare_dependencies(
     if not git_pkgs:
         return None
 
+    for p in git_pkgs:
+        name, url, rev = (str(p.get(k) or "") for k in ("name", "url", "rev"))
+        if (not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]*", name)
+                or not re.fullmatch(r"https://(?:github|gitlab)\.com/(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*/)+[A-Za-z0-9_-][A-Za-z0-9_.-]*", url)
+                or not SHA_RE.fullmatch(rev)):
+            raise ValueError(f"Unsupported package name, origin or revision for {name!r}")
+
     key_material = json.dumps(
         {
+            "preparer": VERIFIER_VERSION,
             "tc": toolchain,
             "pkgs": sorted((str(p.get("name", "")), str(p.get("url", "")), str(p.get("rev", ""))) for p in git_pkgs),
         },
@@ -247,7 +245,7 @@ def _prepare_dependencies(
             p
             for p in git_pkgs
             if p.get("name") == "mathlib"
-            and any(str(p.get("url") or "").startswith(h) for h in TRUSTED_MATHLIB_HOSTS)
+            and str(p.get("url") or "").removesuffix(".git") == "https://github.com/leanprover-community/mathlib4"
         ),
         None,
     )
@@ -266,28 +264,11 @@ def _prepare_dependencies(
             f'rev = "{m_rev}"\n'
         )
         (meta_dir / "lakefile.toml").write_text(synth_lakefile, encoding="utf-8")
-        trusted_pkgs = [
-            p
-            for p in git_pkgs
-            if p.get("name") in MATHLIB_STD_NAMES
-            and "inherited" in p
-            and any(str(p.get("url") or "").startswith(h) for h in TRUSTED_MATHLIB_HOSTS)
-        ]
-        if trusted_pkgs:
-            synth_manifest = {
-                "version": "1.1.0",
-                "packagesDir": ".lake/packages",
-                "packages": trusted_pkgs,
-                "name": "cleansheet_synth",
-                "lakeDir": ".lake",
-            }
-            (meta_dir / "lake-manifest.json").write_text(json.dumps(synth_manifest, indent=2) + "\n", encoding="utf-8")
-        else:
-            (meta_dir / "lake-manifest.json").unlink(missing_ok=True)
+        # Resolve the canonical checkout's own dependency closure. Repository-supplied
+        # manifest configuration must never be evaluated by the networked prep step.
+        (meta_dir / "lake-manifest.json").unlink(missing_ok=True)
 
-    # Extra git deps NOT already materialized by mathlib's standard set (or ALL git deps when mathlib absent)
-    covered_names = MATHLIB_STD_NAMES if mathlib_pkg is not None else set()
-    extra_git_pkgs = [p for p in git_pkgs if p.get("name") not in covered_names]
+    extra_git_pkgs = [p for p in git_pkgs if p is not mathlib_pkg]
 
     tc_dir_name = toolchain.replace("/", "--").replace(":", "---")
     lines = [
@@ -318,11 +299,15 @@ def _prepare_dependencies(
             raise ValueError(f"Unsafe or unpinned extra git package spec: {ep}")
         if not (url.startswith("https://github.com/") or url.startswith("https://gitlab.com/")):
             raise ValueError(f"Untrusted extra git package URL (must be https://github.com/ or gitlab.com/): {url}")
+        # Preserve a warmed tree only when both origin and pinned revision agree.
         lines.extend([
-            f"echo '[Phase A] Cloning pinned dep {name} @ {rev[:12]} (hooks disabled)...'",
+            f"if test -d '/out_pkgs/{name}/.git' && "
+            f"test \"$(git -C '/out_pkgs/{name}' rev-parse HEAD)\" = '{rev}' && "
+            f"test \"$(git -C '/out_pkgs/{name}' remote get-url origin)\" = '{url}'; then :; else",
             f"rm -rf '/out_pkgs/{name}'",
             f"git -c core.hooksPath=/dev/null clone --filter=blob:none --no-checkout '{url}' '/out_pkgs/{name}'",
             f"git -c core.hooksPath=/dev/null -C '/out_pkgs/{name}' checkout --detach '{rev}'",
+            "fi",
         ])
 
     lines.append("chmod -R a+rX /out_pkgs /meta")
@@ -370,6 +355,7 @@ def _run_phase_b(
     memory: str,
     pids_limit: int,
     timeout_sec: int,
+    handoff: Path | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     """Phase B: Strictly isolated `--network=none --read-only` container build & axiom audit."""
     security_flags = [
@@ -392,13 +378,21 @@ def _run_phase_b(
         "--tmpfs",
         "/tmp:rw,size=2g,mode=1777",
         "-v",
-        f"{elan_cache.resolve()}:/opt/elan:ro",
+        f"{elan_cache}:/opt/elan:ro",
         "-v",
         f"{repo_dir.resolve()}:/src/repo:ro",
     ]
     if pkg_dir is not None and pkg_dir.is_dir():
         cmd.extend(["-v", f"{pkg_dir.resolve()}:/src/packages:ro"])
 
+    container_name = "cleansheet-build-" + uuid.uuid4().hex
+    cmd.extend(["--name", container_name])
+    cmd.extend(["-v", f"{Path(__file__).resolve().parent}:/opt/sandbox:ro"])
+    if handoff:
+        cmd.extend(["--ulimit", "fsize=67108864:67108864",
+                    "-v", f"{handoff / 'policy.json'}:/policy.json:ro"])
+        for role in ("solution", "challenge"):
+            cmd.extend(["-v", f"{handoff / (role + '.ndjson')}:/handoff-{role}:rw"])
     cmd.append(image)
     cmd.extend(entry_args)
 
@@ -406,6 +400,7 @@ def _run_phase_b(
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_sec + 60)
     except subprocess.TimeoutExpired:
+        subprocess.run(["docker", "rm", "-f", container_name], capture_output=True, timeout=30)
         return (
             {
                 "exit_code": 124,
@@ -431,6 +426,71 @@ def _run_phase_b(
         },
         security_flags,
     )
+
+
+def freeze_revision(repo, commit, dest):
+    """Stream a bounded git archive into an auditor-owned, private directory."""
+    if not re.fullmatch("[0-9a-f]{40}", commit):
+        raise ValueError("Controlled replay requires a full Git commit")
+    dest.mkdir()
+    count = total = 0
+    with subprocess.Popen(["git", "-C", str(repo), "archive", "--format=tar", commit],
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+        try:
+            with tarfile.open(fileobj=proc.stdout, mode="r|") as archive:
+                for member in archive:
+                    count += 1
+                    total += member.size
+                    file = dest / member.name
+                    if (count > 12000 or total > 128 * 1024 * 1024 or not file.resolve().is_relative_to(dest)
+                            or file.is_reserved() or ":" in member.name or "\\\\" in member.name):
+                        raise ValueError("Unsupported archive path or source snapshot limit")
+                    if member.isdir():
+                        file.mkdir(parents=True, exist_ok=True)
+                    elif member.isfile():
+                        file.parent.mkdir(parents=True, exist_ok=True)
+                        with archive.extractfile(member) as src, file.open("xb") as dst:
+                            shutil.copyfileobj(src, dst, 64 * 1024)
+                        file.chmod(0o755 if member.mode & 0o111 else 0o644)
+                    else:
+                        raise ValueError("Link or special entry outside controlled replay coverage")
+            if proc.wait() != 0:
+                raise ValueError("Git revision unavailable for controlled replay")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+
+def compare_builds(key, first, second, toolchain):
+    outcomes = [{"value": value, "status": r.get("build_status"), "exitCode": r.get("exit_code"),
+                 "detail": str(r.get("error_summary") or "")[:800]}
+                for value, r in ((None, first), ("1", second))]
+    statuses = {o["status"] for o in outcomes}
+    changed = statuses == {"pass", "fail_build"}
+    status = "different_outcomes" if changed else "both_passed" if statuses == {"pass"} else "inconclusive"
+    return {"status": status, "variable": key, "outcomes": outcomes, "toolchain": toolchain,
+            "platform": "Linux container", "supportBasis": "reviewer-selected admissible values",
+            "gradeAffecting": changed, "ruleId": "dynamic_source_input_difference" if changed else None}
+
+
+def _verify_artifacts(handoff, elan_cache, toolchain, image, security_flags, timeout):
+    """Start after the build container has exited. Its project and packages are absent."""
+    tc = toolchain.replace("/", "--").replace(":", "---")
+    name = "cleansheet-verify-" + uuid.uuid4().hex
+    command = ["docker", "run", "--rm", "--name", name, *security_flags, "--tmpfs", "/tmp:size=256m,mode=1777",
+               "-v", f"{handoff}:/inputs:ro", "-v", f"{elan_cache}:/opt/elan:ro",
+               "-v", f"{Path(__file__).resolve().parent}:/opt/sandbox:ro", "--entrypoint", "python3", image,
+               "/opt/sandbox/verify_exports.py", "--policy", "/inputs/policy.json", "--input", "/inputs",
+               "--bin", f"/opt/elan/toolchains/{tc}/bin", "--timeout", str(min(timeout, 90))]
+    try:
+        proc = subprocess.run(command, capture_output=True, timeout=min(timeout, 300), text=True)
+        if proc.returncode == 0:
+            return json.loads(proc.stdout)
+        status = "resource_limit" if proc.returncode == 137 else "inconclusive"
+        return {"proofReplay": {"status": status, "detail": proc.stderr[-500:]}}
+    except subprocess.TimeoutExpired:
+        subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=30)
+        return {"proofReplay": {"status": "resource_limit", "detail": "offline verifier time budget"}}
 
 
 def _axiom_profile_label(
@@ -554,6 +614,8 @@ def _format_v2_report(
         },
         "axioms": {
             "clean": axiom_clean,
+            "provenance": "build-side Lean.collectAxioms over compiled modules",
+            "sampledTheorems": sorted(axioms_by_thm),
             "targetModulesCount": int(ax.get("target_modules_count", 0)),
             "checkedTheorems": int(ax.get("total_theorems_checked", 0)),
             "standardAxiomsUsed": std_used,
@@ -587,8 +649,6 @@ def _format_v2_report(
             **({"error": ax_error} if ax_error else {}),
         },
     }
-    if phase_b_res.get("comparator"):
-        report["comparator"] = phase_b_res["comparator"]
     if ax and "totalization_hazards_count" in ax:
         raw_by_construct = ax.get("totalization_hazards_by_construct") or {}
         by_construct = {
@@ -649,6 +709,10 @@ def main() -> None:
     ap.add_argument("--lake-targets", nargs="*", default=[])
     ap.add_argument("--module-prefixes", nargs="*", default=[])
     ap.add_argument("--run-comparator", action="store_true")
+    ap.add_argument("--theorem", action="append", default=[], help="Expected theorem name (repeatable)")
+    ap.add_argument("--nanoda", action="store_true")
+    ap.add_argument("--replay-env", help="Compare unset and 1 for a reviewer-identified CLEANSHEET_INPUT_* variable within declared support")
+    ap.add_argument("--challenge-export", type=Path, help="Independent reviewer-supplied challenge NDJSON")
     ap.add_argument("--runner-env", choices=["github-hosted", "self-hosted", "local"], default="local")
     ap.add_argument("--workflow-ref", default=os.environ.get("GITHUB_WORKFLOW_REF", ""))
     ap.add_argument("--out", default="", help="Path to write cleansheet-dynamic.v2.json (defaults to stdout)")
@@ -660,6 +724,8 @@ def main() -> None:
 
     proj_dir = _resolve_project_dir(repo_dir, args.subdir)
     commit_sha = args.commit_sha.strip() or _get_git_sha(repo_dir)
+    if args.commit_sha and (repo_dir / ".git").exists() and commit_sha.lower() != _get_git_sha(repo_dir):
+        raise SystemExit("Requested commit does not match the checkout")
     cache_root = Path(args.cache_dir).resolve()
     elan_cache = cache_root / "elan"
     pkgs_cache = cache_root / "pkgs"
@@ -736,6 +802,7 @@ def main() -> None:
     _ensure_toolchain(toolchain, elan_cache, args.image)
 
     pkg_dir: Path | None = None
+    manifest_pkgs = []
     manifest_path = proj_dir / "lake-manifest.json"
     if mode == "lake" and manifest_path.is_file():
         manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -772,6 +839,13 @@ def main() -> None:
         )
         pkg_dir = _prepare_dependencies(toolchain, manifest_pkgs, elan_cache, pkgs_cache, args.image)
 
+    # Resolve the image once so all build and verification containers use identical binaries.
+    image_id, platform = subprocess.check_output(
+        ["docker", "image", "inspect", "--format", "{{.Id}} {{.Os}}/{{.Architecture}}", args.image],
+        text=True, timeout=30).strip().split()
+    args.image = image_id
+    if not re.fullmatch(r"sha256:[a-f0-9]{64}", args.image):
+        raise ValueError("Could not bind the sandbox image identity")
     # Phase B: Strictly isolated offline build + axiom check
     entry_args = [
         "--mode",
@@ -781,12 +855,15 @@ def main() -> None:
         "--timeout",
         str(args.timeout),
     ]
+    if args.replay_env:
+        if not re.fullmatch(r"CLEANSHEET_INPUT_[A-Z][A-Z0-9_]{0,50}", args.replay_env):
+            raise ValueError("Replay requires a CLEANSHEET_INPUT_* variable")
+        entry_args.extend(["--input-key", args.replay_env])
+    entry_args.extend(["--synthetic-toolchain", toolchain])
     if args.lake_targets:
         entry_args.extend(["--lake-targets", *args.lake_targets])
     if args.module_prefixes:
         entry_args.extend(["--module-prefixes", *args.module_prefixes])
-    if args.run_comparator:
-        entry_args.append("--run-comparator")
 
     _report_progress(
         phase="offline_build",
@@ -797,17 +874,90 @@ def main() -> None:
         subdir=args.subdir,
     )
     _log(f"[Phase B] Running --network=none isolated container ({mode}) ...")
-    phase_b_res, security_flags = _run_phase_b(
-        repo_dir=repo_dir,
-        elan_cache=elan_cache,
-        pkg_dir=pkg_dir,
-        image=args.image,
-        entry_args=entry_args,
-        cpus=args.cpus,
-        memory=args.memory,
-        pids_limit=args.pids_limit,
-        timeout_sec=args.timeout,
-    )
+    from verify_exports import checked_names, sanitized_comparator, MAX_BYTES
+    from review_sources import annotate, readme_targets
+    targets = checked_names(args.theorem) if args.theorem else []
+    policy = {"toolchain": toolchain, "targets": targets, "secondary": args.nanoda,
+              "targetOrigin": "reviewer" if targets else "build axiom sample",
+              "challengeOrigin": "independent export" if args.challenge_export else "repository"}
+    comparison_issue = None
+    if args.run_comparator or args.challenge_export:
+        cfg = (proj_dir / "comparator.json").resolve()
+        try:
+            if not cfg.is_relative_to(repo_dir) or cfg.stat().st_size > 65536:
+                raise ValueError("Comparator configuration outside bounded project inputs")
+            config = sanitized_comparator(json.loads(cfg.read_text(encoding="utf8")), targets)
+            policy["comparison"] = config
+            policy["targets"] = config["theorem_names"]
+            if not targets:
+                policy["targetOrigin"] = "repository comparator.json"
+        except FileNotFoundError:
+            comparison_issue = {"status": "unavailable", "detail": "No comparator.json"}
+        except (ValueError, TypeError, KeyError, OSError) as exc:
+            comparison_issue = {"status": "inconclusive", "detail": str(exc)}
+
+    if not policy["targets"]:
+        mapped = readme_targets(proj_dir)
+        if mapped:
+            policy.update(targets=mapped, targetOrigin="README correspondence table")
+    with tempfile.TemporaryDirectory() as scratch:
+        handoff = Path(scratch).resolve() / "exports"
+        handoff.mkdir(mode=0o755)
+        handoff.chmod(0o755)
+        policy_file = handoff / "policy.json"
+        policy_file.write_text(json.dumps(policy), encoding="utf8")
+        policy_file.chmod(0o644)
+        for role in ("solution", "challenge"):
+            artifact = handoff / (role + ".ndjson")
+            artifact.touch(mode=0o666)
+            artifact.chmod(0o666)
+        phase_b_res, security_flags = _run_phase_b(
+            repo_dir, elan_cache, pkg_dir, args.image, entry_args + ["--export-policy", "/policy.json"],
+            args.cpus, args.memory, args.pids_limit, args.timeout, handoff)
+        if args.challenge_export:
+            if not 0 < args.challenge_export.stat().st_size < MAX_BYTES:
+                raise ValueError("Independent challenge exceeds handoff budget")
+            (handoff / "challenge.ndjson").write_bytes(args.challenge_export.read_bytes())
+        sampled = phase_b_res.get("export_targets") or []
+        try:
+            policy["targets"] = checked_names(policy["targets"] or sampled)
+            policy_file.write_text(json.dumps(policy), encoding="utf8")
+            evidence = _verify_artifacts(handoff, elan_cache, toolchain, args.image, security_flags, args.timeout)
+        except ValueError as exc:
+            evidence = {"targets": [], "proofReplay": {"status": "inconclusive", "detail": str(exc)}}
+        evidence.setdefault("targets", policy["targets"])
+        evidence.setdefault("toolchain", toolchain)
+        evidence.setdefault("targetOrigin", policy["targetOrigin"])
+        if comparison_issue:
+            evidence["statementComparison"] = comparison_issue
+        if "comparison" in policy:
+            evidence.setdefault("statementComparison", {"status": "inconclusive"})
+        evidence.setdefault("axiomPolicy", {"status": "inconclusive", "permittedAxioms": sorted(STANDARD_AXIOMS)})
+        evidence.setdefault("secondChecker", {"status": "inconclusive" if args.nanoda else "not_requested"})
+        evidence.setdefault("statementComparison", {"status": "not_requested"})
+        evidence.setdefault("readingPacket", {"status": "unavailable", "humanCorrespondence": "awaiting reviewer",
+                                              "omissions": ["No accepted export available for statement traversal"]})
+        annotate(evidence, phase_b_res.get("axioms_audit") or {}, proj_dir, repo_dir, manifest_pkgs,
+                 pkg_dir, args.owner, args.repo, commit_sha)
+        evidence["commitSha"] = commit_sha
+        evidence["sourceReplay"] = {"status": "single_run", "platform": "Linux container",
+                                    "toolchain": toolchain, "buildStatus": phase_b_res.get("build_status")}
+        if args.replay_env:
+            frozen = Path(scratch).resolve() / "revision"
+            try:
+                freeze_revision(repo_dir, commit_sha, frozen)
+                trials = []
+                for variant in ([], ["--input-present"]):
+                    trial, _ = _run_phase_b(frozen, elan_cache, pkg_dir, args.image, entry_args + variant,
+                                            args.cpus, args.memory, args.pids_limit, args.timeout)
+                    trials.append(trial)
+                evidence["sourceReplay"] = compare_builds(args.replay_env, *trials, toolchain)
+            except (OSError, ValueError, tarfile.TarError) as exc:
+                evidence["sourceReplay"] = {"status": "inconclusive", "detail": str(exc), "variable": args.replay_env}
+        evidence["sourceReplay"]["platform"] = platform
+        evidence["cacheIdentity"] = hashlib.sha256(json.dumps([VERIFIER_VERSION, commit_sha, args.subdir,
+            args.image, args.module_prefixes, args.lake_targets, args.replay_env, policy, evidence.get("artifact"),
+            evidence.get("statementComparison")], sort_keys=True).encode()).hexdigest()
 
     report = _format_v2_report(
         owner=args.owner or None,
@@ -821,10 +971,22 @@ def main() -> None:
         security_flags=security_flags,
         phase_b_res=phase_b_res,
     )
+    report["verificationEvidence"] = evidence
+    if args.run_comparator or args.challenge_export:
+        comparison = evidence.get("statementComparison", {})
+        report["comparator"] = {"ran": comparison.get("status") in ("accepted", "rejected"),
+                                "passed": comparison.get("status") == "accepted",
+                                "details": comparison.get("detail", comparison.get("status", "inconclusive"))}
     _emit_report(report, args.out)
 
     ok = report["build"]["passed"] and report["axioms"]["clean"]
-    sys.exit(0 if ok else 1)
+    rejected = any(evidence.get(k, {}).get("status") == "rejected" for k in ("proofReplay", "axiomPolicy", "secondChecker", "statementComparison"))
+    requested_comparison_passed = (
+        not (args.run_comparator or args.challenge_export)
+        or report["comparator"]["passed"]
+        or (not args.challenge_export and comparison_issue and comparison_issue["status"] == "unavailable")
+    )
+    sys.exit(0 if ok and not rejected and requested_comparison_passed and not evidence["sourceReplay"].get("gradeAffecting") else 1)
 
 
 def _emit_report(report: dict[str, Any], out_path: str) -> None:
