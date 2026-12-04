@@ -42,3 +42,19 @@ Isolated Cloudflare Worker for polite daily monitoring of arXiv preprints with L
    ```bash
    wrangler deploy
    ```
+
+## Local Testing & Local Explorer Debugging
+
+- **Offline Real-`workerd` E2E Suite (CI-verified):**
+  ```bash
+  npm run test:workers
+  ```
+  Boots `cleansheet-monitor` inside local `workerd` via `@cloudflare/vitest-plugin`, applies all SQL migrations in `monitor-worker/migrations/`, mocks arXiv/GitHub/Gemini strictly offline via `@msw/cloudflare`, executes `DailyArxivMonitorWorkflow` with `disableSleeps()`, shares local `VERIFY_CACHE` KV with `cloudflare-worker`, and captures every `EMAIL.send(...)` payload without sending real email.
+
+- **Interactive Local Dev Server + Local Explorer & Tracing:**
+  ```bash
+  cd monitor-worker
+  npx wrangler d1 migrations apply cleansheet-monitor-db --local
+  npx wrangler dev --local --test-scheduled
+  ```
+  While `wrangler dev --local` is running (Wrangler ≥ `4.139`), open **`http://localhost:8787/cdn-cgi/local/explorer`** in a browser—or query its local REST API programmatically—to inspect local SQLite D1 rows, KV/R2 state, Workflow runs, and zero-instrumentation request traces (every D1 query, KV/R2 call, outbound `fetch`, timing, and console log) without adding ad-hoc logging. You can also trigger the cron handler locally via `curl "http://localhost:8787/__scheduled?cron=0+3+*+*+MON-FRI"`.

@@ -38,9 +38,10 @@
 
 ```bash
 npm install
-npm run dev       # Start local Vite dev server
-npm run check     # Run ESLint, TypeScript typecheck, Vitest suite, web build, and v2 CLI build
-npm run test:e2e  # Run Playwright Chromium E2E suite against mocked GitHub/Worker routes
+npm run dev          # Start local Vite dev server
+npm run check        # Run ESLint, TypeScript typecheck, Node unit tests, Cloudflare Worker workerd E2E tests, web build, and v2 CLI build
+npm run test:workers # Run offline Cloudflare Worker E2E suite (real workerd, SQLite D1 migrations, Workflows, KV, R2, captured emails)
+npm run test:e2e     # Run Playwright Chromium E2E suite against mocked GitHub/Worker routes
 ```
 
 ## Design, Architecture & Planning Documentation
@@ -52,7 +53,7 @@ We maintain the product specification, system architecture, live milestone progr
 - **[Implementation Plan & Live Status](docs/implementation-plan.md):** Locked-in design decisions, milestone progress tracker (`M0–M5` complete / `v2.11.0` live), and operational checklist.
 - **[Engineering Premortem & Risk Register](docs/premortem.md):** Proactive analysis of high-impact failure modes—false-positive traps (`local notation`, test suites, internal monorepo paths), double-blind OpenReview `.zip` submissions, conference Wi-Fi NAT rate limits, badge laundering, Vanilla DOM XSS & privacy redaction, and v2 runner disk/dependency gotchas—with concrete mitigations folded directly into each milestone.
 - **[arXiv Monitoring Bot & Live Feed Proposal](docs/arxiv-monitor-proposal.md)** & **[Phase 1 & Phase 2 Plan (Live in Production)](docs/arxiv-monitor-phase1-plan.md):** Live daily Cloudflare Worker (`cleansheet-monitor.northernlightssoftware.workers.dev`, `0 3 * * MON-FRI` UTC) monitoring all 15 `ANRGUSC/lean-engineering-study` categories via polite OAI-PMH, persisting D1 + R2 snapshots, classifying 4-way domain roles via `gemini-flash-latest`, dispatching clean-room builds up to `30k` LoC, serving compact `GET /s/:shortId` scorecard redirects & read-only CORS `GET /feed.json` powering the [**Good Examples to Follow**](https://anrgusc.github.io/cLEANsheet/?view=examples) showcase, and emailing once-per-paper/repo Findings TL;DR + rich-HTML copyable outreach cards (plus one-time material-upgrade notes on Fridays) via `scotthmoeller.com` (first live 2-day run after `v2.7.0` reconciliation: `2,193` records scanned, `12` Lean 4 repos audited & role-tagged, `3` `Verified Gold` + `2` `Clean-Room Passed (Static Silver)` across `1,113` audited theorems).
-- **[Cloudflare Worker E2E Testing Plan](docs/worker-e2e-testing-plan.md):** Offline real-`workerd` E2E test plan (`@cloudflare/vitest-plugin` + `@msw/cloudflare`) exercising real D1 SQLite migrations, `DailyArxivMonitorWorkflow`, shared `VERIFY_CACHE` KV, R2, and captured `[[send_email]]` payloads across multi-day monitor workflows.
+- **[Cloudflare Worker E2E Testing Plan](docs/worker-e2e-testing-plan.md):** Offline real-`workerd` E2E test suite (`npm run test:workers`, Phases 1–3 live in CI via `@cloudflare/vitest-plugin` + `@msw/cloudflare`) exercising real D1 SQLite migrations, `DailyArxivMonitorWorkflow`, shared `VERIFY_CACHE` KV, R2, and captured `[[send_email]]` payloads across multi-day monitor workflows.
 
 ## Citation
 

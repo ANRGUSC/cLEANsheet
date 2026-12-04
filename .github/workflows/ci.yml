@@ -25,7 +25,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Lint, typecheck, test, and build
+      - name: Lint, typecheck, unit & Worker E2E tests, and build
         run: npm run check
 
       - name: Install Playwright Chromium
