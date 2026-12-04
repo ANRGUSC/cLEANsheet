@@ -258,6 +258,10 @@ export function evaluateRubric(
       ),
     );
   }
+  for (const hit of metaprog.sourceInputs) {
+    cat2Findings.push(matchToFinding(snapshot, hit.affectsGrade ? 'proof_source_input_gate' : 'proof_source_input_read',
+      hit.affectsGrade ? 'warn' : 'info', hit.message, hit));
+  }
   if (!metaprog.hasPinnedSpecPair && !metaprog.hasComparatorConfig) {
     for (const h of libHighRiskMeta) {
       cat2Findings.push(

@@ -8,6 +8,7 @@ import {
   stripLeanComments,
   TOTALIZATION_HAZARD_META,
 } from '../lexer/lean';
+import { scanSourceInputs, supportedPlatforms, type SourceInput } from './source-inputs';
 import { basenamePosix, dirnamePosix, isNonLibraryLeanPath } from '../scope';
 import type {
   AuthoringParadigm,
@@ -150,6 +151,8 @@ export function scanLeanCorpus(
 
   const unsafeHits: CodeMatch[] = [];
   const evalHits: CodeMatch[] = [];
+  const sourceInputs: SourceInput[] = [];
+  const hosts = supportedPlatforms(workspace.readmePaths.map(p => snapshot.files[p] ?? '').join('\n'));
   const highRiskMetaprogHits: CodeMatch[] = [];
   const benignNotationHits: CodeMatch[] = [];
 
@@ -293,6 +296,11 @@ export function scanLeanCorpus(
         inNonLib,
       ),
     );
+
+    if (/\b(?:System\.Platform|Std\.Time|IO\.getEnv)\b/.test(cleaned) && /\b(?:elab|macro)\b/.test(cleaned)) {
+      const uncommented = stripLeanComments(code, { stripStrings: false }).split(/\r?\n/);
+      sourceInputs.push(...scanSourceInputs(cleaned, originalLines, uncommented, path, inNonLib, hosts));
+    }
 
     // Category 2: Metaprogramming & Spec Integrity
     unsafeHits.push(
@@ -692,6 +700,7 @@ export function scanLeanCorpus(
     metaprog: {
       unsafeHits,
       evalHits,
+      sourceInputs,
       highRiskMetaprogHits,
       benignNotationHits,
       hasPinnedSpecPair,

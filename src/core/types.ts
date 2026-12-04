@@ -287,6 +287,7 @@ export interface SoundnessSignals {
 export interface MetaprogSignals {
   unsafeHits: CodeMatch[];
   evalHits: CodeMatch[];
+  sourceInputs: Array<CodeMatch & { affectsGrade: boolean; message: string }>;
   highRiskMetaprogHits: CodeMatch[];
   benignNotationHits: CodeMatch[];
   hasPinnedSpecPair: boolean;
