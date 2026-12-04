@@ -311,6 +311,7 @@ def runAudit (prefixes : List String) (maxSample : Nat := 60) : CoreM Unit := do
           if noncompStmtSamples.length < 40 then
             noncompStmtSamples := noncompStmtSamples ++ [(nm.toString, usedNc.take 10)]
 
+  let mut axiomModules : List (String × String) := []
   let mut totalTheorems : Nat := 0
   let mut constructiveThmCount : Nat := 0
   let mut classicalThmCount : Nat := 0
@@ -333,6 +334,10 @@ def runAudit (prefixes : List String) (maxSample : Nat := 60) : CoreM Unit := do
     let mut hasStd := false
     for a in axs do
       let s := a.toString
+      if axiomModules.length < 256 && !axiomModules.any (fun p => p.1 == s) then
+        if let some idx := env.getModuleIdxFor? a then
+          if let some mod := modNames[idx.toNat]? then
+            axiomModules := (s, mod.toString) :: axiomModules
       if isStandardAxiom a then
         hasStd := true
         if a == `Classical.choice then
@@ -384,6 +389,7 @@ def runAudit (prefixes : List String) (maxSample : Nat := 60) : CoreM Unit := do
     ++ "\"of_reduce_bool_detected\":" ++ (if ofReduceBoolDetected then "true" else "false") ++ ","
     ++ "\"trust_compiler_detected\":" ++ (if trustCompilerDetected then "true" else "false") ++ ","
     ++ "\"nonstandard_theorem_count\":" ++ toString nonStdThmCount ++ ","
+    ++ "\"assumption_modules\":{" ++ String.intercalate "," (axiomModules.map (fun p => jsonStr p.1 ++ ":" ++ jsonStr p.2)) ++ "},"
     ++ "\"axioms_by_theorem\":" ++ mapJson ++ ","
     ++ "\"totalization_hazards_count\":" ++ toString totalHazards ++ ","
     ++ "\"totalization_hazards_by_construct\":" ++ jsonCountMap hazardCounts ++ ","
