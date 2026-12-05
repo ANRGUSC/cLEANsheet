@@ -75,11 +75,13 @@ permissions:
   attestations: write
 
 concurrency:
-  group: cleansheet-verify-${{ inputs.target_repo || github.repository }}-${{ inputs.commit_sha || github.sha }}-${{ inputs.subdir }}
+  group: cleansheet-verify-${{ inputs.target_repo || github.repository }}-${{ inputs.commit_sha || github.sha }}-${{ inputs.subdir }}-${{ inputs.run_comparator }}
   cancel-in-progress: false
 
 jobs:
   verify:
+    env:
+      CLEANSHEET_COMPARATOR: ${{ inputs.run_comparator }}
     # Strictly standard public ubuntu-latest runners ($0/min on public repositories)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -142,6 +144,7 @@ jobs:
               "repo": os.environ["TARGET_REPO_NAME"],
               "commitSha": os.environ["COMMIT_SHA"],
               "subdir": os.environ.get("SUBDIR", ""),
+              "runComparator": os.environ.get("CLEANSHEET_COMPARATOR", "").lower() == "true",
               "phase": "cache_prep",
               "message": "Runner assigned; preparing clean-room sandbox & dependencies…",
               "actionsUrl": os.environ.get("RUN_URL", ""),
@@ -289,6 +292,7 @@ jobs:
               "repo": os.environ["TARGET_REPO_NAME"],
               "commitSha": os.environ["COMMIT_SHA"],
               "subdir": os.environ.get("SUBDIR", ""),
+              "runComparator": os.environ.get("CLEANSHEET_COMPARATOR", "").lower() == "true",
               "phase": "attesting",
               "buildPassed": build_passed,
               "message": (
@@ -328,6 +332,7 @@ jobs:
           payload = {
               "report": report,
               "checkRunUrl": os.environ.get("RUN_URL", ""),
+              "runComparator": os.environ.get("CLEANSHEET_COMPARATOR", "").lower() == "true",
           }
           print(json.dumps(payload))
           PY
@@ -362,6 +367,7 @@ jobs:
               "repo": os.environ["TARGET_REPO_NAME"],
               "commitSha": os.environ["COMMIT_SHA"],
               "subdir": os.environ.get("SUBDIR", ""),
+              "runComparator": os.environ.get("CLEANSHEET_COMPARATOR", "").lower() == "true",
               "phase": "failed",
               "message": "Clean-room verification workflow failed before producing a report.",
               "error": "Workflow step failed prior to dynamic report generation; inspect the GitHub Actions log.",
@@ -369,8 +375,8 @@ jobs:
           }))
           PY
 
-      - name: Fail job if clean-room build or axiom audit failed
-        if: steps.summary.outputs.build_passed != 'true' || steps.summary.outputs.axiom_clean != 'true'
+      - name: Fail job if a requested verification check failed
+        if: steps.run_verify.outcome == 'failure' || steps.summary.outputs.build_passed != 'true' || steps.summary.outputs.axiom_clean != 'true'
         run: |
           echo "Clean-room verification failed (build_passed=${{ steps.summary.outputs.build_passed }}, axiom_clean=${{ steps.summary.outputs.axiom_clean }})." >&2
           exit 1

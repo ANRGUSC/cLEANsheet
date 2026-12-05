@@ -416,7 +416,7 @@ async function runWorkerStaticPreGate(
   return { ok: true, preGate };
 }
 
-const LEGACY_PASSING_VERIFIER_VERSIONS: readonly string[] = ['2.0.0'];
+const LEGACY_PASSING_VERIFIER_VERSIONS: readonly string[] = ['2.0.0', '2.1.0'];
 
 async function lookupCachedResult(
   kv: WorkerKvStore,
@@ -424,8 +424,9 @@ async function lookupCachedResult(
   repo: string,
   commitSha: string,
   subdir: string,
+  comparator = false,
 ): Promise<{ cacheKey: string; record: CachedResultRecord } | null> {
-  const currentKey = buildDynamicCacheKey(owner, repo, commitSha, subdir);
+  const currentKey = buildDynamicCacheKey(owner, repo, commitSha, subdir, undefined, comparator);
   const currentRaw = await kv.get(`result:${currentKey}`);
   if (currentRaw) {
     return {
@@ -433,6 +434,7 @@ async function lookupCachedResult(
       record: JSON.parse(currentRaw) as CachedResultRecord,
     };
   }
+  if (comparator) return null;
   // Keep previously cached Verified Gold / passing results warm across verifier bumps,
   // while letting older failed runs miss so they can be re-verified with improved diagnostics.
   for (const legacyVer of LEGACY_PASSING_VERIFIER_VERSIONS) {
@@ -457,6 +459,7 @@ export async function handleVerifyStatusEndpoint(
   env: VerifyEnv,
   deps: VerifyDeps,
   corsOrigin: string | null,
+  comparator = false,
 ): Promise<Response> {
   if (!SAFE_SEGMENT_RE.test(owner) || !SAFE_SEGMENT_RE.test(repo) || !SHA40_RE.test(commitSha)) {
     return deps.makeJsonResponse({ error: 'Invalid verification target parameters.' }, 400, corsOrigin);
@@ -474,7 +477,7 @@ export async function handleVerifyStatusEndpoint(
   }
 
   const kv = deps.kv ?? env.VERIFY_CACHE;
-  const cacheKey = buildDynamicCacheKey(owner, repo, commitSha, subdir);
+  const cacheKey = buildDynamicCacheKey(owner, repo, commitSha, subdir, undefined, comparator);
   const poolConfigured = isGitHubAppConfigured(env) || Boolean(env.GITHUB_DISPATCH_TOKEN);
   if (!kv) {
     return deps.makeJsonResponse(
@@ -490,15 +493,16 @@ export async function handleVerifyStatusEndpoint(
     );
   }
 
-  const cachedHit = await lookupCachedResult(kv, owner, repo, commitSha, subdir);
-  if (cachedHit) {
+  const currentRaw = await kv.get(`result:${cacheKey}`);
+  if (currentRaw) {
+    const record = JSON.parse(currentRaw) as CachedResultRecord;
     return deps.makeJsonResponse(
       {
         status: 'cached',
         cached: true,
-        cacheKey: cachedHit.cacheKey,
-        cachedAt: cachedHit.record.cachedAt,
-        attestation: cachedHit.record.attestation,
+        cacheKey,
+        cachedAt: record.cachedAt,
+        attestation: record.attestation,
       },
       200,
       corsOrigin,
@@ -529,6 +533,22 @@ export async function handleVerifyStatusEndpoint(
     );
   }
 
+  const cachedHit = await lookupCachedResult(kv, owner, repo, commitSha, subdir, comparator);
+  if (cachedHit) {
+    return deps.makeJsonResponse(
+      {
+        status: 'cached',
+        cached: true,
+        cacheKey: cachedHit.cacheKey,
+        cachedAt: cachedHit.record.cachedAt,
+        attestation: cachedHit.record.attestation,
+      },
+      200,
+      corsOrigin,
+      'public, max-age=300',
+    );
+  }
+
   return deps.makeJsonResponse(
     {
       status: 'not_found',
@@ -556,6 +576,7 @@ export async function handleVerifyDispatchEndpoint(
     subdir?: string;
     passcode?: string;
     runComparator?: boolean;
+    requireExportReplay?: boolean;
   };
   try {
     body = (await request.json()) as typeof body;
@@ -587,12 +608,12 @@ export async function handleVerifyDispatchEndpoint(
 
   const kv = deps.kv ?? env.VERIFY_CACHE;
   const now = (deps.now ?? (() => new Date()))();
-  const cacheKey = buildDynamicCacheKey(owner, repo, commitSha, subdir);
+  const cacheKey = buildDynamicCacheKey(owner, repo, commitSha, subdir, undefined, Boolean(body.runComparator));
 
   // 1. Permanent SHA dedup cache — return immediately without consuming quota or auth
   if (kv) {
-    const cachedHit = await lookupCachedResult(kv, owner, repo, commitSha, subdir);
-    if (cachedHit) {
+    const cachedHit = await lookupCachedResult(kv, owner, repo, commitSha, subdir, Boolean(body.runComparator));
+    if (cachedHit && (!body.requireExportReplay || cachedHit.record.attestation.verificationEvidence)) {
       return deps.makeJsonResponse(
         {
           status: 'cached',
@@ -825,7 +846,7 @@ export async function handleVerifyRecordEndpoint(
     return deps.makeJsonResponse({ error: 'Unauthorized callback.' }, 401, corsOrigin);
   }
 
-  let body: { report?: unknown; checkRunUrl?: string };
+  let body: { report?: unknown; checkRunUrl?: string; runComparator?: boolean };
   try {
     body = (await request.json()) as typeof body;
   } catch {
@@ -851,7 +872,7 @@ export async function handleVerifyRecordEndpoint(
     );
   }
 
-  const rawReport = body.report as { target?: { owner?: string; repo?: string } };
+  const rawReport = body.report as { comparator?: unknown; target?: { owner?: string; repo?: string } };
   const owner = rawReport.target?.owner?.trim() ?? '';
   const repo = rawReport.target?.repo?.trim() ?? '';
   if (!SAFE_SEGMENT_RE.test(owner) || !SAFE_SEGMENT_RE.test(repo) || !SHA40_RE.test(att.commitSha)) {
@@ -868,7 +889,16 @@ export async function handleVerifyRecordEndpoint(
 
   const kv = deps.kv ?? env.VERIFY_CACHE;
   const now = (deps.now ?? (() => new Date()))();
-  const cacheKey = buildDynamicCacheKey(owner, repo, att.commitSha, att.subdir ?? '');
+  const runComparator =
+    typeof body.runComparator === 'boolean' ? body.runComparator : Boolean(rawReport.comparator);
+  const cacheKey = buildDynamicCacheKey(
+    owner,
+    repo,
+    att.commitSha,
+    att.subdir ?? '',
+    att.verifierVersion ?? '2.0.0',
+    runComparator,
+  );
 
   if (kv) {
     if (att.buildStatus !== 'fail_runner') {
@@ -877,6 +907,9 @@ export async function handleVerifyRecordEndpoint(
         cachedAt: now.toISOString(),
         attestation: att,
       };
+      if (att.verificationEvidence) {
+        await kv.put(`evidence:${cacheKey}:${att.verificationEvidence.cacheIdentity}`, JSON.stringify(rec));
+      }
       await kv.put(`result:${cacheKey}`, JSON.stringify(rec));
       if (kv.delete) {
         await kv.delete(`pending:${cacheKey}`);
@@ -924,6 +957,7 @@ export async function handleVerifyProgressEndpoint(
     repo?: string;
     commitSha?: string;
     subdir?: string;
+    runComparator?: boolean;
     phase?: string;
     message?: string;
     buildPassed?: boolean;
@@ -970,7 +1004,7 @@ export async function handleVerifyProgressEndpoint(
   const kv = deps.kv ?? env.VERIFY_CACHE;
   const now = (deps.now ?? (() => new Date()))();
   const updatedAt = now.toISOString();
-  const cacheKey = buildDynamicCacheKey(owner, repo, commitSha, subdir);
+  const cacheKey = buildDynamicCacheKey(owner, repo, commitSha, subdir, undefined, Boolean(body.runComparator));
 
   if (kv) {
     // Do not overwrite an already-cached final result

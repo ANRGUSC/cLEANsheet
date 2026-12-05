@@ -33,6 +33,11 @@ export interface CliVerifyOptions {
   workflowRef: string;
   force: boolean;
   runComparator: boolean;
+  requireComparator: boolean;
+  nanoda: boolean;
+  theorems: string[];
+  challengeExport: string;
+  replayEnv: string;
   outPath: string;
   staticOutPath: string;
   badgeOutPath: string;
@@ -58,6 +63,11 @@ export function parseCliArgs(argv: string[]): CliVerifyOptions {
     workflowRef: process.env['GITHUB_WORKFLOW_REF'] || '',
     force: false,
     runComparator: false,
+    requireComparator: false,
+    nanoda: false,
+    theorems: [],
+    challengeExport: '',
+    replayEnv: '',
     outPath: '',
     staticOutPath: '',
     badgeOutPath: '',
@@ -230,8 +240,28 @@ export function parseCliArgs(argv: string[]): CliVerifyOptions {
         opts.force = true;
         idx += 1;
         break;
+      case '--replay-env':
+        if (!next) throw new Error('--replay-env requires a variable name');
+        opts.replayEnv = next;
+        idx += 2;
+        break;
+      case '--nanoda':
+        opts.nanoda = true;
+        idx += 1;
+        break;
+      case '--theorem':
+      case '--challenge-export':
+        if (!next || next.startsWith('--')) throw new Error('Expected a theorem name or challenge export path');
+        if (argv[idx] === '--theorem') opts.theorems.push(next);
+        else opts.challengeExport = path.resolve(next);
+        idx += 2;
+        break;
       case '--run-comparator':
         opts.runComparator = true;
+        idx += 1;
+        break;
+      case '--require-comparator':
+        opts.requireComparator = true;
         idx += 1;
         break;
       default:
@@ -315,7 +345,12 @@ Options:
   --workflow-ref <ref>     Workflow ref metadata (defaults to GITHUB_WORKFLOW_REF)
   --lake-target <name>     Optional explicit Lake target (repeatable)
   --module-prefix <name>   Optional explicit axiom-audit module prefix (repeatable)
-  --run-comparator         Run \`lake exe comparator comparator.json\` if present
+  --replay-env <name>      Rebuild with an admissible CLEANSHEET_INPUT_* variable unset and set to 1
+  --theorem <name>         Replay and review this declaration (repeatable)
+  --nanoda                 Run bundled Nanoda on the official checker input
+  --challenge-export <f>   Use an independently supplied challenge export (works without comparator.json if --theorem is given; requires match)
+  --run-comparator         Compare named targets best-effort using pinned Lake exports (unavailable on older toolchains does not fail)
+  --require-comparator     Compare named targets and fail unless independent statement comparison confirms a match
   --force                  Bypass v1 static pre-gate (e.g. >15k LoC local verification)
   --out <file>             Write output JSON to file (defaults to stdout)
   --static-out <file>      Also write combined cleansheet-report.v1.json
@@ -410,15 +445,21 @@ export function runCli(argv: string[]): number {
   if (opts.workflowRef) pyArgs.push('--workflow-ref', opts.workflowRef);
   if (opts.lakeTargets.length > 0) pyArgs.push('--lake-targets', ...opts.lakeTargets);
   if (opts.modulePrefixes.length > 0) pyArgs.push('--module-prefixes', ...opts.modulePrefixes);
+  if (opts.replayEnv) pyArgs.push('--replay-env', opts.replayEnv);
+  if (opts.nanoda) pyArgs.push('--nanoda');
+  if (opts.challengeExport) pyArgs.push('--challenge-export', opts.challengeExport);
+  for (const theorem of opts.theorems) pyArgs.push('--theorem', theorem);
   if (opts.runComparator) pyArgs.push('--run-comparator');
+  if (opts.requireComparator) pyArgs.push('--require-comparator');
 
   const tmpOut = opts.outPath || '';
   if (tmpOut) {
     pyArgs.push('--out', tmpOut);
   }
 
-  const proc = spawnSync('python3', pyArgs, {
+  const proc = spawnSync(process.platform === 'win32' ? 'python' : 'python3', pyArgs, {
     encoding: 'utf8',
+    env: { ...process.env, PYTHONUTF8: '1' },
     stdio: tmpOut ? ['ignore', 'inherit', 'inherit'] : ['ignore', 'pipe', 'inherit'],
   });
 
@@ -482,7 +523,7 @@ export function runCli(argv: string[]): number {
     `[cLEANsheet v2] Dynamic verdict: build=${combinedDynamic.build.status} axiomsClean=${combinedDynamic.axioms.clean} checkedTheorems=${combinedDynamic.axioms.checkedTheorems} badge="${combinedStaticReport.summary.badgeLabel}"`,
   );
 
-  return combinedDynamic.build.passed && combinedDynamic.axioms.clean ? 0 : 1;
+  return proc.status === 0 && combinedDynamic.build.passed && combinedDynamic.axioms.clean ? 0 : 1;
 }
 
 const isDirectRun =

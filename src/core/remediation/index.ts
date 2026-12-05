@@ -20,6 +20,7 @@ const P1_ALWAYS_SILVER_CAP_WARN_RULES = new Set([
   'disclosed_axioms_file',
   'eval_in_proof_module',
   'high_risk_metaprog_override',
+  'proof_source_input_gate',
   'unsafe_in_non_library',
   'unpinned_lean_toolchain',
   'nightly_lean_toolchain',
@@ -112,6 +113,11 @@ const RULE_FIX_GUIDANCE: Record<string, RuleFixGuidance> = {
     why: '`#eval` and `run_cmd` execute arbitrary compiled code during module elaboration — even benign self-checks slow down imports, can depend on side effects or native execution, and widen what reviewers must inspect inside proof libraries.',
     guidance:
       'Move compile-time `#eval` or `run_cmd` checks (including axiom self-checks) into a dedicated `Audit.lean` or test/script file so library modules stay pure and unlock Static Gold.',
+  },
+  proof_source_input_gate: {
+    title: 'Make proof construction reproducible',
+    why: 'The named theorem has a proof branch that raises an uncaught elaboration error for an admissible input.',
+    guidance: 'Use a versioned input or a successful proof strategy throughout the declared support.',
   },
   high_risk_metaprog_override: {
     title: 'Isolate custom `macro` / `elab` / `syntax` / global `notation` overrides',

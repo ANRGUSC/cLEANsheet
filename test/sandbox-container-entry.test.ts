@@ -29,9 +29,9 @@ payload = json.loads(sys.argv[3])
 ${pythonSnippet}
 `;
   const stdout = execFileSync(
-    'python3',
+    process.platform === 'win32' ? 'python' : 'python3',
     ['-c', script, CONTAINER_ENTRY_PATH, CHECK_AXIOMS_PATH, JSON.stringify(payload)],
-    { encoding: 'utf8' },
+    { encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } },
   );
   return JSON.parse(stdout) as T;
 }
@@ -170,8 +170,8 @@ classical = mod._format_v2_report(
 )
 print(json.dumps({"constructive": constructive, "classical": classical}))
 `;
-    const stdout = execFileSync('python3', ['-c', script, RUN_CLEANROOM_PATH], {
-      encoding: 'utf8',
+    const stdout = execFileSync(process.platform === 'win32' ? 'python' : 'python3', ['-c', script, RUN_CLEANROOM_PATH], {
+      encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' },
     });
     const parsed = JSON.parse(stdout) as {
       constructive: {

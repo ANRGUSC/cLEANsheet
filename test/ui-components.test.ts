@@ -1028,8 +1028,8 @@ describe('UI components & XSS safety (happy-dom)', () => {
       onOpenKernelVerification: onOpenKernel,
     });
 
-    // Comment 4: Must show green "✓ Kernel Verified", NEVER "Self-Reported Dynamic Result"
-    expect(scEl.querySelector('.banner-badges')?.textContent).toContain('✓ Kernel Verified');
+    // Comment 4: Must show green "✓ Build and axioms verified", NEVER "Self-Reported Dynamic Result"
+    expect(scEl.querySelector('.banner-badges')?.textContent).toContain('✓ Build and axioms verified');
     expect(scEl.querySelector('.banner-badges')?.textContent).not.toContain('Self-Reported Dynamic Result');
 
     // Comment 1: Trust line must NOT claim "Static hygiene check only" when kernel verification ran
@@ -1120,5 +1120,41 @@ describe('UI components & XSS safety (happy-dom)', () => {
     expect(kernelItem).not.toBeNull();
     expect(kernelItem?.textContent).toContain('Stage 2 · Kernel');
     expect(kernelItem?.textContent).toContain('@[default_target]');
+
+    // 3. Rejected verificationEvidence must render as failed (never "Self-Reported" or "passed") in stepper, handoff, and panel
+    const rejectedReport = applyDynamicAttestation(goldStatic, {
+      source: 'worker-verified-cache',
+      schemaVersion: 'cleansheet-dynamic.v2',
+      verifierVersion: '2.2.0',
+      commitSha: SHA_A,
+      buildStatus: 'pass',
+      buildPassed: true,
+      axiomClean: true,
+      checkedTheorems: 1,
+      unexpectedAxioms: [],
+      runnerEnvironment: 'github-hosted',
+      verifiedWorkflowRef: 'ANRGUSC/cLEANsheet/.github/workflows/verify.yml@refs/heads/main',
+      verificationEvidence: {
+        commitSha: SHA_A,
+        cacheIdentity: 'd'.repeat(64),
+        targets: ['ok'],
+        sha256: 'a'.repeat(64),
+        proofReplay: { status: 'rejected', detail: 'type mismatch' },
+        axiomPolicy: { status: 'inconclusive' },
+        sourceReplay: { status: 'single_run', outcomes: [] },
+        secondChecker: { status: 'not_requested' },
+        statementComparison: { status: 'not_requested' },
+        packet: [],
+        assumptions: [],
+        constructionUses: [],
+        omissions: [],
+      },
+    });
+    const tabsEl = renderWorkspaceTabs(rejectedReport, 'static', { busy: false } as never, vi.fn());
+    expect(tabsEl.textContent).toContain('Check Failed');
+    expect(tabsEl.textContent).not.toContain('Self-Reported');
+    const handoffEl = renderStaticHandoffCard(rejectedReport, { busy: false } as never, vi.fn());
+    expect(handoffEl.textContent).toContain('Dynamic Kernel Check Reported Failures');
+    expect(handoffEl.textContent).not.toContain('Self-Reported');
   });
 });

@@ -53,6 +53,7 @@ export interface WorkerDispatchOutcome {
  */
 export async function fetchWorkerDynamicStatus(options: {
   workerUrl?: string;
+  runComparator?: boolean;
   owner: string;
   repo: string;
   commitSha: string;
@@ -68,6 +69,7 @@ export async function fetchWorkerDynamicStatus(options: {
   const fetchFn = options.fetchImpl ?? fetch;
   const params = new URLSearchParams();
   if (options.subdir) params.set('subdir', options.subdir);
+  if (options.runComparator) params.set('comparator', '1');
   const qs = params.toString() ? `?${params.toString()}` : '';
   const url = `${baseUrl}/verify/status/${encodeURIComponent(options.owner)}/${encodeURIComponent(options.repo)}/${encodeURIComponent(options.commitSha)}${qs}`;
 
@@ -181,6 +183,7 @@ export async function dispatchWorkerVerification(options: {
         commitSha: options.commitSha,
         subdir: options.subdir || '',
         runComparator: Boolean(options.runComparator),
+        requireExportReplay: true,
       }),
     });
   } catch (err) {

@@ -28,6 +28,9 @@ jobs:
       - name: Lint, typecheck, unit & Worker E2E tests, and build
         run: npm run check
 
+      - name: Test verifier policy and dependency attribution
+        run: python3 test/cleanroom_exports.py -v
+
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 

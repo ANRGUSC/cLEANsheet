@@ -1,5 +1,5 @@
 import './styles/main.css';
-import { applyDynamicAttestation, parseDynamicReportV2 } from '../core/dynamic';
+import { applyDynamicAttestation, parseDynamicReportV2, rejectedCheck } from '../core/dynamic';
 import { buildIssueReportUrl } from '../core/export';
 import { CITATION_META, GRADING_CATEGORIES, TOOL_META } from '../core/metadata';
 import type { ScorecardReportV1 } from '../core/types';
@@ -283,7 +283,10 @@ async function pollInFlightDynamicJob(manual = false): Promise<void> {
         dynamicState.inFlight = undefined;
         dynamicState.busy = false;
         dynamicState.queuedActionsUrl = undefined;
-        const passed = status.attestation.buildPassed && status.attestation.axiomClean;
+        const passed =
+          status.attestation.buildPassed &&
+          status.attestation.axiomClean &&
+          !rejectedCheck(status.attestation.verificationEvidence);
         dynamicState.statusMessage = passed
           ? 'Clean-room verification complete! Cryptographic attestation loaded.'
           : undefined;

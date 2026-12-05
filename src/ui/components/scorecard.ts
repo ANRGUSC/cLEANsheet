@@ -1,3 +1,4 @@
+import { rejectedCheck } from '../../core/dynamic/evidence';
 import { isCryptographicallyVerifiedAttestation } from '../../core/dynamic';
 import { buildFindingMarkdown, buildIssueReportUrl } from '../../core/export';
 import { CITATION_META, TOOL_META } from '../../core/metadata';
@@ -123,6 +124,9 @@ function renderDynamicBadgePill(report: ScorecardReportV1): HTMLElement | null {
   const shaMatches = att.commitSha.toLowerCase() === report.target.commitSha.toLowerCase();
   const cryptoVerified = isCryptographicallyVerifiedAttestation(att, report.target.commitSha);
 
+  if (rejectedCheck(att.verificationEvidence)) {
+    return h('span', { className: 'status-pill status-fail' }, 'Verification failed');
+  }
   if (cryptoVerified) {
     return h(
       'span',
@@ -131,7 +135,7 @@ function renderDynamicBadgePill(report: ScorecardReportV1): HTMLElement | null {
         title:
           'Clean-room offline lake build and transitive axiom audit passed on a verified GitHub-hosted runner. Resolve remaining Static Hygiene items to earn Verified Gold.',
       },
-      '✓ Kernel Verified',
+      att.verificationEvidence?.proofReplay.status === 'accepted' ? '✓ Proof export replayed' : '✓ Build and axioms verified',
     );
   }
 
@@ -160,7 +164,7 @@ function buildTrustLineText(report: ScorecardReportV1): string {
   const att = report.dynamicAttestation;
 
   if (summary.verificationScope === 'dynamic-verified') {
-    return 'Verified via clean-room kernel replay + static hygiene. Semantic equivalence with manuscript prose still requires human review. ';
+    return 'Static hygiene, offline build and transitive axiom checks passed. Semantic equivalence with manuscript prose still requires human review. ';
   }
 
   if (att) {

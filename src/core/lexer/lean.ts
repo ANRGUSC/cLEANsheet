@@ -240,7 +240,7 @@ export const LEAN_CODE_PATTERNS = {
   benign_notation: () =>
     /^[ \t]*(?:(?:local|scoped)[ \t]+)(?:notation\b|(?:infix[lr]?|prefix|postfix)(?::[A-Za-z0-9_]+|[ \t]+(?:\([^)]*\)[ \t]+)*=>))/gm,
   high_risk_metaprog: () =>
-    /^[ \t]*(?:(?:public|private|protected|local|scoped)[ \t]+)*(?:macro|macro_rules|elab|syntax)\b|^[ \t]*(?:(?:public|private|protected)[ \t]+)*(?:notation\b|(?:infix[lr]?|prefix|postfix)(?::[A-Za-z0-9_]+|[ \t]+(?:\([^)]*\)[ \t]+)*=>))/gm,
+    /^[ \t]*(?:(?:public|private|protected|local|scoped)[ \t]+)*(?:(?:macro|elab|syntax)\b(?!(?:(?!=>|:=)[^\n(]|\([^)\n]*\))*:[ \t]*tactic[ \t]*(?:=>|:=|$(?!\r?\n[ \t]*(?:\)|:[ \t]*(?!tactic\b)))))|macro_rules\b)|^[ \t]*(?:(?:public|private|protected)[ \t]+)*(?:notation\b|(?:infix[lr]?|prefix|postfix)(?::[A-Za-z0-9_]+|[ \t]+(?:\([^)]*\)[ \t]+)*=>))/gm,
   blueprint_attr: () => /@\[[^\]]*blueprint\b/g,
   theorem_decl: () =>
     /^[ \t]*(?:(?:public|private|protected|meta)[ \t]+)*(?:theorem|lemma)[ \t]+/gm,

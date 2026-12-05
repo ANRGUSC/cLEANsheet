@@ -369,6 +369,7 @@ export async function handleWorkerRequest(
         makeJsonResponse,
       },
       corsOrigin,
+      url.searchParams.get('comparator') === '1',
     );
   }
 

@@ -8,6 +8,7 @@ import {
   stripLeanComments,
   TOTALIZATION_HAZARD_META,
 } from '../lexer/lean';
+import { scanSourceInputs, supportedPlatforms, type SourceInput } from './source-inputs';
 import { basenamePosix, dirnamePosix, isNonLibraryLeanPath } from '../scope';
 import type {
   AuthoringParadigm,
@@ -76,6 +77,20 @@ function resolveModuleInOwned(
   if (ownedPathSet.has(direct)) return direct;
   if (ownedPathSet.has(rel)) return rel;
   return undefined;
+}
+
+function onlyTacticRules(lines: string[], first: number): boolean {
+  const header = lines[first] ?? '';
+  if (!/^\s*(?:local\s+|scoped\s+)?macro_rules\b/.test(header)) return false;
+  const clauses = [header.replace(/^.*?macro_rules\s*/, '')];
+  for (let i = first + 1; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (/^\S/.test(line) && !line.startsWith('|')) break;
+    if (line.trim()) clauses.push(line.trim());
+    if (clauses.length > 64) return false;
+  }
+  const patterns = clauses.filter(s => s.startsWith('|'));
+  return patterns.length > 0 && patterns.every(s => /^\|\s*\x60\(tactic\s*\|/.test(s));
 }
 
 function findCodeMatches(
@@ -150,6 +165,8 @@ export function scanLeanCorpus(
 
   const unsafeHits: CodeMatch[] = [];
   const evalHits: CodeMatch[] = [];
+  const sourceInputs: SourceInput[] = [];
+  const hosts = supportedPlatforms(workspace.readmePaths.map(p => snapshot.files[p] ?? '').join('\n'));
   const highRiskMetaprogHits: CodeMatch[] = [];
   const benignNotationHits: CodeMatch[] = [];
 
@@ -294,6 +311,11 @@ export function scanLeanCorpus(
       ),
     );
 
+    if (/\b(?:System\.Platform|Std\.Time|IO\.getEnv)\b/.test(cleaned) && /\b(?:elab|macro)\b/.test(cleaned)) {
+      const uncommented = stripLeanComments(code, { stripStrings: false }).split(/\r?\n/);
+      sourceInputs.push(...scanSourceInputs(cleaned, originalLines, uncommented, path, inNonLib, hosts));
+    }
+
     // Category 2: Metaprogramming & Spec Integrity
     unsafeHits.push(
       ...findCodeMatches(
@@ -323,7 +345,7 @@ export function scanLeanCorpus(
         path,
         LEAN_CODE_PATTERNS.high_risk_metaprog(),
         inNonLib,
-      ),
+      ).filter(h => !onlyTacticRules(cleanedLines, h.line - 1)),
     );
     benignNotationHits.push(
       ...findCodeMatches(
@@ -692,6 +714,7 @@ export function scanLeanCorpus(
     metaprog: {
       unsafeHits,
       evalHits,
+      sourceInputs,
       highRiskMetaprogHits,
       benignNotationHits,
       hasPinnedSpecPair,

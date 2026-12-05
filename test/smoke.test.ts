@@ -31,7 +31,7 @@ describe('M0 bootstrap smoke checks', () => {
     expect(plain).toContain(CITATION_META.paperPdfUrl);
 
     const readme = readFileSync(resolve(process.cwd(), 'README.md'), 'utf8');
-    expect(readme).toContain(bib);
+    expect(readme.replace(/\r\n/g, '\n')).toContain(bib);
 
     const cff = readFileSync(resolve(process.cwd(), 'CITATION.cff'), 'utf8');
     expect(cff).toContain('cff-version: 1.2.0');

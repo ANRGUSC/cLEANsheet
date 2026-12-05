@@ -2,6 +2,7 @@ import {
   buildDynamicCacheKey,
   COMPACT_AUDIT_CEILING_LOC,
   evaluateStaticPreGate,
+  rejectedCheck,
   TOOL_META,
   type DynamicAttestationV2,
   type ScorecardReportV1,
@@ -53,6 +54,11 @@ export function deriveDynamicMonitorStatus(
   staticTier?: string,
 ): DynamicMonitorStatus {
   const checkedTheorems = Number.isFinite(att.checkedTheorems) ? att.checkedTheorems : 0;
+  if (rejectedCheck(att.verificationEvidence)) {
+    return att.verificationEvidence?.sourceReplay.status === 'different_outcomes'
+      ? 'build_failed'
+      : 'axiom_failed';
+  }
   if (att.buildPassed && att.axiomClean && checkedTheorems > 0) {
     return staticTier === 'Gold' ? 'verified_gold' : 'build_passed_static_silver';
   }
@@ -62,7 +68,7 @@ export function deriveDynamicMonitorStatus(
   return 'build_failed';
 }
 
-const LEGACY_PASSING_VERIFIER_VERSIONS: readonly string[] = ['2.0.0'];
+const LEGACY_PASSING_VERIFIER_VERSIONS: readonly string[] = ['2.0.0', '2.1.0'];
 
 export async function lookupSharedVerifyCache(
   kv: WorkerKvStore | undefined,
