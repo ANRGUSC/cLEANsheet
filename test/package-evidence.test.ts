@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeSnapshot, formatReportMarkdown, type RepoSnapshot } from '../src/core';
+import { analyzeSnapshot, extractAllSignals, formatReportMarkdown, resolveScopedWorkspace, type RepoSnapshot } from '../src/core';
 
 const url = 'https://github.com/google-deepmind/formal-papers.git';
 const rev = '73c76b4ba5589d4214cc55baeacc7d3984d29c86';
@@ -315,7 +315,7 @@ describe('package-scoped static evidence', () => {
         'arxiv/2608.06810/Papers/Main.lean',
       ],
       files: {
-        'README.md': 'All formalizations in this repository are AI-assisted with Claude. Scope: covers main results.',
+        'README.md': 'All formalizations in this repository are AI-assisted with Claude. All packages limit their scope to the main results.',
         'arxiv/2608.06810/lean-toolchain': 'leanprover/lean4:v4.36.0',
         'arxiv/2608.06810/lakefile.toml': 'name = "p"\ndefaultTargets = ["Main"]\n[[lean_lib]]\nname = "Main"',
         'arxiv/2608.06810/lake-manifest.json': JSON.stringify({ packages: [] }),
@@ -326,5 +326,42 @@ describe('package-scoped static evidence', () => {
     expect(ids(multiAll)).not.toContain('missing_readme');
     expect(ids(multiAll)).not.toContain('missing_scope_note');
     expect(ids(multiAll)).not.toContain('missing_ai_disclosure');
+  });
+
+  it('attributes only scoped evidence from a shared README and retains original line numbers', () => {
+    const subdir = 'arxiv/2410.02393';
+    const claims = [
+      'Scope: finite groups only. AI-assisted proofs use additional axioms.',
+      '| Theorem 1 | `paper_result` |',
+    ];
+    function scan(lines: string[], siblings = false) {
+      const files = {
+        'README.md': lines.join('\n'),
+        [subdir + '/formalization.yaml']: 'status: {}',
+        [subdir + '/lakefile.toml']: 'name = "toy"',
+        [subdir + '/Proof.lean']: 'theorem paper_result : True := trivial',
+      };
+      const allPaths = Object.keys(files);
+      if (siblings) allPaths.push('arxiv/2407.10682/lakefile.toml');
+      const snapshot: RepoSnapshot = { sourceKind: 'local-zip', owner: 'lab', repo: 'papers',
+        commitSha: 'a'.repeat(40), subdir, files, allPaths };
+      return extractAllSignals(snapshot, resolveScopedWorkspace(snapshot)).provenance;
+    }
+    for (const siblings of [false, true]) {
+      for (const label of ['For arxiv/2410.02393.', 'For arxiv/2410.02393:', '## arxiv/2410.02393', 'For all packages in this repository.']) {
+        const p = scan(['# Index', '', label, ...claims], siblings);
+        expect(p).toMatchObject({ hasReadme: true, hasScopeNote: true, hasAiDisclosureInReadme: true,
+          readmeDisclosesAxioms: true, mapping: { path: 'README.md', line: 5 } });
+      }
+      for (const foreign of ['arxiv/2407.10682', 'arxiv/2410.023930', 'arxiv/2410.02393.extra']) {
+        const p = scan(['All packages use Lean.', '', 'For ' + foreign + ' only:', ...claims], siblings);
+        expect(p).toMatchObject({ hasReadme: true, hasScopeNote: false, hasAiDisclosureInReadme: false,
+          readmeDisclosesAxioms: false, hasCorrespondenceTable: false });
+        expect(p.unresolvedTable).toBeUndefined();
+      }
+      expect(scan(['All packages use Lean. Another paper used AI-assisted proofs.'], siblings).hasAiDisclosureInReadme).toBe(false);
+      const sections = scan(['## arxiv/2410.02393', claims[1]!, '## arxiv/2407.10682', claims[0]!], siblings);
+      expect(sections).toMatchObject({ mapping: { line: 2 }, hasAiDisclosureInReadme: false, readmeDisclosesAxioms: false });
+    }
   });
 });

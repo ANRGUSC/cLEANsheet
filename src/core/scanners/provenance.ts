@@ -57,12 +57,12 @@ function hasSiblingPackageOutsideSubdir(allPaths: string[], subdirPrefix: string
   return false;
 }
 
-function ancestorDocAppliesToSubdir(
+function scopedAncestorText(
   text: string,
   snapshot: RepoSnapshot,
   workspace: ScopedWorkspace,
   hasSibling: boolean,
-): boolean {
+): string {
   const subdir = workspace.subdirPrefix.replace(/\/$/, '');
   const hasPackageManifest = snapshot.allPaths.some(
     (p) => normalizePosixPath(p) === `${workspace.subdirPrefix}formalization.yaml`,
@@ -72,9 +72,7 @@ function ancestorDocAppliesToSubdir(
     !hasSibling &&
     !hasPackageManifest &&
     !MULTI_PAPER_ROOT_DOC_RE.test(text);
-  if (isSinglePaperLayout) return true;
-
-  if (APPLIES_TO_ALL_PACKAGES_RE.test(text)) return true;
+  if (isSinglePaperLayout) return text;
 
   const targets: string[] = [subdir];
   if (snapshot.arxivId?.trim()) targets.push(snapshot.arxivId.trim());
@@ -82,9 +80,32 @@ function ancestorDocAppliesToSubdir(
   if (leaf.length >= 4 && !GENERIC_SUBDIR_LEAVES.has(leaf.toLowerCase())) {
     targets.push(leaf);
   }
-  return targets.some((token) =>
-    new RegExp(`(?<![A-Za-z0-9_.-])${escapeRegExp(token)}(?![A-Za-z0-9_.-])`, 'i').test(text),
+  // A final period is punctuation. A dot followed by another name component
+  // belongs to the identifier (e.g. "paper.extra").
+  const targetNames = targets.map(escapeRegExp).join('|');
+  const target = new RegExp(`(?<![\\w.-])(?:${targetNames})(?![\\w-]|\\.[\\w-])`, 'i');
+  const scopeLabel = new RegExp(
+    `^\\s*For\\s+(?:\x60?(?:${targetNames})\x60?(?:\\s+only)?|${APPLIES_TO_ALL_PACKAGES_RE.source}(?:\\s+in\\s+this\\s+repository)?)[.:]\\s*$`, 'i',
   );
+  const applies = (s: string) => target.test(s) || APPLIES_TO_ALL_PACKAGES_RE.test(s);
+  if (!applies(text)) return '';
+
+  // A scope heading or a standalone "For …:" label owns its following text.
+  // An ordinary sentence about all packages contributes only its own evidence.
+  // Keep the original line positions for the scorecard's source links.
+  let sectionApplies = false;
+  return text.split(/\r?\n/).map(line => {
+    const parts = line.split(/(?<=[.!?;])\s+/);
+    return parts.filter(part => {
+      const explicit = applies(part);
+      if (/^\s*#{1,6}\s/.test(part)) {
+        sectionApplies = explicit;
+      } else if (/^\s*For\s/i.test(part)) {
+        sectionApplies = scopeLabel.test(part);
+      }
+      return explicit || sectionApplies;
+    }).join(' ');
+  }).join('\n');
 }
 
 const SCOPE_NOTE_RE =
@@ -109,25 +130,24 @@ export function scanProvenance(
   const hasSibling = workspace.subdirPrefix
     ? hasSiblingPackageOutsideSubdir(snapshot.allPaths, workspace.subdirPrefix)
     : false;
-  const isApplicableDoc = (docPath: string): boolean => {
+  const scopedText = (docPath: string): string => {
     const text = snapshot.files[docPath] ?? '';
-    if (!text.trim()) return false;
-    if (!workspace.subdirPrefix || docPath.startsWith(workspace.subdirPrefix)) return true;
-    return ancestorDocAppliesToSubdir(text, snapshot, workspace, hasSibling);
+    if (!workspace.subdirPrefix || docPath.startsWith(workspace.subdirPrefix)) return text;
+    return scopedAncestorText(text, snapshot, workspace, hasSibling);
   };
-
-  const applicableReadmePaths = workspace.readmePaths.filter(isApplicableDoc);
-  const companionDocPaths = workspace.companionDocPaths.filter(isApplicableDoc);
-  const readmeTexts = applicableReadmePaths.map((p) => snapshot.files[p] ?? '');
-  const companionDocTexts = companionDocPaths.map((p) => snapshot.files[p] ?? '');
-  const allDocTexts = [...readmeTexts, ...companionDocTexts];
-  const combinedDocs = allDocTexts.join('\n\n');
-  const hasReadme = applicableReadmePaths.length > 0;
+  const docs = new Map<string, string>();
+  for (const path of [...workspace.readmePaths, ...workspace.companionDocPaths]) {
+    const text = scopedText(path);
+    if (text.trim()) docs.set(path, text);
+  }
+  const hasReadme = workspace.readmePaths.some(p => docs.has(p));
+  const companionDocPaths = workspace.companionDocPaths.filter(p => docs.has(p));
+  const combinedDocs = [...docs.values()].join('\n\n');
 
   let mapping: ProvenanceSignals['mapping'];
   let unresolvedTable: ProvenanceSignals['unresolvedTable'];
-  for (const path of [...applicableReadmePaths, ...companionDocPaths]) {
-    const lines = (snapshot.files[path] ?? '').split(/\r?\n/);
+  for (const [path, text] of docs) {
+    const lines = text.split(/\r?\n/);
     for (const [i, line] of lines.entries()) {
       if (/^\s*#/.test(line)) continue;
       const trimmed = line.trim();
