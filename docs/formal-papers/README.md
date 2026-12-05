@@ -14,7 +14,7 @@ Every promotion was Silver to Gold. The remaining three papers reported addition
 
 All 2,509 baseline missing-AI-disclosure warnings disappeared. All 2,509 packages explicitly declared autonomous formalization, including 69 without a model name. All 2,648 missing-build-CI warnings remain visible. Missing CI can coexist with Static Gold. Reviewer inspection found substantive evidence in four of four selected flagged correspondence cases and demonstrable misses in two of four flagged witness cases. The other two witness judgments were inconclusive. These reviewed cases do not establish an overall accuracy rate.
 
-The refreshed CSV uses [auditor revision 132ea88](https://github.com/ANRGUSC/cLEANsheet/commit/132ea8845518a67247248498495fac0f93f88903) on all 2,648 original sample inputs and all three supplemental controls. All 2,651 scans completed. Compared with the earlier PR artifact at `9393376`, 294 sampled packages changed finding IDs and all sampled grades stayed the same. The branch linked a paper item to an owned declaration in 1,904 packages. Another 437 had tables with code or file references that the scanner could not resolve. A further 307 had no detected correspondence table or mapping. It surfaced candidate witnesses in 2,385 packages. These counts measure discoverability. The per-package CSV preserves finding IDs from both runs so readers can inspect added and removed warnings.
+The CSV was generated with [auditor revision 132ea88](https://github.com/ANRGUSC/cLEANsheet/commit/132ea8845518a67247248498495fac0f93f88903). Repeating all 2,648 sample scans and three supplemental scans with the [README attribution fix at 589ef4d](https://github.com/ANRGUSC/cLEANsheet/commit/589ef4daa8a763251314b85f555124019b1eb14f) reproduced the compressed CSV byte for byte. All 2,651 scans completed. Compared with the earlier PR artifact at `9393376`, 294 sampled packages changed finding IDs and all sampled grades stayed the same. The branch linked a paper item to an owned declaration in 1,904 packages. Another 437 had tables with code or file references that the scanner could not resolve. A further 307 had no detected correspondence table or mapping. It surfaced candidate witnesses in 2,385 packages. These counts measure discoverability. The per-package CSV preserves finding IDs from both runs so readers can inspect added and removed warnings.
 
 ## The trust decision
 
@@ -34,7 +34,7 @@ Review changed two rules. First, a checker is evidence of auditability, while a 
 
 **Redaction.** For each paper below, we first scanned the unchanged package. We then deleted exactly its nonstandard entry from `formalization.yaml`'s `status.axioms` list in memory, kept the three standard entries and all Lean files unchanged, and ran the same auditor again. The CSV records the unchanged packages only.
 
-| Paper | Unchanged at 132ea88 | Edited manifest at fadf84d | Edited manifest at 132ea88 | Source reference at 132ea88 |
+| Paper | Original manifest at 589ef4d | Edited manifest at fadf84d | Edited manifest at 589ef4d | Source reference at 589ef4d |
 | --- | --- | --- | --- | --- |
 | 2410.02393 | Silver | Gold | Silver | `Preliminaries.lean:119` (dot notation) |
 | 2305.12803 | Silver | Gold | Silver | `Intro.lean:218` (dot notation) |
@@ -45,8 +45,8 @@ All four edited runs produced an `imported_assumption_reference` at the manually
 
 **Staged README ownership.** We isolated the root README on the real `arxiv/2410.02393` snapshot by blanking the package documentation in memory. We checked README presence, scope, AI disclosure, axiom disclosure and paper-to-declaration mapping directly, so the package's YAML disclosure could not mask a README error. Repeating each variant with another package's paths visible gave the same results as staging the selected paper alone.
 
-- The original period README and a control naming only another paper supplied none of the five signals. A root README headed by `For arxiv/2410.02393:` or `For all packages in this repository.` supplied all five when followed by a scope note, disclosures and a row mapping Theorem 2.1 to `theorem_2_1_a`.
-- Two controlled cases expose limits of this revision. Changing the colon after the selected ID to a period lost all five signals. Starting a mixed README with `All packages use Lean.` and putting the disclosures and table under `For arxiv/2407.10682 only:` incorrectly credited those claims to the selected paper. The ownership test accepts or rejects the entire document. These edits were made only for this experiment. None of the 23 actual period-root READMEs named the selected paper or matched the scanner's all-packages wording on the staged inputs.
+- The original period README and a control naming only another paper supplied none of the five signals. Starting the relevant section with `For arxiv/2410.02393:`, `For arxiv/2410.02393.` or `For all packages in this repository.` supplied all five when the section contained a scope note, disclosures and a row mapping Theorem 2.1 to `theorem_2_1_a`. At `132ea88` the period after the selected paper ID caused all five signals to be missed.
+- In a mixed README, `All packages use Lean.` counted as README presence for the selected paper. The selected paper received no credit for the sibling-specific scope note, disclosures and mapping under `For arxiv/2407.10682 only:`. At `132ea88` the opening sentence caused the selected paper to inherit those sibling claims. These were controlled edits. None of the 23 original period-root READMEs named the selected paper or matched the scanner's all-packages wording.
 
 ## Reproduce a result
 
