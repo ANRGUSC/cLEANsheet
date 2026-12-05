@@ -4,7 +4,7 @@ import { copyToClipboard, downloadTextFile, flashButtonLabel, h } from '../dom';
 
 function priorityLabel(p: RemediationItem['priority']): string {
   if (p === 'P0') return 'P0 · Blocker';
-  if (p === 'P1') return 'P1 · Unlock Gold';
+  if (p === 'P1') return 'P1 · Silver cap';
   return 'P2 · Polish';
 }
 

@@ -223,12 +223,32 @@ export function evaluateRubric(
     });
   }
   for (const ref of evidence?.sourceReferences ?? []) {
+    const reported = Boolean(evidence?.reportedAxioms?.includes(ref.name));
+    const shortName = ref.name.split('.').at(-1)!;
+    const message =
+      ref.matchKind === 'short-name'
+        ? 'Source directly imports the defining module and calls `' + shortName + '` (possible match for reviewed PaperLib megatheorem ' + ref.name +
+          (reported ? ').' : '; absent from the package axiom report).') +
+          ' Review for a possible manifest/source discrepancy; Stage 2 kernel verification is required to confirm transitive use.'
+        : 'Source references the reviewed PaperLib megatheorem ' + ref.name +
+          (reported ? '.' : '; absent from the package axiom report.') +
+          ' Inspect this proof for the affected result. Transitive dependencies require kernel verification.';
     cat1Findings.push({
       ruleId: 'imported_assumption_reference', severity: 'warn', path: ref.path, line: ref.line,
       githubUrl: buildGithubBlobUrl(snapshot, ref.path, ref.line),
-      message: 'Source references the reviewed PaperLib megatheorem ' + ref.name +
-        (evidence?.reportedAxioms?.includes(ref.name) ? '.' : '; absent from the package axiom report.') +
-        ' Inspect this proof for the affected result. Transitive dependencies require kernel verification.',
+      message,
+    });
+  }
+  if (evidence?.unreviewedChecker) {
+    const { packageName, revision, manifestPath } = evidence.unreviewedChecker;
+    const shortRev = revision.length > 12 ? revision.slice(0, 12) : revision;
+    cat1Findings.push({
+      ruleId: 'unreviewed_checker_revision',
+      severity: 'info',
+      path: manifestPath,
+      githubUrl: buildGithubBlobUrl(snapshot, manifestPath),
+      message:
+        `Direct dependency \`${packageName}\` is pinned to unreviewed revision \`${shortRev}\`; shared checker credit is withheld until this revision is reviewed (independent routes such as CI still apply).`,
     });
   }
   if (scale.ownedLeanFiles > 0 && !hasAuditEvidence) {
@@ -728,7 +748,13 @@ export function evaluateRubric(
   // --- Overall Tier & Evidence Computation ---
   const incompleteScan = (snapshot.failedFetches?.length ?? 0) > 0;
   const goldEvidence: string[] = [];
-  if (sharedAudit) goldEvidence.push('Available pinned checker: ' + checkerCommand + ' (permits tagged megatheorems); package axiom report supplied');
+  if (sharedAudit) {
+    goldEvidence.push(
+      'Available pinned checker: ' +
+        (evidence?.checkerCommand ?? checkerCommand) +
+        ' (permits tagged megatheorems); package axiom report supplied',
+    );
+  }
   if (packaging.hasCiBuild) goldEvidence.push('CI: lake build');
   if (packaging.hasCiAuditCheck) goldEvidence.push('CI: kernel/axiom checker');
   if (soundness.hasAuditScript) goldEvidence.push('Script: #print axioms / collectAxioms');

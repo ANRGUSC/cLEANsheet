@@ -4,12 +4,52 @@ import { stripLeanComments } from '../lexer/lean';
 import { dirnamePosix } from '../scope';
 import type { RepoSnapshot, ScopedWorkspace } from '../types';
 
-// The reviewed executable defaults to PaperLib. The downstream invocation below
-// enumerates Papers modules and permits tagged PaperLib megatheorems.
-const upstream = 'https://github.com/google-deepmind/formal-papers';
-const revision = '73c76b4ba5589d4214cc55baeacc7d3984d29c86';
-export const checkerCommand = 'lake exe axioms --root Papers';
+export interface ReviewedCheckerPin {
+  packageName: string;
+  upstream: string;
+  revision: string;
+  allowedInputRevs: readonly string[];
+  command: string;
+  exeName: string;
+  modulePrefix: string;
+  exports: ReadonlyArray<readonly [module: string, name: string]>;
+}
+
+// Reviewed shared-checker pins. Only exact pinned revisions earn shared-checker
+// credit; unreviewed revisions of a known upstream checker are surfaced as an
+// informational note so reviewers see why credit was withheld.
+export const REVIEWED_CHECKERS: readonly ReviewedCheckerPin[] = [
+  {
+    packageName: 'PaperLib',
+    upstream: 'https://github.com/google-deepmind/formal-papers',
+    revision: '73c76b4ba5589d4214cc55baeacc7d3984d29c86',
+    allowedInputRevs: ['v4.36.0'],
+    // The reviewed executable defaults to PaperLib. The downstream invocation below
+    // enumerates Papers modules and permits tagged PaperLib megatheorems.
+    command: 'lake exe axioms --root Papers',
+    exeName: 'axioms',
+    modulePrefix: 'Papers.',
+    exports: [
+      ['PaperLib.NumberTheory.ExponentialEquation.Catalan', 'Nat.mihailescu_catalan'],
+      ['PaperLib.GroupTheory.Coset.ConjugateCoset', 'Subgroup.isSolvable_of_forall_mem_isConj_mul'],
+      ['PaperLib.Combinatorics.InfiniteMatching.AharoniKonig', 'SimpleGraph.IsBipartite.exists_isMatching_isVertexCover'],
+      ['PaperLib.Combinatorics.SymmetricFunction.BoxPartition.SymmetricPlanePartition', 'PaperLib.MultidimYoungDiagram.koutschanKauersZeilberger_qTSPP'],
+    ],
+  },
+];
+
+export const checkerCommand = REVIEWED_CHECKERS[0]!.command;
 const standard = new Set(['propext', 'Classical.choice', 'Quot.sound']);
+
+const NON_PROOF_LINE_RE =
+  /^\s*(?:(?:public|private|scoped|local)\s+)*(?:import|open|namespace|section|end|export|attribute|variable|universe|set_option)\b|^\s*#(?:check|print|eval|reduce|guard_msgs|synth|where)\b/;
+
+export interface PackageSourceReference {
+  name: string;
+  path: string;
+  line: number;
+  matchKind: 'qualified' | 'short-name';
+}
 
 export interface PackageEvidence {
   path: string;
@@ -18,7 +58,13 @@ export interface PackageEvidence {
   reportedSorryCount?: number;
   extraAxioms: string[];
   scopedChecker: boolean;
-  sourceReferences: Array<{ name: string; path: string; line: number }>;
+  checkerCommand?: string;
+  unreviewedChecker?: {
+    packageName: string;
+    revision: string;
+    manifestPath: string;
+  };
+  sourceReferences: PackageSourceReference[];
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -30,7 +76,11 @@ function list(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
-function upstreamUrl(value: unknown): boolean {
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function matchesUpstreamUrl(value: unknown, upstream: string): boolean {
   return value === upstream || value === upstream + '.git';
 }
 
@@ -43,14 +93,51 @@ function matchesGlob(module: string, glob: unknown): boolean {
   return glob === module;
 }
 
-// Inspect qualified calls in proof expressions only, with the defining module
-// explicitly imported. Short names, dot notation and transitive uses need elaboration.
-const reviewedExports = [
-  ['PaperLib.NumberTheory.ExponentialEquation.Catalan', 'Nat.mihailescu_catalan'],
-  ['PaperLib.GroupTheory.Coset.ConjugateCoset', 'Subgroup.isSolvable_of_forall_mem_isConj_mul'],
-  ['PaperLib.Combinatorics.InfiniteMatching.AharoniKonig', 'SimpleGraph.IsBipartite.exists_isMatching_isVertexCover'],
-  ['PaperLib.Combinatorics.SymmetricFunction.BoxPartition.SymmetricPlanePartition', 'PaperLib.MultidimYoungDiagram.koutschanKauersZeilberger_qTSPP'],
-] as const;
+function findExportReference(
+  source: string,
+  module: string,
+  name: string,
+): { line: number; matchKind: 'qualified' | 'short-name' } | undefined {
+  const shortName = name.split('.').at(-1)!;
+  if (!source.includes(module) || !source.includes(shortName)) return undefined;
+  const lines = stripLeanComments(source).split(/\r?\n/);
+  if (!lines.some(l => /^\s*(?:(?:public|private)\s+)?import\s+(\S+)\s*$/.exec(l)?.[1] === module)) {
+    return undefined;
+  }
+
+  const escFull = escapeRegExp(name);
+  const escShort = escapeRegExp(shortName);
+  const localDeclRe = new RegExp(
+    '^\\s*(?:@\\[[^\\]]*\\]\\s*)*(?:(?:public|private|protected|noncomputable|partial|unsafe|meta|scoped|local)\\s+)*(?:theorem|lemma|def|abbrev|axiom|structure|inductive|class|instance)\\s+(?:[\\p{L}_][\\p{L}\\p{N}_\']*\\.)*' +
+      escShort +
+      '(?![\\p{L}\\p{N}_\'])',
+    'u',
+  );
+  const hasLocalDeclWithShortName = lines.some(l => localDeclRe.test(l));
+
+  // Qualified reference to the reviewed megatheorem in a proof/term line.
+  const qualifiedRe = new RegExp('(?<![\\p{L}\\p{N}_\'.])' + escFull + '(?![\\p{L}\\p{N}_\'])', 'u');
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i]!;
+    if (NON_PROOF_LINE_RE.test(l) || localDeclRe.test(l)) continue;
+    if (qualifiedRe.test(l)) {
+      return { line: i + 1, matchKind: 'qualified' };
+    }
+  }
+
+  // Bounded short-name / dot-notation safeguard when the defining module is directly
+  // imported and the file does not declare an unrelated local symbol of the same name.
+  if (hasLocalDeclWithShortName) return undefined;
+  const shortCallRe = new RegExp('(?<![\\p{L}\\p{N}_\'])' + escShort + '(?![\\p{L}\\p{N}_\'])', 'u');
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i]!;
+    if (NON_PROOF_LINE_RE.test(l) || localDeclRe.test(l)) continue;
+    if (shortCallRe.test(l)) {
+      return { line: i + 1, matchKind: 'short-name' };
+    }
+  }
+  return undefined;
+}
 
 export function scanPackageEvidence(snapshot: RepoSnapshot, scope: ScopedWorkspace, theorems: number): PackageEvidence | undefined {
   if (!scope.lakefilePath || scope.inheritedRootBuildConfig) return;
@@ -81,44 +168,85 @@ export function scanPackageEvidence(snapshot: RepoSnapshot, scope: ScopedWorkspa
   if (scope.lakefilePath !== prefix + 'lakefile.toml' || scope.lakeManifestPath !== prefix + 'lake-manifest.json') return result;
   try {
     const lockText = snapshot.files[scope.lakeManifestPath];
-    if (!lockText?.includes(revision)) return result;
+    if (!lockText) return result;
+    const knownPackageNames = new Set(REVIEWED_CHECKERS.map(c => c.packageName));
+    if (![...knownPackageNames].some(name => lockText.includes(name))) return result;
+
     const lock = record(JSON.parse(lockText));
     const lake = parseToml(snapshot.files[scope.lakefilePath] ?? '');
-    const dependencies = list(lock.packages).map(record).filter(d => d.name === 'PaperLib');
-    const dep = dependencies[0];
-    const requirements = list(lake.require).map(record).filter(r => r.name === 'PaperLib');
-    const req = requirements[0];
-    if (dependencies.length !== 1 || requirements.length !== 1 || !dep || !req ||
-        dep.type !== 'git' || dep.rev !== revision || !upstreamUrl(dep.url) || dep.inherited ||
-        dep.subDir || (dep.configFile && dep.configFile !== 'lakefile.toml') ||
-        !upstreamUrl(req.git) || req.path || req.subDir || ![revision, 'v4.36.0'].includes(String(req.rev)) ||
-        (req.rev !== revision && req.rev !== dep.inputRev)) return result;
+    const lockPackages = list(lock.packages).map(record);
+    const lakeRequires = list(lake.require).map(record);
+
+    let matchedPin: ReviewedCheckerPin | undefined;
+    let unreviewedCandidate: PackageEvidence['unreviewedChecker'];
+
+    for (const pin of REVIEWED_CHECKERS) {
+      const dependencies = lockPackages.filter(d => d.name === pin.packageName);
+      const requirements = lakeRequires.filter(r => r.name === pin.packageName);
+      const dep = dependencies[0];
+      const req = requirements[0];
+      if (dependencies.length !== 1 || requirements.length !== 1 || !dep || !req) continue;
+      if (
+        dep.type !== 'git' ||
+        !matchesUpstreamUrl(dep.url, pin.upstream) ||
+        dep.inherited ||
+        dep.subDir ||
+        (dep.configFile && dep.configFile !== 'lakefile.toml') ||
+        !matchesUpstreamUrl(req.git, pin.upstream) ||
+        req.path ||
+        req.subDir
+      ) {
+        continue;
+      }
+      const allowedRevs = [pin.revision, ...pin.allowedInputRevs];
+      const revExact =
+        dep.rev === pin.revision &&
+        allowedRevs.includes(String(req.rev)) &&
+        (req.rev === pin.revision || req.rev === dep.inputRev);
+      if (revExact) {
+        matchedPin = pin;
+        break;
+      }
+      if (!unreviewedCandidate && typeof dep.rev === 'string' && dep.rev.trim().length > 0) {
+        unreviewedCandidate = {
+          packageName: pin.packageName,
+          revision: dep.rev.trim(),
+          manifestPath: scope.lakeManifestPath,
+        };
+      }
+    }
+
+    if (!matchedPin) {
+      if (unreviewedCandidate) result.unreviewedChecker = unreviewedCandidate;
+      return result;
+    }
 
     for (const file of scope.ownedLeanPaths) {
       const source = snapshot.files[file] ?? '';
-      for (const [module, name] of reviewedExports) {
-        if (!source.includes(module) || !source.includes(name)) continue;
-        const lines = stripLeanComments(source).split(/\r?\n/);
-        if (!lines.some(l => /^\s*(?:(?:public|private)\s+)?import\s+(\S+)\s*$/.exec(l)?.[1] === module)) continue;
-        // A source match can establish an inconsistency worth reviewing, not a kernel result.
-        const call = new RegExp('(?:^\\s*(?:exact|apply)|:=)\\s+' + name.replaceAll('.', '\\.') + '(?=\\s|$)');
-        const line = lines.findIndex(l => call.test(l));
-        if (line >= 0) result.sourceReferences.push({ name, path: file, line: line + 1 });
+      for (const [module, name] of matchedPin.exports) {
+        const ref = findExportReference(source, module, name);
+        if (ref) {
+          result.sourceReferences.push({ name, path: file, line: ref.line, matchKind: ref.matchKind });
+        }
       }
     }
+
     const targets = list(lake.defaultTargets);
     const libs = list(lake.lean_lib).map(record);
     const defaults = libs.filter(l => targets.includes(l.name));
     if (targets.length !== 1 || defaults.length !== 1 || lake.srcDir ||
         snapshot.allPaths.includes(prefix + 'lakefile.lean') ||
-        list(lake.lean_exe).some(e => record(e).name === 'axioms')) return result;
+        list(lake.lean_exe).some(e => record(e).name === matchedPin.exeName)) return result;
     const lib = defaults[0]!;
     if (lib.srcDir || list(lib.roots).length || !Array.isArray(lib.globs)) return result;
     const globs = lib.globs;
     result.scopedChecker = theorems > 0 && !snapshot.failedFetches?.length && scope.ownedLeanPaths.every(file => {
       const mod = file.slice(prefix.length, -5).replaceAll('/', '.');
-      return Boolean(snapshot.files[file]?.trim()) && mod.startsWith('Papers.') && globs.some(g => matchesGlob(mod, g));
+      return Boolean(snapshot.files[file]?.trim()) && mod.startsWith(matchedPin.modulePrefix) && globs.some(g => matchesGlob(mod, g));
     });
+    if (result.scopedChecker) {
+      result.checkerCommand = matchedPin.command;
+    }
   } catch { /* Unrecognized Lake configurations cannot establish checker coverage. */ }
   return result;
 }

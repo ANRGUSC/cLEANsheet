@@ -1,4 +1,5 @@
 import { scanLatexSource } from '../lexer/latex';
+import { basenamePosix, classifyExcludedPath, dirnamePosix, normalizePosixPath } from '../scope';
 import type { LatexSignals, ProvenanceSignals, RepoSnapshot, ScopedWorkspace } from '../types';
 
 import type { DeclarationIndex } from './declaration-index';
@@ -7,6 +8,84 @@ const PAPER_ITEM = /\b(?:theorem|lemma|proposition|corollary|definition|algorith
 const PAPER_LABEL_RE = /\b(?:thm|lem|prop|cor|eq|def):[\w.-]+/gi;
 const CORRESPONDENCE_LABEL_HINT_RE =
   /\b(?:theorem|lemma|proposition|corollary|definition|algorithm|equation|section|claim|result|thm|lem|prop|cor|eq|def)\b/i;
+
+const SINGLE_PAPER_CODE_SUBDIR_RE =
+  /^(?:lean|lean4|lean[-_]proofs|formalization|formalizations|proofs?|formal|verification|src|code)(?:\/[^/]+)?$/i;
+const GENERIC_SUBDIR_LEAVES = new Set([
+  'lean',
+  'lean4',
+  'lean-proofs',
+  'lean_proofs',
+  'formalization',
+  'formalizations',
+  'proof',
+  'proofs',
+  'formal',
+  'verification',
+  'src',
+  'code',
+  'main',
+]);
+const MULTI_PAPER_ROOT_DOC_RE =
+  /\b(?:formal-papers|monorepo|collection\s+of\s+(?:formalized\s+)?papers|multiple\s+papers|papers\s+in\s+this\s+repository)\b/i;
+const APPLIES_TO_ALL_PACKAGES_RE =
+  /\b(?:all|every|each)\s+(?:the\s+)?(?:packages?|papers?|formalizations?|subdirectories|artifacts?)\b/i;
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function hasSiblingPackageOutsideSubdir(allPaths: string[], subdirPrefix: string): boolean {
+  const subdir = subdirPrefix.replace(/\/$/, '');
+  const isSinglePaperCodeDir = SINGLE_PAPER_CODE_SUBDIR_RE.test(subdir);
+  const topSegment = subdir.split('/')[0] ?? '';
+
+  for (const raw of allPaths) {
+    const p = normalizePosixPath(raw);
+    if (classifyExcludedPath(p) || p.startsWith(subdirPrefix)) continue;
+    const base = basenamePosix(p).toLowerCase();
+    const isPkgMarker =
+      base === 'lakefile.toml' || base === 'lakefile.lean' || base === 'formalization.yaml';
+    if (!isPkgMarker && !p.endsWith('.lean')) continue;
+    const dir = dirnamePosix(p);
+    if (!dir || subdirPrefix.startsWith(`${dir}/`)) continue;
+    if (!isPkgMarker && isSinglePaperCodeDir && (dir === topSegment || dir.startsWith(`${topSegment}/`))) {
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
+function ancestorDocAppliesToSubdir(
+  text: string,
+  snapshot: RepoSnapshot,
+  workspace: ScopedWorkspace,
+  hasSibling: boolean,
+): boolean {
+  const subdir = workspace.subdirPrefix.replace(/\/$/, '');
+  const hasPackageManifest = snapshot.allPaths.some(
+    (p) => normalizePosixPath(p) === `${workspace.subdirPrefix}formalization.yaml`,
+  );
+  const isSinglePaperLayout =
+    SINGLE_PAPER_CODE_SUBDIR_RE.test(subdir) &&
+    !hasSibling &&
+    !hasPackageManifest &&
+    !MULTI_PAPER_ROOT_DOC_RE.test(text);
+  if (isSinglePaperLayout) return true;
+
+  if (APPLIES_TO_ALL_PACKAGES_RE.test(text)) return true;
+
+  const targets: string[] = [subdir];
+  if (snapshot.arxivId?.trim()) targets.push(snapshot.arxivId.trim());
+  const leaf = basenamePosix(subdir);
+  if (leaf.length >= 4 && !GENERIC_SUBDIR_LEAVES.has(leaf.toLowerCase())) {
+    targets.push(leaf);
+  }
+  return targets.some((token) =>
+    new RegExp(`(?<![A-Za-z0-9_.-])${escapeRegExp(token)}(?![A-Za-z0-9_.-])`, 'i').test(text),
+  );
+}
 
 const SCOPE_NOTE_RE =
   /\b(?:scope|limitations?|caveats?|assumptions?|not\s+formalized|unformalized|partially\s+formalized|remaining\s+gaps?|trust\s+boundar(?:y|ies)|manuscript\s+findings?|known\s+(?:issues?|gaps?|differences?)|pending\s+(?:co-?author\s+)?review)\b/i;
@@ -27,22 +106,27 @@ export function scanProvenance(
   workspace: ScopedWorkspace,
   declarations: DeclarationIndex,
 ): ProvenanceSignals {
-  const readmeTexts = workspace.readmePaths
-    .map((p) => snapshot.files[p] ?? '')
-    .filter((t) => t.trim().length > 0);
-  const companionDocPaths = workspace.companionDocPaths.filter(
-    (p) => (snapshot.files[p] ?? '').trim().length > 0,
-  );
+  const hasSibling = workspace.subdirPrefix
+    ? hasSiblingPackageOutsideSubdir(snapshot.allPaths, workspace.subdirPrefix)
+    : false;
+  const isApplicableDoc = (docPath: string): boolean => {
+    const text = snapshot.files[docPath] ?? '';
+    if (!text.trim()) return false;
+    if (!workspace.subdirPrefix || docPath.startsWith(workspace.subdirPrefix)) return true;
+    return ancestorDocAppliesToSubdir(text, snapshot, workspace, hasSibling);
+  };
+
+  const applicableReadmePaths = workspace.readmePaths.filter(isApplicableDoc);
+  const companionDocPaths = workspace.companionDocPaths.filter(isApplicableDoc);
+  const readmeTexts = applicableReadmePaths.map((p) => snapshot.files[p] ?? '');
   const companionDocTexts = companionDocPaths.map((p) => snapshot.files[p] ?? '');
   const allDocTexts = [...readmeTexts, ...companionDocTexts];
   const combinedDocs = allDocTexts.join('\n\n');
-  const hasReadme = readmeTexts.length > 0;
+  const hasReadme = applicableReadmePaths.length > 0;
 
   let mapping: ProvenanceSignals['mapping'];
   let unresolvedTable: ProvenanceSignals['unresolvedTable'];
-  for (const path of [...workspace.readmePaths, ...companionDocPaths]) {
-    // A monorepo README can describe a sibling paper.
-    if (workspace.subdirPrefix && !path.startsWith(workspace.subdirPrefix)) continue;
+  for (const path of [...applicableReadmePaths, ...companionDocPaths]) {
     const lines = (snapshot.files[path] ?? '').split(/\r?\n/);
     for (const [i, line] of lines.entries()) {
       if (/^\s*#/.test(line)) continue;

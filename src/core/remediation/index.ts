@@ -345,6 +345,11 @@ const RULE_FIX_GUIDANCE: Record<string, RuleFixGuidance> = {
     why: 'Documentation maps a numbered paper item to an owned Lean declaration; static analysis verifies the declaration exists but cannot verify semantic equivalence with the paper prose.',
     guidance: 'Compare the linked Lean statement against the numbered paper claim to confirm hypotheses and conclusions match.',
   },
+  unreviewed_checker_revision: {
+    title: 'Shared axiom checker dependency uses an unreviewed revision (informational)',
+    why: 'cLEANsheet only grants shared-checker Gold credit for explicitly reviewed upstream revisions; newer or modified pins must be reviewed before crediting their checker policy.',
+    guidance: 'No action required if another Gold route (such as CI or a local `#print axioms` script) is present; otherwise use a reviewed checker revision or add an independent audit route.',
+  },
 };
 
 const REMEDIATION_ID_BY_RULE: Record<string, string> = Object.fromEntries(
@@ -547,14 +552,22 @@ export function buildRemediationPlan(
     });
   }
 
-  if (hasRule(categories, 'missing_axiom_audit')) {
+  const hasMissingAudit = hasRule(categories, 'missing_axiom_audit');
+  const hasMissingCi = hasRule(categories, 'missing_ci_build');
+  const eitherGoldRouteNote =
+    !hasGoldEvidence && hasMissingAudit && hasMissingCi
+      ? ' Either route can supply the missing Gold evidence.'
+      : '';
+
+  if (hasMissingAudit) {
     items.push({
       id: 'add-axiom-audit',
       priority: goldRoutePriority,
       categoryId: 1,
       title: 'Add an `Audit.lean` transitive axiom verification script',
       summary:
-        'Verify that every main theorem depends only on standard Lean axioms (`propext`, `Classical.choice`, `Quot.sound`).',
+        'Verify that every main theorem depends only on standard Lean axioms (`propext`, `Classical.choice`, `Quot.sound`).' +
+        eitherGoldRouteNote,
       template: {
         filename: 'Audit.lean',
         language: 'lean',
@@ -568,14 +581,15 @@ export function buildRemediationPlan(
     });
   }
 
-  if (hasRule(categories, 'missing_ci_build')) {
+  if (hasMissingCi) {
     items.push({
       id: 'add-github-ci',
       priority: goldRoutePriority,
       categoryId: 3,
       title: 'Add automated GitHub Actions CI running `lake build`',
       summary:
-        'Run `lake build` (and your axiom audit) automatically on every push so reviewers can inspect reproducible build history.',
+        'Run `lake build` (and your axiom audit) automatically on every push so reviewers can inspect reproducible build history.' +
+        eitherGoldRouteNote,
       template: {
         filename: '.github/workflows/lean-ci.yml',
         language: 'yaml',

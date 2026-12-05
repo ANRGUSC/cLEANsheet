@@ -162,4 +162,169 @@ describe('package-scoped static evidence', () => {
     expect(bronze.summary.decisionReasons?.join(' ')).toContain('unresolved sorry');
     expect(bronze.summary.decisionReasons?.join(' ')).not.toContain('sorry in library');
   });
+
+  it('clarifies alternative Gold routes when both CI and axiom audit are missing', () => {
+    const noGold = audit({ 'formalization.yaml': '' });
+    const ciItem = noGold.remediation.find(r => r.id === 'add-github-ci');
+    const auditItem = noGold.remediation.find(r => r.id === 'add-axiom-audit');
+    expect(ciItem?.summary).toContain('Either route can supply the missing Gold evidence.');
+    expect(auditItem?.summary).toContain('Either route can supply the missing Gold evidence.');
+
+    const withShared = audit();
+    expect(withShared.remediation.find(r => r.id === 'add-github-ci')?.summary).not.toContain(
+      'Either route can supply the missing Gold evidence.',
+    );
+  });
+
+  it('flags unreviewed checker revisions without blocking independent Gold routes', () => {
+    const newerRev = 'e'.repeat(40);
+    const unreviewedLock = lock.replace(rev, newerRev);
+    const withheld = audit({ 'lake-manifest.json': unreviewedLock });
+    expect(withheld.summary.tier).toBe('Silver');
+    expect(withheld.summary.goldEvidence).toEqual([]);
+    const note = withheld.categories[0]!.findings.find(f => f.ruleId === 'unreviewed_checker_revision');
+    expect(note?.severity).toBe('info');
+    expect(note?.message).toContain('PaperLib');
+    expect(note?.message).toContain(newerRev.slice(0, 12));
+
+    const viaCi = audit({
+      'lake-manifest.json': unreviewedLock,
+      '.github/workflows/ci.yml': 'steps:\n  - run: lake build',
+    });
+    expect(viaCi.summary.tier).toBe('Gold');
+    expect(ids(viaCi)).toContain('unreviewed_checker_revision');
+  });
+
+  it('catches dot-notation and short-name megatheorem calls under direct import while keeping negative controls Gold', () => {
+    const cases: Array<[string, string, string]> = [
+      [
+        'PaperLib.GroupTheory.Coset.ConjugateCoset',
+        'theorem sample (h : True) : True := by\n  exact h.isSolvable_of_forall_mem_isConj_mul',
+        'Subgroup.isSolvable_of_forall_mem_isConj_mul',
+      ],
+      [
+        'PaperLib.Combinatorics.InfiniteMatching.AharoniKonig',
+        'theorem sample (hG : True) : True := by\n  obtain _ := hG.exists_isMatching_isVertexCover\n  trivial',
+        'SimpleGraph.IsBipartite.exists_isMatching_isVertexCover',
+      ],
+      [
+        'PaperLib.Combinatorics.SymmetricFunction.BoxPartition.SymmetricPlanePartition',
+        'open PaperLib.MultidimYoungDiagram\ntheorem sample : True := by\n  simpa using koutschanKauersZeilberger_qTSPP',
+        'PaperLib.MultidimYoungDiagram.koutschanKauersZeilberger_qTSPP',
+      ],
+    ];
+    for (const [mod, body, expected] of cases) {
+      const report = audit({ 'Papers/Toy/Main.lean': `import ${mod}\n${body}` });
+      expect(report.summary.tier).toBe('Silver');
+      const ref = report.categories[0]!.findings.find(f => f.ruleId === 'imported_assumption_reference');
+      expect(ref?.message).toContain(expected);
+      expect(ref?.message).toContain('manifest/source discrepancy');
+    }
+
+    // Negative controls: import alone, comments/strings/#check, local same-name decl, or no direct import
+    const mod = 'PaperLib.Combinatorics.SymmetricFunction.BoxPartition.SymmetricPlanePartition';
+    const negativeSamples = [
+      `import ${mod}\ntheorem sample : True := trivial`,
+      `import ${mod}\n-- koutschanKauersZeilberger_qTSPP\n#check koutschanKauersZeilberger_qTSPP\ntheorem sample : True := trivial`,
+      `import ${mod}\ntheorem koutschanKauersZeilberger_qTSPP : True := trivial\ntheorem sample : True := koutschanKauersZeilberger_qTSPP`,
+      'theorem sample : True := by\n  exact koutschanKauersZeilberger_qTSPP',
+    ];
+    for (const src of negativeSamples) {
+      const report = audit({ 'Papers/Toy/Main.lean': src });
+      expect(report.summary.tier).toBe('Gold');
+      expect(ids(report)).not.toContain('imported_assumption_reference');
+    }
+  });
+
+  it('applies one root-README ownership rule across correspondence, scope, and AI disclosure under --subdir', () => {
+    const baseRootReadme = [
+      '# Paper',
+      '| Paper Claim | Lean |',
+      '| --- | --- |',
+      '| Theorem 1 | `main_thm` |',
+      'Scope: finite cases only. Developed with Claude assistance.',
+    ].join('\n');
+
+    // Single-paper repo with Lean code in `lean/` -> root README applies uniformly
+    const singlePaper = analyzeSnapshot({
+      sourceKind: 'local-zip',
+      owner: 'lab',
+      repo: 'single-paper',
+      commitSha: 'a'.repeat(40),
+      subdir: 'lean',
+      allPaths: [
+        'README.md',
+        'lean/lean-toolchain',
+        'lean/lakefile.toml',
+        'lean/lake-manifest.json',
+        'lean/Main.lean',
+      ],
+      files: {
+        'README.md': baseRootReadme,
+        'lean/lean-toolchain': 'leanprover/lean4:v4.36.0',
+        'lean/lakefile.toml': 'name = "p"\ndefaultTargets = ["Main"]\n[[lean_lib]]\nname = "Main"',
+        'lean/lake-manifest.json': JSON.stringify({ packages: [] }),
+        'lean/Main.lean': 'theorem main_thm : True := trivial',
+      },
+    });
+    expect(ids(singlePaper)).toContain('paper_declaration_reference');
+    expect(ids(singlePaper)).not.toContain('missing_scope_note');
+    expect(ids(singlePaper)).not.toContain('missing_ai_disclosure');
+
+    // Staged multi-paper snapshot (no siblings visible) -> unrelated root README does not leak
+    const stagedMulti = analyzeSnapshot({
+      sourceKind: 'local-zip',
+      owner: 'google-deepmind',
+      repo: 'formal-papers-2026',
+      commitSha: 'a'.repeat(40),
+      subdir: 'arxiv/2608.06810',
+      allPaths: [
+        'README.md',
+        'arxiv/2608.06810/lean-toolchain',
+        'arxiv/2608.06810/lakefile.toml',
+        'arxiv/2608.06810/lake-manifest.json',
+        'arxiv/2608.06810/formalization.yaml',
+        'arxiv/2608.06810/Papers/Main.lean',
+      ],
+      files: {
+        'README.md': baseRootReadme,
+        'arxiv/2608.06810/lean-toolchain': 'leanprover/lean4:v4.36.0',
+        'arxiv/2608.06810/lakefile.toml': 'name = "p"\ndefaultTargets = ["Main"]\n[[lean_lib]]\nname = "Main"',
+        'arxiv/2608.06810/lake-manifest.json': JSON.stringify({ packages: [] }),
+        'arxiv/2608.06810/formalization.yaml': 'status:\n  axioms: [propext]',
+        'arxiv/2608.06810/Papers/Main.lean': 'theorem main_thm : True := trivial',
+      },
+    });
+    expect(ids(stagedMulti)).toContain('missing_readme');
+    expect(ids(stagedMulti)).toContain('missing_ai_disclosure');
+    expect(ids(stagedMulti)).not.toContain('paper_declaration_reference');
+
+    // Multi-paper root README explicitly applying to all packages or the selected paper DOES apply
+    const multiAll = analyzeSnapshot({
+      sourceKind: 'local-zip',
+      owner: 'google-deepmind',
+      repo: 'formal-papers-2026',
+      commitSha: 'a'.repeat(40),
+      subdir: 'arxiv/2608.06810',
+      allPaths: [
+        'README.md',
+        'arxiv/2608.06810/lean-toolchain',
+        'arxiv/2608.06810/lakefile.toml',
+        'arxiv/2608.06810/lake-manifest.json',
+        'arxiv/2608.06810/formalization.yaml',
+        'arxiv/2608.06810/Papers/Main.lean',
+      ],
+      files: {
+        'README.md': 'All formalizations in this repository are AI-assisted with Claude. Scope: covers main results.',
+        'arxiv/2608.06810/lean-toolchain': 'leanprover/lean4:v4.36.0',
+        'arxiv/2608.06810/lakefile.toml': 'name = "p"\ndefaultTargets = ["Main"]\n[[lean_lib]]\nname = "Main"',
+        'arxiv/2608.06810/lake-manifest.json': JSON.stringify({ packages: [] }),
+        'arxiv/2608.06810/formalization.yaml': 'status:\n  axioms: [propext]',
+        'arxiv/2608.06810/Papers/Main.lean': 'theorem main_thm : True := trivial',
+      },
+    });
+    expect(ids(multiAll)).not.toContain('missing_readme');
+    expect(ids(multiAll)).not.toContain('missing_scope_note');
+    expect(ids(multiAll)).not.toContain('missing_ai_disclosure');
+  });
 });
