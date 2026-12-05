@@ -1,4 +1,5 @@
 import { isCryptographicallyVerifiedAttestation } from '../dynamic';
+import { checkerCommand } from '../scanners/package-evidence';
 import { TOTALIZATION_HAZARD_META } from '../lexer/lean';
 import { GRADING_CATEGORIES } from '../metadata';
 import type {
@@ -46,6 +47,19 @@ function matchToFinding(
   };
 }
 
+const BLOCKER_REASON_LABELS: Record<string, string> = {
+  empty_lean_artifact: 'no owned .lean files',
+  sorry_in_library: 'unresolved sorry',
+  sorry_ax_in_library: 'direct sorryAx',
+  admit_in_library: 'tactic admit',
+  native_decide_in_library: 'native_decide / compiler bypass',
+  custom_axiom_undisclosed: 'undisclosed custom axiom',
+  unsafe_in_proof_module: 'unsafe / compiler override',
+  missing_lean_toolchain: 'missing lean-toolchain',
+  missing_lakefile: 'missing lakefile',
+  escaping_relative_dep: 'escaping relative dependency',
+};
+
 function deriveStatus(findings: Finding[]): GradeStatus {
   if (findings.some((f) => f.severity === 'fail')) return 'Fail';
   if (findings.some((f) => f.severity === 'warn')) return 'Warn';
@@ -58,6 +72,7 @@ export interface RubricEvaluationResult {
   verificationScope: 'static' | 'dynamic-verified';
   badgeLabel: string;
   goldEvidence: string[];
+  decisionReasons: string[];
   incompleteScan: boolean;
 }
 
@@ -190,7 +205,53 @@ export function evaluateRubric(
     });
   }
 
-  if (scale.ownedLeanFiles > 0 && !soundness.hasAuditScript && !packaging.hasCiAuditCheck) {
+  const evidence = signals.packageEvidence;
+  const sharedAudit = Boolean(evidence?.scopedChecker && evidence.reportedAxioms);
+  const hasAuditEvidence = soundness.hasAuditScript || packaging.hasCiAuditCheck || sharedAudit;
+  if (evidence?.reportedSorryCount) {
+    cat1Findings.push({
+      ruleId: 'author_reported_sorry', severity: 'warn', path: evidence.path,
+      githubUrl: buildGithubBlobUrl(snapshot, evidence.path),
+      message: 'Authors report ' + evidence.reportedSorryCount + ' unresolved proof placeholder(s). Review the package at this revision.',
+    });
+  }
+  if (evidence?.reportedAxioms) {
+    cat1Findings.push({
+      ruleId: 'author_reported_axioms', severity: evidence.extraAxioms.length ? 'warn' : 'info',
+      path: evidence.path, githubUrl: buildGithubBlobUrl(snapshot, evidence.path),
+      message: 'Authors report package axioms: ' + (evidence.reportedAxioms.join(', ') || '(none)') + '. Stage 1 did not verify transitive use.',
+    });
+  }
+  for (const ref of evidence?.sourceReferences ?? []) {
+    const reported = Boolean(evidence?.reportedAxioms?.includes(ref.name));
+    const shortName = ref.name.split('.').at(-1)!;
+    const message =
+      ref.matchKind === 'short-name'
+        ? 'Source directly imports the defining module and calls `' + shortName + '` (possible match for reviewed PaperLib megatheorem ' + ref.name +
+          (reported ? ').' : '; absent from the package axiom report).') +
+          ' Review for a possible manifest/source discrepancy; Stage 2 kernel verification is required to confirm transitive use.'
+        : 'Source references the reviewed PaperLib megatheorem ' + ref.name +
+          (reported ? '.' : '; absent from the package axiom report.') +
+          ' Inspect this proof for the affected result. Transitive dependencies require kernel verification.';
+    cat1Findings.push({
+      ruleId: 'imported_assumption_reference', severity: 'warn', path: ref.path, line: ref.line,
+      githubUrl: buildGithubBlobUrl(snapshot, ref.path, ref.line),
+      message,
+    });
+  }
+  if (evidence?.unreviewedChecker) {
+    const { packageName, revision, manifestPath } = evidence.unreviewedChecker;
+    const shortRev = revision.length > 12 ? revision.slice(0, 12) : revision;
+    cat1Findings.push({
+      ruleId: 'unreviewed_checker_revision',
+      severity: 'info',
+      path: manifestPath,
+      githubUrl: buildGithubBlobUrl(snapshot, manifestPath),
+      message:
+        `Direct dependency \`${packageName}\` is pinned to unreviewed revision \`${shortRev}\`; shared checker credit is withheld until this revision is reviewed (independent routes such as CI still apply).`,
+    });
+  }
+  if (scale.ownedLeanFiles > 0 && !hasAuditEvidence) {
     cat1Findings.push({
       ruleId: 'missing_axiom_audit',
       severity: 'warn',
@@ -213,7 +274,8 @@ export function evaluateRubric(
       customAxiomCount: soundness.customAxiomHits.length,
       nativeDecideCount: soundness.nativeDecideHits.length,
       printAxiomsCount: soundness.printAxiomsHits.length,
-      hasAuditEvidence: soundness.hasAuditScript || packaging.hasCiAuditCheck,
+      hasAuditEvidence,
+      scopedCheckerAvailable: Boolean(evidence?.scopedChecker),
     },
     findings: cat1Findings,
   };
@@ -458,7 +520,17 @@ export function evaluateRubric(
       ruleId: 'missing_non_vacuity_witness',
       severity: 'warn',
       message:
-        'No explicit non-vacuity witness (`example ... ∃`) detected — add a concrete example showing your theorem hypotheses can be satisfied simultaneously so results are not vacuously true (Paper: Mode #4).',
+        'The static check could not establish that a concrete example satisfies the main theorem hypotheses together (Paper: Mode #4).',
+    });
+  }
+  if (semantics.witnessCandidate || semantics.nonVacuityWitnessCount > 0) {
+    const candidate = semantics.witnessCandidate;
+    cat4Findings.push({
+      ruleId: 'witness_candidate', severity: 'info',
+      path: candidate?.path, line: candidate?.line,
+      githubUrl: candidate && buildGithubBlobUrl(snapshot, candidate.path, candidate.line),
+      message: (candidate ? 'Candidate witness declaration: ' + candidate.name : 'An existential or witness-shaped statement matched') +
+        '. Check whether its conclusion supplies the hypotheses of the claimed result together.',
     });
   }
   if (semantics.authoringParadigm === 'P1') {
@@ -589,12 +661,27 @@ export function evaluateRubric(
     });
   }
   if (provenance.hasReadme || provenance.companionDocPaths.length > 0) {
-    if (!provenance.hasCorrespondenceTable) {
+    if (provenance.unresolvedTable) {
+      const { path, line } = provenance.unresolvedTable;
+      cat6Findings.push({
+        ruleId: 'unresolved_correspondence_table', severity: 'warn', path, line,
+        githubUrl: buildGithubBlobUrl(snapshot, path, line),
+        message: 'A table contains code or file references. Review its connection to a specific paper item and owned declaration.',
+      });
+    } else if (!provenance.hasCorrespondenceTable) {
       cat6Findings.push({
         ruleId: 'missing_correspondence_table',
         severity: 'warn',
         message:
-          'No table mapping paper theorems to Lean declaration names detected in `README` or companion docs (`SCOPE.md`, `THEOREMS.md`, etc.) — adding one helps reviewers verify that all claimed paper results were actually formalized (Paper: Mode #2).',
+          'No unambiguous numbered paper item and named owned declaration matched on one documentation line. Review prose mappings and other formats manually.',
+      });
+    }
+    if (provenance.mapping) {
+      const { path, line, item, declaration } = provenance.mapping;
+      cat6Findings.push({
+        ruleId: 'paper_declaration_reference', severity: 'info', path, line,
+        githubUrl: buildGithubBlobUrl(snapshot, path, line),
+        message: item + ' is listed with ' + declaration.name + ' (' + declaration.path + ':' + declaration.line + '). Review the statements to assess correspondence.',
       });
     }
     if (!provenance.hasScopeNote) {
@@ -616,7 +703,7 @@ export function evaluateRubric(
   }
 
   const hasAiDisclosure =
-    provenance.hasAiDisclosureInReadme ||
+    Boolean(evidence?.authoringMethod) || provenance.hasAiDisclosureInReadme ||
     Boolean(provenance.latex && provenance.latex.agent_tools.length > 0);
   if (!hasAiDisclosure) {
     cat6Findings.push({
@@ -650,6 +737,7 @@ export function evaluateRubric(
       hasScopeNote: provenance.hasScopeNote,
       hasLicense: provenance.hasLicense,
       hasAiDisclosure,
+      reportedAuthoringMethod: evidence?.authoringMethod ?? null,
       latexTheoremEnvs: provenance.latex?.theorem_envs ?? null,
     },
     findings: cat6Findings,
@@ -660,6 +748,13 @@ export function evaluateRubric(
   // --- Overall Tier & Evidence Computation ---
   const incompleteScan = (snapshot.failedFetches?.length ?? 0) > 0;
   const goldEvidence: string[] = [];
+  if (sharedAudit) {
+    goldEvidence.push(
+      'Available pinned checker: ' +
+        (evidence?.checkerCommand ?? checkerCommand) +
+        ' (permits tagged megatheorems); package axiom report supplied',
+    );
+  }
   if (packaging.hasCiBuild) goldEvidence.push('CI: lake build');
   if (packaging.hasCiAuditCheck) goldEvidence.push('CI: kernel/axiom checker');
   if (soundness.hasAuditScript) goldEvidence.push('Script: #print axioms / collectAxioms');
@@ -688,20 +783,30 @@ export function evaluateRubric(
         packaging.lakeManifestValidJson &&
         !packaging.lakeManifestHasUnpinnedRev));
 
-  let tier: HygieneTier;
+  const decisionReasons: string[] = [];
   if (anyFail) {
-    tier = 'Bronze';
-  } else if (
-    !incompleteScan &&
-    !anySoundnessBypassAnywhere &&
-    cat2Clean &&
-    buildPinningComplete &&
-    goldEvidence.length > 0
-  ) {
-    tier = 'Gold';
+    for (const category of categories.filter(c => c.status === 'Fail')) {
+      const blockers = [
+        ...new Set(
+          category.findings
+            .filter(f => f.severity === 'fail')
+            .map(f => BLOCKER_REASON_LABELS[f.ruleId] ?? f.ruleId.replaceAll('_', ' ')),
+        ),
+      ];
+      decisionReasons.push(category.title + ' blocking issues: ' + blockers.join(', '));
+    }
   } else {
-    tier = 'Silver';
+    if (evidence?.reportedSorryCount) decisionReasons.push('Package reports unresolved proof placeholders');
+    if (incompleteScan) decisionReasons.push('Incomplete scan');
+    if (anySoundnessBypassAnywhere) decisionReasons.push('Soundness bypass or custom axiom in owned source');
+    const assumptions = new Set([...(evidence?.extraAxioms ?? []), ...(evidence?.sourceReferences.map(r => r.name) ?? [])]);
+    if (assumptions.size) decisionReasons.push('Additional package assumptions reported or referenced: ' + [...assumptions].join(', '));
+    if (!cat2Clean) decisionReasons.push('Metaprogramming or specification integrity finding');
+    if (!buildPinningComplete) decisionReasons.push('Incomplete build or dependency pinning');
+    if (!goldEvidence.length) decisionReasons.push('No qualifying Gold evidence route detected (one route suffices)');
   }
+  const tier: HygieneTier = anyFail ? 'Bronze' : decisionReasons.length ? 'Silver' : 'Gold';
+  if (tier === 'Gold') decisionReasons.push('Qualifying static evidence: ' + goldEvidence.join(' / '));
 
   // Optional v2 Sigstore / Worker-verified dynamic upgrade
   const hasVerifiedDynamic =
@@ -722,6 +827,7 @@ export function evaluateRubric(
     verificationScope,
     badgeLabel,
     goldEvidence,
+    decisionReasons,
     incompleteScan,
   };
 }

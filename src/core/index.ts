@@ -28,7 +28,12 @@ export function analyzeSnapshot(
   const workspace = resolveScopedWorkspace(snapshot);
   const signals = extractAllSignals(snapshot, workspace);
   const evaluation = evaluateRubric(snapshot, signals);
-  const remediation = buildRemediationPlan(snapshot, signals, evaluation.categories);
+  const remediation = buildRemediationPlan(
+    snapshot,
+    signals,
+    evaluation.categories,
+    evaluation.goldEvidence.length > 0,
+  );
   const permalink = buildPermalink(snapshot);
 
   const isBehindDefaultBranchHead = Boolean(
@@ -62,6 +67,7 @@ export function analyzeSnapshot(
       incompleteScan: evaluation.incompleteScan,
       failedFetchCount: snapshot.failedFetches?.length ?? 0,
       goldEvidence: evaluation.goldEvidence,
+      decisionReasons: evaluation.decisionReasons,
       leanToolchain: signals.packaging.leanToolchainRaw,
       authoringParadigm: signals.semantics.authoringParadigm,
       operationalCoreModel: signals.semantics.operationalCoreModel,

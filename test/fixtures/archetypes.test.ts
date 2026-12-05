@@ -353,7 +353,7 @@ describe('Archetypal Lean 4 repository golden fixtures', () => {
           '# LIFO Paper',
           '| Paper Result | Lean |',
           '| :--- | :--- |',
-          '| Theorem 1 | `Solution.lean` |',
+          '| Theorem 1 | `thm1_proof` |',
           '### Documented Manuscript Findings',
           'Developed with Gemini assistance. Trust boundary: kernel checked.',
         ].join('\n'),

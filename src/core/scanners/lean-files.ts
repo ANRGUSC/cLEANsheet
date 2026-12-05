@@ -8,6 +8,7 @@ import {
   stripLeanComments,
   TOTALIZATION_HAZARD_META,
 } from '../lexer/lean';
+import { indexDeclarations, type DeclarationIndex } from './declaration-index';
 import { scanSourceInputs, supportedPlatforms, type SourceInput } from './source-inputs';
 import { basenamePosix, dirnamePosix, isNonLibraryLeanPath } from '../scope';
 import type {
@@ -25,7 +26,6 @@ import type {
 } from '../types';
 
 const DEDICATED_AXIOMS_FILE_RE = /^axioms?\.lean$/i;
-const AUDIT_SCRIPT_FILE_RE = /^(?:audit|check_axioms|verify_axioms)\.lean$/i;
 const CHALLENGE_FILE_RE = /challenge\.lean$/i;
 const SOLUTION_FILE_RE = /solution\.lean$/i;
 const COMPARATOR_CHALLENGES_DIR_RE = /(?:^|\/)comparator\/challenges\//i;
@@ -117,6 +117,7 @@ function findCodeMatches(
 }
 
 export interface LeanCorpusScanResult {
+  declarations: DeclarationIndex;
   soundness: SoundnessSignals;
   metaprog: MetaprogSignals;
   semantics: SemanticsSignals;
@@ -171,13 +172,15 @@ export function scanLeanCorpus(
   const benignNotationHits: CodeMatch[] = [];
 
   let hasDedicatedAxiomsFile = false;
-  let hasAuditScript = false;
+  const declarations: DeclarationIndex = new Map();
+  const auditTargets = new Set<string>();
   let hasSpecModule = false;
 
   let mathlibImportFiles = 0;
   let theoremCount = 0;
   let defCount = 0;
   let nonVacuityWitnessCount = 0;
+  let witnessCandidate: SemanticsSignals['witnessCandidate'];
   let blueprintAttrCount = 0;
   const totalizationByKind: Partial<Record<TotalizationHazardKind, number>> = {};
   const totalizationSamplesByKind = new Map<TotalizationHazardKind, TotalizationHazardHit[]>();
@@ -199,12 +202,15 @@ export function scanLeanCorpus(
     const inNonLib = allAreNonLib ? false : (rawNonLibFlags[idx] ?? false);
 
     if (DEDICATED_AXIOMS_FILE_RE.test(base)) hasDedicatedAxiomsFile = true;
-    if (AUDIT_SCRIPT_FILE_RE.test(base)) hasAuditScript = true;
     if (COMPACT_SPEC_FILE_RE.test(base)) hasSpecModule = true;
 
     const cleaned = stripLeanComments(code);
+    for (const match of cleaned.matchAll(/^[ \t]*#print[ \t]+axioms[ \t]+([\p{L}_][\p{L}\p{N}_'.]*)/gmu)) {
+      auditTargets.add(match[1]!.replace(/^_root_\./, ''));
+    }
     const originalLines = code.split(/\r?\n/);
     const cleanedLines = cleaned.split(/\r?\n/);
+    indexDeclarations(cleanedLines, path, declarations);
     const lineStarts = buildLineIndex(cleaned);
 
     const fileNonEmptyLoc = originalLines.filter((ln) => ln.trim().length > 0).length;
@@ -368,6 +374,16 @@ export function scanLeanCorpus(
       countMatches(cleaned, LEAN_CODE_PATTERNS.non_vacuity_example()) +
       countMatches(cleaned, LEAN_CODE_PATTERNS.non_vacuity_witness_thm());
 
+    if (!witnessCandidate) {
+      for (const m of cleaned.matchAll(THEOREM_NAME_RE)) {
+        const name = m[1]!;
+        if (!/witness|(?:^|\.)(?:exists|nonempty)_/i.test(name)) continue;
+        const statement = cleaned.slice(m.index, m.index + 800);
+        if (!/:\s*(?:∃|Exists\b|Nonempty\b|let\s+\w+\s*:)/u.test(statement.split(/\n(?=\S)/)[0]!)) continue;
+        witnessCandidate = { path, line: offsetToLine(lineStarts, m.index), name };
+        break;
+      }
+    }
     const bpCleaned = countMatches(cleaned, LEAN_CODE_PATTERNS.blueprint_attr());
     const bpRaw = countMatches(code, LEAN_CODE_PATTERNS.blueprint_attr());
     blueprintAttrCount += Math.max(bpCleaned, bpRaw);
@@ -659,9 +675,8 @@ export function scanLeanCorpus(
     }
   }
 
-  if (printAxiomsHits.length > 0 || collectAxiomsHits.length > 0) {
-    hasAuditScript = true;
-  }
+  const hasAuditScript = collectAxiomsHits.length > 0 ||
+    [...auditTargets].some(name => declarations.has(name));
 
   const allCustomAxiomsInDedicatedFile =
     customAxiomHits.length > 0 &&
@@ -698,6 +713,7 @@ export function scanLeanCorpus(
     .flatMap(([, list]) => list);
 
   return {
+    declarations,
     soundness: {
       sorryHits,
       p4ChallengeSorryHits,
@@ -727,6 +743,7 @@ export function scanLeanCorpus(
       theoremCount,
       defCount,
       nonVacuityWitnessCount,
+      witnessCandidate,
       blueprintAttrCount,
       hasBlueprintDir: workspace.hasBlueprintDir,
       authoringParadigm,

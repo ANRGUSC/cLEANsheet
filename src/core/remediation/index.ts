@@ -18,6 +18,9 @@ export interface RuleFixGuidance {
 const P1_ALWAYS_SILVER_CAP_WARN_RULES = new Set([
   'non_library_soundness_bypass',
   'disclosed_axioms_file',
+  'author_reported_axioms',
+  'author_reported_sorry',
+  'imported_assumption_reference',
   'eval_in_proof_module',
   'high_risk_metaprog_override',
   'proof_source_input_gate',
@@ -72,6 +75,27 @@ const RULE_FIX_GUIDANCE: Record<string, RuleFixGuidance> = {
     why: 'Even when transparently isolated in `Axioms.lean` and documented in README, custom axioms remain unverified by the Lean kernel, so cLEANsheet caps the audit at Silver rather than Gold.',
     guidance:
       'Prove these assumptions inside Lean (or remove the dependency on external axioms) to qualify for Static Gold and Verified Gold.',
+  },
+  author_reported_sorry: {
+    title: 'Resolve proof placeholders reported in `formalization.yaml`',
+    why: 'The package manifest reports unresolved proof placeholders (`sorry_count > 0`), so Static Gold is withheld until the proofs are completed and the manifest is updated.',
+    guidance:
+      'Complete the remaining proofs, verify zero `sorry`s remain at this revision, and update `status.sorry_count` in `formalization.yaml`.',
+    remediationId: 'resolve-author-reported-sorry',
+  },
+  author_reported_axioms: {
+    title: 'Review or eliminate additional package assumptions reported in `formalization.yaml`',
+    why: 'When a package manifest reports axioms beyond Lean’s standard trio (`propext`, `Classical.choice`, `Quot.sound`), those extra assumptions are outside standard kernel soundness and cap Static Hygiene at Silver.',
+    guidance:
+      'Prove the additional assumption(s) inside Lean or remove the dependency to unlock Static Gold; run Stage 2 kernel verification to confirm transitive axiom usage.',
+    remediationId: 'resolve-package-assumptions',
+  },
+  imported_assumption_reference: {
+    title: 'Inspect proof reference to reviewed external megatheorem assumption',
+    why: 'The Lean source directly references a reviewed external megatheorem assumption, which caps Static Hygiene at Silver regardless of CI or manifest disclosures.',
+    guidance:
+      'Inspect the linked proof line to confirm which paper result depends on the external assumption, ensure `formalization.yaml` accurately discloses it, or replace it with an in-Lean proof to unlock Static Gold.',
+    remediationId: 'resolve-package-assumptions',
   },
   non_library_soundness_bypass: {
     title: 'Clean up `sorry` / `admit` / `native_decide` in test or example files',
@@ -239,6 +263,12 @@ const RULE_FIX_GUIDANCE: Record<string, RuleFixGuidance> = {
       'Add a table mapping every numbered paper theorem/lemma to its exact Lean declaration and `file:line`, explicitly noting any unformalized claims.',
     remediationId: 'add-correspondence-table',
   },
+  unresolved_correspondence_table: {
+    title: 'Link correspondence table rows to exact Lean declaration names',
+    why: 'A table with file paths or multi-item rows cannot be automatically matched to individual owned Lean declarations, making paper-to-code coverage harder for reviewers to verify (Survey Mode #2).',
+    guidance:
+      'List one numbered paper item per row alongside its exact Lean declaration name in backticks (e.g., `` `main_theorem` ``) so reviewers can jump straight to the formalized statement.',
+  },
   missing_license: {
     title: 'Add an open-source `LICENSE` file',
     why: 'Without an explicit license, repositories default to "all rights reserved", legally restricting downstream researchers and artifact evaluators from reusing or building on the formalization.',
@@ -305,6 +335,21 @@ const RULE_FIX_GUIDANCE: Record<string, RuleFixGuidance> = {
     why: 'A brief scope/limitations section helps readers distinguish formalized mathematical claims from modeling assumptions or empirical sections.',
     guidance: 'Optionally add a short "Scope & Limitations" section to `README.md` or `SCOPE.md`.',
   },
+  witness_candidate: {
+    title: 'Candidate non-vacuity witness detected (informational)',
+    why: 'Static analysis found an existential or witness-shaped declaration that may show theorem hypotheses are jointly satisfiable, but human inspection is needed to confirm it instantiates the claimed theorem hypotheses.',
+    guidance: 'Verify that the linked declaration satisfies all hypotheses of the main claimed result together.',
+  },
+  paper_declaration_reference: {
+    title: 'Paper-to-Lean declaration link detected (informational)',
+    why: 'Documentation maps a numbered paper item to an owned Lean declaration; static analysis verifies the declaration exists but cannot verify semantic equivalence with the paper prose.',
+    guidance: 'Compare the linked Lean statement against the numbered paper claim to confirm hypotheses and conclusions match.',
+  },
+  unreviewed_checker_revision: {
+    title: 'Shared axiom checker dependency uses an unreviewed revision (informational)',
+    why: 'cLEANsheet only grants shared-checker Gold credit for explicitly reviewed upstream revisions; newer or modified pins must be reviewed before crediting their checker policy.',
+    guidance: 'No action required if another Gold route (such as CI or a local `#print axioms` script) is present; otherwise use a reviewed checker revision or add an independent audit route.',
+  },
 };
 
 const REMEDIATION_ID_BY_RULE: Record<string, string> = Object.fromEntries(
@@ -368,6 +413,12 @@ function hasRule(categories: CategoryVerdict[], ruleId: string): boolean {
   return categories.some((c) => c.findings.some((f) => f.ruleId === ruleId));
 }
 
+function hasWarnRule(categories: CategoryVerdict[], ruleId: string): boolean {
+  return categories.some((c) =>
+    c.findings.some((f) => f.ruleId === ruleId && f.severity === 'warn'),
+  );
+}
+
 /**
  * Generates priority-ordered ("Path to a cLEANsheet") remediation items
  * parameterized with the repository's detected toolchain, library root, subdir, and theorem names.
@@ -376,8 +427,10 @@ export function buildRemediationPlan(
   snapshot: RepoSnapshot,
   signals: ExtractedSignals,
   categories: CategoryVerdict[],
+  hasGoldEvidence = false,
 ): RemediationItem[] {
   const items: RemediationItem[] = [];
+  const goldRoutePriority: RemediationItem['priority'] = hasGoldEvidence ? 'P2' : 'P1';
   const toolchain = signals.packaging.leanToolchainRaw || 'leanprover/lean4:v4.14.0';
   const primaryLib = signals.packaging.declaredLibRoots[0] || 'Main';
   const sampleTheorems =
@@ -499,14 +552,22 @@ export function buildRemediationPlan(
     });
   }
 
-  if (hasRule(categories, 'missing_axiom_audit')) {
+  const hasMissingAudit = hasRule(categories, 'missing_axiom_audit');
+  const hasMissingCi = hasRule(categories, 'missing_ci_build');
+  const eitherGoldRouteNote =
+    !hasGoldEvidence && hasMissingAudit && hasMissingCi
+      ? ' Either route can supply the missing Gold evidence.'
+      : '';
+
+  if (hasMissingAudit) {
     items.push({
       id: 'add-axiom-audit',
-      priority: 'P1',
+      priority: goldRoutePriority,
       categoryId: 1,
       title: 'Add an `Audit.lean` transitive axiom verification script',
       summary:
-        'Verify that every main theorem depends only on standard Lean axioms (`propext`, `Classical.choice`, `Quot.sound`).',
+        'Verify that every main theorem depends only on standard Lean axioms (`propext`, `Classical.choice`, `Quot.sound`).' +
+        eitherGoldRouteNote,
       template: {
         filename: 'Audit.lean',
         language: 'lean',
@@ -520,19 +581,50 @@ export function buildRemediationPlan(
     });
   }
 
-  if (hasRule(categories, 'missing_ci_build')) {
+  if (hasMissingCi) {
     items.push({
       id: 'add-github-ci',
-      priority: 'P1',
+      priority: goldRoutePriority,
       categoryId: 3,
       title: 'Add automated GitHub Actions CI running `lake build`',
       summary:
-        'Run `lake build` (and your axiom audit) automatically on every push so reviewers can inspect reproducible build history.',
+        'Run `lake build` (and your axiom audit) automatically on every push so reviewers can inspect reproducible build history.' +
+        eitherGoldRouteNote,
       template: {
         filename: '.github/workflows/lean-ci.yml',
         language: 'yaml',
         content: `name: Lean CI\n\non:\n  push:\n  pull_request:\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: leanprover/lean-action@v1${workingDirLine}\n        with:\n          use-github-cache: true\n`,
       },
+    });
+  }
+
+  if (hasRule(categories, 'author_reported_sorry')) {
+    items.push({
+      id: 'resolve-author-reported-sorry',
+      priority: 'P1',
+      categoryId: 1,
+      title: 'Resolve proof placeholders reported in `formalization.yaml`',
+      summary:
+        'The package manifest reports unresolved proof placeholders (`sorry_count > 0`); finish remaining proofs and update `formalization.yaml` to unlock Static Gold.',
+      affectedLocations: collectAffected(categories, ['author_reported_sorry']),
+    });
+  }
+
+  if (
+    hasWarnRule(categories, 'author_reported_axioms') ||
+    hasRule(categories, 'imported_assumption_reference')
+  ) {
+    items.push({
+      id: 'resolve-package-assumptions',
+      priority: 'P1',
+      categoryId: 1,
+      title: 'Eliminate or audit additional package assumptions',
+      summary:
+        'Additional assumptions reported in `formalization.yaml` or referenced in owned proof source cap Static Hygiene at Silver; prove them in Lean or isolate/verify which results depend on them.',
+      affectedLocations: collectAffected(categories, [
+        'imported_assumption_reference',
+        'author_reported_axioms',
+      ]),
     });
   }
 

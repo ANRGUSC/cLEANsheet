@@ -376,6 +376,7 @@ export interface SemanticsSignals {
   theoremCount: number;
   defCount: number;
   nonVacuityWitnessCount: number;
+  witnessCandidate?: { path: string; line: number; name: string };
   blueprintAttrCount: number;
   hasBlueprintDir: boolean;
   authoringParadigm: AuthoringParadigm;
@@ -409,6 +410,8 @@ export interface LatexSignals {
 }
 
 export interface ProvenanceSignals {
+  unresolvedTable?: { path: string; line: number };
+  mapping?: { path: string; line: number; item: string; declaration: { name: string; path: string; line: number } };
   hasReadme: boolean;
   companionDocPaths: string[];
   hasCorrespondenceTable: boolean;
@@ -421,6 +424,7 @@ export interface ProvenanceSignals {
 }
 
 export interface ExtractedSignals {
+  packageEvidence?: import('./scanners/package-evidence').PackageEvidence;
   soundness: SoundnessSignals;
   metaprog: MetaprogSignals;
   packaging: PackagingSignals;
@@ -467,7 +471,7 @@ export interface RemediationItem {
 
 export interface ScorecardReportV1 {
   schemaVersion: 'cleansheet-report.v1';
-  rubricVersion: '1.0.0';
+  rubricVersion: '1.0.0' | '1.1.0';
   toolVersion: string;
   generatedAt: string;
 
@@ -493,6 +497,8 @@ export interface ScorecardReportV1 {
     incompleteScan: boolean;
     failedFetchCount: number;
     goldEvidence: string[];
+    /** Recorded by the rubric for new scorecards. */
+    decisionReasons?: string[];
     leanToolchain?: string;
     authoringParadigm: AuthoringParadigm;
     operationalCoreModel: boolean;

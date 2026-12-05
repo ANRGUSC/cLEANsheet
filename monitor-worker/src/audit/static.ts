@@ -107,6 +107,7 @@ const MANIFEST_BASENAMES = new Set([
   'lakefile.toml',
   'lakefile.lean',
   'lake-manifest.json',
+  'formalization.yaml',
   'comparator.json',
   'comparator-config.json',
 ]);

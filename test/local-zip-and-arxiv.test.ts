@@ -75,7 +75,7 @@ describe('Local / double-blind .zip archive loader', () => {
       'anon/Anon/Main.lean': strToU8('theorem main : True := trivial\n#print axioms main\n'),
       'anon/README.md': strToU8('# Anonymous Supplement\nSee `SCOPE.md`.\n'),
       'anon/SCOPE.md': strToU8(
-        '| Theorem | Lean |\n|---|---|\n| Theorem 1 | `Anon/Main.lean` |\nScope: complete.\n',
+        '| Theorem | Lean |\n|---|---|\n| Theorem 1 | `main` in `Anon/Main.lean` |\nScope: all finite cases.\n',
       ),
       'anon/AUDIT.md': strToU8('AI-assisted with Gemini; all statements human-audited.\n'),
       'anon/LICENSE': strToU8('BSD 3-Clause'),

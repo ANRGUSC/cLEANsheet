@@ -50,6 +50,23 @@ function buildVerdictHeadline(report: ScorecardReportV1): string {
   const cryptoVerified = isCryptographicallyVerifiedAttestation(att, target.commitSha);
   const kernelFailed = Boolean(att && (!shaMatches || !att.buildPassed || !att.axiomClean));
 
+  if (summary.tier === 'Gold' && summary.verificationScope === 'dynamic-verified') {
+    const thmCount = att?.checkedTheorems ?? summary.theoremCount;
+    return `Clean-room Lean 4 kernel build & axiom audit verified (${thmCount} theorems, zero non-standard axioms).`;
+  }
+
+  if (summary.decisionReasons?.length) {
+    const stage2 = kernelFailed
+      ? ' Stage 2 reported issues.'
+      : cryptoVerified && att
+        ? ` Clean-room kernel build verified (${att.checkedTheorems} theorems).`
+        : att
+          ? ` Self-reported kernel result loaded (${att.checkedTheorems} theorems).`
+          : '';
+    return summary.decisionReasons.join('. ') + '.' + stage2;
+  }
+
+  // Fallback for saved Rubric 1.0.0 scorecards that predate `summary.decisionReasons`
   const failingCats = categories.filter((c) => c.status === 'Fail');
   const warningCats = categories.filter((c) => c.status === 'Warn');
   const failFindingCount = failingCats.reduce(
@@ -60,11 +77,6 @@ function buildVerdictHeadline(report: ScorecardReportV1): string {
     (acc, c) => acc + c.findings.filter((f) => f.severity === 'warn').length,
     0,
   );
-
-  if (summary.tier === 'Gold' && summary.verificationScope === 'dynamic-verified') {
-    const thmCount = att?.checkedTheorems ?? summary.theoremCount;
-    return `Clean-room Lean 4 kernel build & axiom audit verified (${thmCount} theorems, zero non-standard axioms).`;
-  }
 
   if (summary.tier === 'Gold') {
     if (kernelFailed) {

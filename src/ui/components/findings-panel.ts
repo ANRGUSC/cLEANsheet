@@ -47,7 +47,7 @@ function hasPaperTerminology(finding: Finding): boolean {
 
 function priorityLabel(p: Exclude<FindingPriority, 'INFO'>): string {
   if (p === 'P0') return 'P0 · Blocker';
-  if (p === 'P1') return 'P1 · Unlocks Gold';
+  if (p === 'P1') return 'P1 · Silver cap';
   return 'P2 · Polish';
 }
 
