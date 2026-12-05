@@ -493,15 +493,16 @@ export async function handleVerifyStatusEndpoint(
     );
   }
 
-  const cachedHit = await lookupCachedResult(kv, owner, repo, commitSha, subdir, comparator);
-  if (cachedHit) {
+  const currentRaw = await kv.get(`result:${cacheKey}`);
+  if (currentRaw) {
+    const record = JSON.parse(currentRaw) as CachedResultRecord;
     return deps.makeJsonResponse(
       {
         status: 'cached',
         cached: true,
-        cacheKey: cachedHit.cacheKey,
-        cachedAt: cachedHit.record.cachedAt,
-        attestation: cachedHit.record.attestation,
+        cacheKey,
+        cachedAt: record.cachedAt,
+        attestation: record.attestation,
       },
       200,
       corsOrigin,
@@ -529,6 +530,22 @@ export async function handleVerifyStatusEndpoint(
       200,
       corsOrigin,
       'no-store',
+    );
+  }
+
+  const cachedHit = await lookupCachedResult(kv, owner, repo, commitSha, subdir, comparator);
+  if (cachedHit) {
+    return deps.makeJsonResponse(
+      {
+        status: 'cached',
+        cached: true,
+        cacheKey: cachedHit.cacheKey,
+        cachedAt: cachedHit.record.cachedAt,
+        attestation: cachedHit.record.attestation,
+      },
+      200,
+      corsOrigin,
+      'public, max-age=300',
     );
   }
 

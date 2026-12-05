@@ -5,27 +5,28 @@ import json
 
 def reading_packet(path, targets):
     names, levels, exprs, decls = {0: ""}, {0: "0"}, {}, {}
-    for line in path.open(encoding="utf8"):
-        row = json.loads(line)
-        if "in" in row:
-            part = row.get("str", row.get("num"))
-            prefix = names[part["pre"]]
-            names[row["in"]] = (prefix + "." if prefix else "") + str(part.get("str", part.get("i")))
-        elif "il" in row:
-            # Keep shared universe expressions compact and independently expandable.
-            levels[row["il"]] = {k: names[v] if k == "param" else v for k, v in row.items() if k != "il"}
-        elif "ie" in row:
-            index = row.pop("ie")
-            exprs[index] = next(iter(row.items()))
-        elif "inductive" in row:
-            for group, entries in row["inductive"].items():
-                for d in entries:
-                    decls[names[d["name"]]] = (group, d)
-        else:
-            for kind in ("def", "thm", "opaque", "axiom", "quot"):
-                if kind in row:
-                    d = row[kind]
-                    decls[names[d["name"]]] = (kind, d)
+    with path.open(encoding="utf8") as stream:
+        for line in stream:
+            row = json.loads(line)
+            if "in" in row:
+                part = row.get("str", row.get("num"))
+                prefix = names[part["pre"]]
+                names[row["in"]] = (prefix + "." if prefix else "") + str(part.get("str", part.get("i")))
+            elif "il" in row:
+                # Keep shared universe expressions compact and independently expandable.
+                levels[row["il"]] = {k: names[v] if k == "param" else v for k, v in row.items() if k != "il"}
+            elif "ie" in row:
+                index = row.pop("ie")
+                exprs[index] = next(iter(row.items()))
+            elif "inductive" in row:
+                for group, entries in row["inductive"].items():
+                    for d in entries:
+                        decls[names[d["name"]]] = (group, d)
+            else:
+                for kind in ("def", "thm", "opaque", "axiom", "quot"):
+                    if kind in row:
+                        d = row[kind]
+                        decls[names[d["name"]]] = (kind, d)
 
     queue = deque(targets)
     definitions = {}

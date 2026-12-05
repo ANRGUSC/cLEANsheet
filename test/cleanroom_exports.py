@@ -176,7 +176,7 @@ class PolicyAndAttribution(unittest.TestCase):
             pkg.mkdir()
             (pkg / "Defs.lean").write_text('axiom used : True\naxiom unused : True\nelab "byGate" : tactic => do\n  let d ← Std.Time.PlainDate.now\n', encoding="utf8")
             (project / "Main.lean").write_text("theorem claim : True := by byGate")
-            (project / "README.md").write_text("| Theorem 1 | `claim` |")
+            (project / "README.md").write_text("| Theorem 1 | `claim` |\n| Lemma 2 | `thm_α` |\n| Corollary 3 | `bad..name` |\n", encoding="utf8")
             self.assertEqual(readme_targets(project), ["claim"])
             ax = {"axioms_by_theorem": {"claim": ["used"]}, "assumption_modules": {"used": "Defs"}}
             for rev in ["a"*40, "b"*40]:
@@ -189,6 +189,54 @@ class PolicyAndAttribution(unittest.TestCase):
                 self.assertEqual(deps["proofTermAssumptions"][0]["definition"]["revision"], rev)
                 self.assertEqual(deps["proofTermAssumptions"][0]["definition"]["origin"], "third-party manifest entry")
                 self.assertEqual(deps["constructionUses"][0]["location"]["ambientReads"], ["Std.Time.PlainDate.now"])
+
+    def test_srcdir_attribution_and_challenge_error_preserves_packet(self):
+        import verify_exports
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            project, pkg = root / "project", root / "dep"
+            (pkg / "src" / "Sub").mkdir(parents=True)
+            project.mkdir()
+            (pkg / "src" / "Sub" / "Defs.lean").write_text("axiom used : True\n", encoding="utf8")
+            ev = {"targets": ["claim"]}
+            ax = {"axioms_by_theorem": {"claim": ["used"]}, "assumption_modules": {"used": "Sub.Defs"}}
+            annotate(ev, ax, project, project, [{"type": "git", "name": "dep",
+                "url": "https://github.com/reviewer/dep", "rev": "a"*40}], root, "test", "project", "c"*40)
+            self.assertEqual(ev["dependencies"]["proofTermAssumptions"][0]["definition"]["path"], "src/Sub/Defs.lean")
+
+            bindir = root / "bin"
+            bindir.mkdir()
+            (bindir / "leanchecker").write_text("")
+            (bindir / "leanexport").write_text("")
+            inputs = root / "inputs"
+            inputs.mkdir()
+            export_lines = [
+                {"meta": {"format": {"version": "3.1.0"}}},
+                {"in": 1, "str": {"pre": 0, "str": "True"}},
+                {"in": 2, "str": {"pre": 0, "str": "claim"}},
+                {"ie": 1, "const": {"name": 1, "us": []}},
+                {"thm": {"name": 2, "levelParams": [], "type": 1, "value": 1}},
+            ]
+            (inputs / "solution.ndjson").write_text("\n".join(json.dumps(r) for r in export_lines) + "\n")
+            (inputs / "challenge.ndjson").write_text("")  # Empty/invalid challenge export
+            policy = {
+                "targets": ["claim"],
+                "targetOrigin": "reviewer",
+                "toolchain": TC,
+                "secondary": False,
+                "challengeOrigin": "repository",
+                "comparison": {"challenge_module": "Challenge", "solution_module": "Solution",
+                               "theorem_names": ["claim"], "permitted_axioms": STANDARD},
+            }
+            def fake_checker(cmd, _timeout):
+                if "--from-export" in cmd and len(cmd) == 2:
+                    return {"status": "rejected", "exitCode": 1, "detail": "Exactly one export file expected"}
+                return {"status": "accepted", "exitCode": 0, "detail": ""}
+            with patch.object(verify_exports, "run_checker", side_effect=fake_checker):
+                res = verify_exports.verify(policy, inputs, bindir, 10)
+            self.assertEqual(res["proofReplay"]["status"], "accepted")
+            self.assertEqual(res["statementComparison"]["status"], "inconclusive")
+            self.assertIn("claim", res["readingPacket"]["declarations"])
 
 
 if __name__ == "__main__":

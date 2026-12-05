@@ -143,17 +143,19 @@ def verify(policy, root, bindir, timeout):
             info = inventory(challenge, targets)
         except (ValueError, OSError, KeyError, TypeError) as err:
             out["statementComparison"] = {"status": "inconclusive", "detail": str(err)[:500]}
-            return out
-        comparison = {"challenge": info, "origin": policy["challengeOrigin"], "permittedAxioms": cfg["permitted_axioms"],
-                      "targets": targets, "status": "inconclusive"}
-        out["statementComparison"] = comparison
-        if set(info["coveredTheorems"]) == set(targets):
-            Path("comparator.json").write_text(json.dumps(cfg))
-            # Both exports are supplied. Lake never evaluates a project here.
-            # The outer process is already inside an offline, read-only container.
-            comparison.update(run_checker([bindir / "lake", "comparator", "--config", "comparator.json",
-                "--challenge-from-export", challenge, "--solution-from-export", solution,
-                "--inadvisably-no-sandbox"], timeout))
+        else:
+            comparison = {"challenge": info, "origin": policy["challengeOrigin"], "permittedAxioms": cfg["permitted_axioms"],
+                          "targets": targets, "status": "inconclusive"}
+            out["statementComparison"] = comparison
+            if set(info["coveredTheorems"]) == set(targets):
+                Path("comparator.json").write_text(json.dumps(cfg))
+                # Both exports are supplied. Lake never evaluates a project here.
+                # The outer process is already inside an offline, read-only container.
+                comparison.update(run_checker([bindir / "lake", "comparator", "--config", "comparator.json",
+                    "--challenge-from-export", challenge, "--solution-from-export", solution,
+                    "--inadvisably-no-sandbox"], timeout))
+            else:
+                comparison["detail"] = "Requested theorems missing from challenge export"
     if out["proofReplay"]["status"] == "accepted":
         from reading_packet import reading_packet
         try:

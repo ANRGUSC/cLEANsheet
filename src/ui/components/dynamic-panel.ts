@@ -220,7 +220,7 @@ export function renderWorkspaceTabs(
     kernelStepState = 'running';
     kernelStepIcon = '●';
   } else if (att) {
-    const failed = !att.buildPassed || !att.axiomClean;
+    const failed = !att.buildPassed || !att.axiomClean || rejectedCheck(att.verificationEvidence);
     const trustedPass =
       !failed && isCryptographicallyVerifiedAttestation(att, report.target.commitSha);
     if (failed) {
@@ -258,7 +258,7 @@ export function renderWorkspaceTabs(
     guideText = state.inFlight.recoveredFromReload
       ? 'Step 2 resumed after reload — safe to browse Step 1 while the clean-room build finishes.'
       : 'Step 2 running in isolated sandbox — safe to browse Step 1 or reload this tab.';
-  } else if (att && (!att.buildPassed || !att.axiomClean)) {
+  } else if (att && (!att.buildPassed || !att.axiomClean || rejectedCheck(att.verificationEvidence))) {
     guideText =
       'Complete both steps for Verified Gold — inspect Step 2 issues below, fix, and re-run.';
   } else if (att && report.summary.tier !== 'Gold') {
@@ -446,7 +446,7 @@ export function renderStaticHandoffCard(
   }
 
   if (att) {
-    const failed = !att.buildPassed || !att.axiomClean;
+    const failed = !att.buildPassed || !att.axiomClean || rejectedCheck(att.verificationEvidence);
     const cryptoVerified =
       !failed && isCryptographicallyVerifiedAttestation(att, report.target.commitSha);
     return h(
@@ -1166,7 +1166,12 @@ function renderAttestationSummary(
   }
 
   // Optional row only when dynamic passed on a trusted runner, but Static < Gold blocks Verified Gold
-  if (att.buildPassed && att.axiomClean && report.summary.tier !== 'Gold') {
+  if (
+    att.buildPassed &&
+    att.axiomClean &&
+    !rejectedCheck(att.verificationEvidence) &&
+    report.summary.tier !== 'Gold'
+  ) {
     rows.push({
       id: 'static-gold-gate',
       title: `${rows.length + 1}. Stage 1 Static Hygiene Gate`,
@@ -1209,7 +1214,7 @@ function renderAttestationSummary(
   return h(
     'section',
     {
-      className: `card dynamic-result-card${upgradedGold ? ' is-verified' : !att.buildPassed || !att.axiomClean ? ' is-failed' : ''}`,
+      className: `card dynamic-result-card${upgradedGold ? ' is-verified' : !att.buildPassed || !att.axiomClean || rejectedCheck(att.verificationEvidence) ? ' is-failed' : ''}`,
       id: 'dynamic-result-summary',
       ariaLabel: 'Clean-Room Kernel Verification Result',
     },

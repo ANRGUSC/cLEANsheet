@@ -45,6 +45,9 @@ ENV PATH=/opt/elan-bin:/opt/elan/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/u
 
 COPY check_axioms.lean /opt/sandbox/check_axioms.lean
 COPY container_entry.py /opt/sandbox/container_entry.py
+COPY verify_exports.py /opt/sandbox/verify_exports.py
+COPY reading_packet.py /opt/sandbox/reading_packet.py
+COPY review_sources.py /opt/sandbox/review_sources.py
 RUN chmod -R a+rX /opt/sandbox
 
 WORKDIR /work

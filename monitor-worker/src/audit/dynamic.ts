@@ -2,6 +2,7 @@ import {
   buildDynamicCacheKey,
   COMPACT_AUDIT_CEILING_LOC,
   evaluateStaticPreGate,
+  rejectedCheck,
   TOOL_META,
   type DynamicAttestationV2,
   type ScorecardReportV1,
@@ -53,6 +54,11 @@ export function deriveDynamicMonitorStatus(
   staticTier?: string,
 ): DynamicMonitorStatus {
   const checkedTheorems = Number.isFinite(att.checkedTheorems) ? att.checkedTheorems : 0;
+  if (rejectedCheck(att.verificationEvidence)) {
+    return att.verificationEvidence?.sourceReplay.status === 'different_outcomes'
+      ? 'build_failed'
+      : 'axiom_failed';
+  }
   if (att.buildPassed && att.axiomClean && checkedTheorems > 0) {
     return staticTier === 'Gold' ? 'verified_gold' : 'build_passed_static_silver';
   }

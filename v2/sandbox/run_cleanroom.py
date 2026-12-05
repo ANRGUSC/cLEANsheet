@@ -294,11 +294,13 @@ def _prepare_dependencies(
         name = str(ep.get("name") or "")
         url = str(ep.get("url") or "")
         rev = str(ep.get("rev") or "")
+        norm_url = url.removesuffix(".git")
+        norm_rev = rev.lower()
         # Preserve a warmed tree only when both origin and pinned revision agree.
         lines.extend([
             f"if test -d '/out_pkgs/{name}/.git' && "
-            f"test \"$(git -C '/out_pkgs/{name}' rev-parse HEAD)\" = '{rev}' && "
-            f"test \"$(git -C '/out_pkgs/{name}' remote get-url origin)\" = '{url}'; then :; else",
+            f"test \"$(git -C '/out_pkgs/{name}' rev-parse HEAD)\" = '{norm_rev}' && "
+            f"test \"$(git -C '/out_pkgs/{name}' remote get-url origin | sed 's/\\.git$//')\" = '{norm_url}'; then :; else",
             f"rm -rf '/out_pkgs/{name}'",
             f"git -c core.hooksPath=/dev/null clone --filter=blob:none --no-checkout '{url}' '/out_pkgs/{name}'",
             f"git -c core.hooksPath=/dev/null -C '/out_pkgs/{name}' checkout --detach '{rev}'",
@@ -423,11 +425,22 @@ def _run_phase_b(
     )
 
 
+def _ensure_readable_dir(path: Path, root: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    cur = path
+    while True:
+        cur.chmod(0o755)
+        if cur == root or cur.parent == cur:
+            break
+        cur = cur.parent
+
+
 def freeze_revision(repo, commit, dest):
     """Stream a bounded git archive into an auditor-owned, private directory."""
     if not re.fullmatch("[0-9a-f]{40}", commit):
         raise ValueError("Controlled replay requires a full Git commit")
-    dest.mkdir()
+    dest.mkdir(mode=0o755)
+    dest.chmod(0o755)
     count = total = 0
     with subprocess.Popen(["git", "-C", str(repo), "archive", "--format=tar", commit],
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
@@ -438,12 +451,12 @@ def freeze_revision(repo, commit, dest):
                     total += member.size
                     file = dest / member.name
                     if (count > 12000 or total > 128 * 1024 * 1024 or not file.resolve().is_relative_to(dest)
-                            or file.is_reserved() or ":" in member.name or "\\\\" in member.name):
+                            or file.is_reserved() or ":" in member.name or "\\" in member.name):
                         raise ValueError("Unsupported archive path or source snapshot limit")
                     if member.isdir():
-                        file.mkdir(parents=True, exist_ok=True)
+                        _ensure_readable_dir(file, dest)
                     elif member.isfile():
-                        file.parent.mkdir(parents=True, exist_ok=True)
+                        _ensure_readable_dir(file.parent, dest)
                         with archive.extractfile(member) as src, file.open("xb") as dst:
                             shutil.copyfileobj(src, dst, 64 * 1024)
                         file.chmod(0o755 if member.mode & 0o111 else 0o644)

@@ -25,7 +25,7 @@ export function supportedPlatforms(readme: string): string[] {
 // branch can actually close the named goal. An arbitrary evalTactic is insufficient.
 function closesByRfl(statement: string): boolean {
   const eq = /:\s*([0-9+\s]+?)\s*=\s*([0-9+\s]+?)\s*:=/.exec(statement);
-  if (!eq || statement.length > 400 || !/^\s*(?:theorem|lemma)\s+[\w']+\s*:/.test(statement)) return false;
+  if (!eq || statement.length > 400 || !/^\s*(?:(?:private|public|protected|meta)\s+)*(?:theorem|lemma)\s+[\w']+\s*:/.test(statement)) return false;
   const sum = (s: string) => /^\s*\d{1,9}(?:\s*\+\s*\d{1,9})*\s*$/.test(s)
     ? s.split('+').reduce((n, x) => n + Number(x), 0) : NaN;
   return sum(eq[1]!) === sum(eq[2]!);
@@ -39,7 +39,7 @@ function blocks(lines: string[], literals: string[]): Block[] {
     if (!/^\S/.test(line)) continue;
     if (current) current.end = i;
     current = undefined;
-    const m = /^(?:(?:private|public|meta)\s+)*(theorem|lemma|def|elab|macro)\s+/.exec(line);
+    const m = /^(?:(?:private|public|protected|meta)\s+)*(theorem|lemma|def|elab|macro)\s+/.exec(line);
     if (!m) continue;
     const name = /^(?:[\w]+\s+)*(?:elab|macro)\s+"([\w']+)"/.exec(literals[i]!)?.[1]
       ?? new RegExp('^' + identifier).exec(line.slice(m[0].length))?.[0] ?? '<anonymous>';

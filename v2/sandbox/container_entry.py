@@ -437,13 +437,21 @@ def run_lake_mode(args: argparse.Namespace, work_repo: Path, env: dict[str, str]
             result["axiom_check_error"] = _tail((clean_aerr + "\n" + clean_aout).strip(), 1200)
 
     if args.export_policy and built_mods:
-        from verify_exports import checked_names
+        from verify_exports import NAME, checked_names
         policy = json.loads(Path(args.export_policy).read_text())
-        targets = policy["targets"] or sorted((result["axioms_audit"] or {}).get("axioms_by_theorem", {}))[:32]
+        targets = policy["targets"] or [
+            n for n in sorted((result["axioms_audit"] or {}).get("axioms_by_theorem", {}))
+            if len(n) <= 240 and NAME.fullmatch(n)
+        ][:32]
         result["export_targets"] = targets
         bindir = _resolve_toolchain_bin(proj_dir, args.synthetic_toolchain)
         if targets and bindir and (bindir / "leanexport").is_file():
-            checked_names(targets)
+            try:
+                checked_names(targets)
+            except ValueError as err:
+                result["export_error"] = str(err)
+                targets = []
+        if targets and bindir and (bindir / "leanexport").is_file():
             comparison = policy.get("comparison")
             outputs = [("solution", built_mods)]
             if comparison:

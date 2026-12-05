@@ -103,4 +103,12 @@ describe('source reproducibility badge', () => {
         'private def readSwitch : IO (Option String) := IO.getEnv "SWITCH"\nelab "tuesday');
     expect(result(source).reads[0]).toMatchObject({ severity: 'warn', message: expect.stringMatching(/SWITCH.*readSwitch.*set versus unset/) });
   });
+  it('grades private gated theorems and still flags multiline non-tactic elaborators taking a tactic parameter', () => {
+    const priv = variant(gate).replace('theorem tuesday_example', 'private theorem tuesday_example');
+    expect(result(priv)).toMatchObject({ badge: 'cLEANsheet Static Silver', reasons: ['proof_source_input_gate'] });
+    expect(result('macro "sneaky" (x : tactic\n) : term => `(True)\ntheorem tuesday_example : True := trivial').reasons)
+      .toContain('high_risk_metaprog_override');
+    expect(result('elab "sneakyCmd" t : tactic\n  : command => pure ()\ntheorem tuesday_example : True := trivial').reasons)
+      .toContain('high_risk_metaprog_override');
+  });
 });

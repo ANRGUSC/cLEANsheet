@@ -1,4 +1,5 @@
 import { parseEvidence, rejectedCheck } from './evidence';
+export { rejectedCheck, type VerificationEvidence } from './evidence';
 import { TOOL_META } from '../metadata';
 import type {
   DynamicAttestationSource,
@@ -629,11 +630,15 @@ export function parseDynamicReportV2(
     const classicalTheorems = parseNonNegInt(axiomsObj['classicalTheorems']);
     const standardNonClassicalTheorems = parseNonNegInt(axiomsObj['standardNonClassicalTheorems']);
 
+    const verifierVersion = asString(obj['verifierVersion']);
     const att: DynamicAttestationV2 = {
       source: defaultSource,
       schemaVersion: 'cleansheet-dynamic.v2',
-      verifierVersion: asString(obj['verifierVersion']),
-      verificationEvidence: obj['verifierVersion'] === '2.2.0' ? parseEvidence(obj['verificationEvidence'], commitSha) : undefined,
+      verifierVersion,
+      verificationEvidence:
+        verifierVersion && !['2.0.0', '2.1.0'].includes(verifierVersion)
+          ? parseEvidence(obj['verificationEvidence'], commitSha)
+          : undefined,
       commitSha,
       subdir: asString(targetObj?.['subdir']),
       buildStatus,
@@ -724,11 +729,15 @@ export function parseDynamicReportV2(
   const classicalTheorems = parseNonNegInt(obj['classicalTheorems']);
   const standardNonClassicalTheorems = parseNonNegInt(obj['standardNonClassicalTheorems']);
 
+  const verifierVersion = asString(obj['verifierVersion']);
   const att: DynamicAttestationV2 = {
     source,
     schemaVersion: 'cleansheet-dynamic.v2',
-    verifierVersion: asString(obj['verifierVersion']),
-      verificationEvidence: obj['verifierVersion'] === '2.2.0' ? parseEvidence(obj['verificationEvidence'], commitSha) : undefined,
+    verifierVersion,
+    verificationEvidence:
+      verifierVersion && !['2.0.0', '2.1.0'].includes(verifierVersion)
+        ? parseEvidence(obj['verificationEvidence'], commitSha)
+        : undefined,
     commitSha,
     subdir: asString(obj['subdir']),
     buildStatus: asString(obj['buildStatus']) as DynamicBuildStatus | undefined,

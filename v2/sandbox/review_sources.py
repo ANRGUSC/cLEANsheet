@@ -4,6 +4,8 @@ from pathlib import Path
 import re
 from urllib.parse import quote
 
+from verify_exports import NAME
+
 MAX_FILES = 512
 MAX_BYTES = 8 * 1024 * 1024
 DECL = re.compile(r"^\s*(?:(?:private|public|noncomputable|protected)\s+)*(def|abbrev|theorem|lemma|structure|inductive|class|axiom|opaque)\s+([\w.']+)")
@@ -19,7 +21,9 @@ def readme_targets(project):
             continue
         rows = re.findall(r"^\|\s*(?:Theorem|Lemma|Proposition|Corollary)\s+[^|]+\|\s*`([A-Za-z_][\w.']*)`\s*\|",
                           path.read_text(encoding="utf8", errors="replace"), re.M | re.I)
-        return list(dict.fromkeys(n for n in rows if not n.endswith(".lean")))[:32]
+        return list(dict.fromkeys(
+            n for n in rows if not n.endswith(".lean") and len(n) <= 240 and NAME.fullmatch(n)
+        ))[:32]
     return []
 
 
@@ -126,7 +130,9 @@ def annotate(evidence, ax, project, repo, packages, pkg_cache, owner, repository
     def find(decl):
         candidates = matches.get(decl.rsplit(".", 1)[-1], [])
         if decl in modules:
-            candidates = [c for c in candidates if c["module"] == modules[decl]]
+            mod = modules[decl]
+            exact = [c for c in candidates if c["module"] == mod]
+            candidates = exact or [c for c in candidates if c["module"].endswith("." + mod)]
         return candidates[0] if len(candidates) == 1 else {"module": modules.get(decl), "status": "source unresolved"}
     for name, node in packet.items():
         node["source"] = find(name)
