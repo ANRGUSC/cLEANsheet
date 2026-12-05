@@ -206,7 +206,7 @@ export function scanLeanCorpus(
 
     const cleaned = stripLeanComments(code);
     for (const match of cleaned.matchAll(/^[ \t]*#print[ \t]+axioms[ \t]+([\p{L}_][\p{L}\p{N}_'.]*)/gmu)) {
-      auditTargets.add(match[1]!);
+      auditTargets.add(match[1]!.replace(/^_root_\./, ''));
     }
     const originalLines = code.split(/\r?\n/);
     const cleanedLines = cleaned.split(/\r?\n/);

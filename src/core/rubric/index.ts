@@ -47,6 +47,19 @@ function matchToFinding(
   };
 }
 
+const BLOCKER_REASON_LABELS: Record<string, string> = {
+  empty_lean_artifact: 'no owned .lean files',
+  sorry_in_library: 'unresolved sorry',
+  sorry_ax_in_library: 'direct sorryAx',
+  admit_in_library: 'tactic admit',
+  native_decide_in_library: 'native_decide / compiler bypass',
+  custom_axiom_undisclosed: 'undisclosed custom axiom',
+  unsafe_in_proof_module: 'unsafe / compiler override',
+  missing_lean_toolchain: 'missing lean-toolchain',
+  missing_lakefile: 'missing lakefile',
+  escaping_relative_dep: 'escaping relative dependency',
+};
+
 function deriveStatus(findings: Finding[]): GradeStatus {
   if (findings.some((f) => f.severity === 'fail')) return 'Fail';
   if (findings.some((f) => f.severity === 'warn')) return 'Warn';
@@ -747,7 +760,13 @@ export function evaluateRubric(
   const decisionReasons: string[] = [];
   if (anyFail) {
     for (const category of categories.filter(c => c.status === 'Fail')) {
-      const blockers = [...new Set(category.findings.filter(f => f.severity === 'fail').map(f => f.ruleId.replaceAll('_', ' ')))];
+      const blockers = [
+        ...new Set(
+          category.findings
+            .filter(f => f.severity === 'fail')
+            .map(f => BLOCKER_REASON_LABELS[f.ruleId] ?? f.ruleId.replaceAll('_', ' ')),
+        ),
+      ];
       decisionReasons.push(category.title + ' blocking issues: ' + blockers.join(', '));
     }
   } else {

@@ -44,7 +44,7 @@ function formatParadigmLabel(paradigm: ScorecardReportV1['summary']['authoringPa
  * received its tier so reviewers and authors grasp the outcome in <5 seconds.
  */
 function buildVerdictHeadline(report: ScorecardReportV1): string {
-  const { summary, target } = report;
+  const { summary, categories, target } = report;
   const att = report.dynamicAttestation;
   const shaMatches = att ? att.commitSha.toLowerCase() === target.commitSha.toLowerCase() : false;
   const cryptoVerified = isCryptographicallyVerifiedAttestation(att, target.commitSha);
@@ -56,12 +56,77 @@ function buildVerdictHeadline(report: ScorecardReportV1): string {
   }
 
   if (summary.decisionReasons?.length) {
-    const stage2 = kernelFailed ? ' Stage 2 reported issues.' :
-      cryptoVerified && att ? ' Clean-room kernel build verified.' : '';
+    const stage2 = kernelFailed
+      ? ' Stage 2 reported issues.'
+      : cryptoVerified && att
+        ? ` Clean-room kernel build verified (${att.checkedTheorems} theorems).`
+        : att
+          ? ` Self-reported kernel result loaded (${att.checkedTheorems} theorems).`
+          : '';
     return summary.decisionReasons.join('. ') + '.' + stage2;
   }
 
-  return 'This saved scorecard predates recorded grading reasons. Re-run the static audit to see its decision.';
+  // Fallback for saved Rubric 1.0.0 scorecards that predate `summary.decisionReasons`
+  const failingCats = categories.filter((c) => c.status === 'Fail');
+  const warningCats = categories.filter((c) => c.status === 'Warn');
+  const failFindingCount = failingCats.reduce(
+    (acc, c) => acc + c.findings.filter((f) => f.severity === 'fail').length,
+    0,
+  );
+  const warnFindingCount = warningCats.reduce(
+    (acc, c) => acc + c.findings.filter((f) => f.severity === 'warn').length,
+    0,
+  );
+
+  if (summary.tier === 'Gold') {
+    if (kernelFailed) {
+      return 'All 6 static hygiene categories passed, but Stage 2 kernel verification reported issues.';
+    }
+    if (att) {
+      return `All 6 static hygiene categories passed — self-reported kernel result loaded (${att.checkedTheorems} theorems).`;
+    }
+    return 'All 6 static hygiene categories passed — ready for Stage 2 kernel verification.';
+  }
+
+  const kernelNote = cryptoVerified && att
+    ? ` Clean-room kernel build verified (${att.checkedTheorems} theorems).`
+    : kernelFailed
+      ? ' Stage 2 kernel verification also reported issues.'
+      : '';
+
+  if (failingCats.length > 0) {
+    const countLabel =
+      failFindingCount === 1 ? '1 blocking issue' : `${failFindingCount} blocking issues`;
+    const names = failingCats
+      .slice(0, 2)
+      .map((c) => c.title)
+      .join(' & ');
+    const more = failingCats.length > 2 ? ` (+${failingCats.length - 2} more)` : '';
+    const warnSuffix =
+      warnFindingCount > 0
+        ? ` and ${warnFindingCount} warning${warnFindingCount === 1 ? '' : 's'}`
+        : '';
+    return `${countLabel}${warnSuffix} in ${names}${more}.${kernelNote}`;
+  }
+
+  if (summary.incompleteScan) {
+    return `Incomplete scan (${summary.failedFetchCount} file${summary.failedFetchCount === 1 ? '' : 's'} skipped) — Static Gold withheld until all files load.`;
+  }
+
+  if (warningCats.length > 0) {
+    const countLabel =
+      warnFindingCount === 1 ? '1 warning caps' : `${warnFindingCount} warnings cap`;
+    const names = warningCats
+      .slice(0, 2)
+      .map((c) => c.title)
+      .join(' & ');
+    const more = warningCats.length > 2 ? ` (+${warningCats.length - 2} more)` : '';
+    return `Zero blockers; ${countLabel} Static Hygiene at Silver (${names}${more}).${kernelNote}`;
+  }
+
+  return cryptoVerified && att
+    ? `Static hygiene review complete; clean-room kernel build verified (${att.checkedTheorems} theorems).`
+    : 'Static hygiene review complete.';
 }
 
 function renderDynamicBadgePill(report: ScorecardReportV1): HTMLElement | null {

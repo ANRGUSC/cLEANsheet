@@ -70,7 +70,7 @@ export function formatReportMarkdown(report: ScorecardReportV1): string {
     `- **Detected Paradigm:** \`${report.summary.authoringParadigm}\`${report.summary.operationalCoreModel ? ' · Zero-Mathlib Core Model' : ''}`,
   ];
 
-  if (report.summary.decisionReasons) lines.push('- **Static decision:** ' + report.summary.decisionReasons.join('. '));
+  if (report.summary.decisionReasons?.length) lines.push('- **Static decision:** ' + report.summary.decisionReasons.join('. '));
   if (report.summary.goldEvidence.length > 0 && report.summary.tier !== 'Gold') {
     lines.push(`- **Audit Evidence:** ${report.summary.goldEvidence.join(', ')}`);
   }

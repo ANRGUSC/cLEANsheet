@@ -106,4 +106,60 @@ describe('package-scoped static evidence', () => {
     expect(ids(headings)).toContain('witness_candidate');
     expect(headings.summary.tier).toBe('Gold');
   });
+
+  it('aligns remediation priorities with Gold routes and surfaces P1 fixes for package assumptions', () => {
+    const goldReport = audit();
+    expect(goldReport.remediation.find(r => r.id === 'add-github-ci')?.priority).toBe('P2');
+    expect(goldReport.remediation.find(r => r.id === 'resolve-package-assumptions')).toBeUndefined();
+
+    const noGold = audit({ 'formalization.yaml': '' });
+    expect(noGold.summary.tier).toBe('Silver');
+    expect(noGold.remediation.find(r => r.id === 'add-github-ci')?.priority).toBe('P1');
+    expect(noGold.remediation.find(r => r.id === 'add-axiom-audit')?.priority).toBe('P1');
+
+    const extraAxiom = audit({ 'formalization.yaml': manifest.replace('Quot.sound]', 'Quot.sound, External.fact]') });
+    expect(extraAxiom.remediation.find(r => r.id === 'resolve-package-assumptions')?.priority).toBe('P1');
+
+    const sorryManifest = audit({ 'formalization.yaml': manifest.replace('  axioms:', '  sorry_count: 2\n  axioms:') });
+    expect(sorryManifest.remediation.find(r => r.id === 'resolve-author-reported-sorry')?.priority).toBe('P1');
+  });
+
+  it('indexes attributed declarations, nested namespaces, and _root_ #print axioms targets', () => {
+    const noReport = { 'formalization.yaml': '' };
+    const lean = [
+      'namespace Outer.Inner',
+      '@[simp] theorem attr_thm : True := trivial',
+      'end Inner',
+      'theorem outer_thm : True := trivial',
+      'end Outer',
+    ].join('\n');
+    expect(
+      audit({ ...noReport, 'Papers/Toy/Main.lean': lean, 'Audit.lean': '#print axioms Outer.Inner.attr_thm' }).summary.tier,
+    ).toBe('Gold');
+    expect(
+      audit({ ...noReport, 'Papers/Toy/Main.lean': lean, 'Audit.lean': '#print axioms _root_.Outer.outer_thm' }).summary.tier,
+    ).toBe('Gold');
+    expect(
+      audit({ ...noReport, 'Papers/Toy/Main.lean': lean, 'Audit.lean': '#print axioms Inner.attr_thm' }).summary.tier,
+    ).toBe('Gold');
+    const docHit = audit({
+      ...noReport,
+      'Papers/Toy/Main.lean': lean,
+      'README.md': '| # | Paper Claim | Lean |\n| --- | --- | --- |\n| 1 | Theorem 2 | `Inner.attr_thm` |',
+    });
+    expect(ids(docHit)).toContain('paper_declaration_reference');
+  });
+
+  it('does not treat unrelated command tables as unresolved correspondence tables and keeps Bronze reasons readable', () => {
+    const cmdTable = audit({
+      'README.md': '| Command | Usage |\n| --- | --- |\n| Build | Run `lake build` |',
+    });
+    expect(ids(cmdTable)).toContain('missing_correspondence_table');
+    expect(ids(cmdTable)).not.toContain('unresolved_correspondence_table');
+
+    const bronze = audit({ 'Papers/Toy/Main.lean': 'theorem sample : True := by sorry' });
+    expect(bronze.summary.tier).toBe('Bronze');
+    expect(bronze.summary.decisionReasons?.join(' ')).toContain('unresolved sorry');
+    expect(bronze.summary.decisionReasons?.join(' ')).not.toContain('sorry in library');
+  });
 });

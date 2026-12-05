@@ -7,6 +7,7 @@ import {
   buildFindingMarkdown,
   classifyFindingPriority,
   type RepoSnapshot,
+  type ScorecardReportV1,
 } from '../src/core';
 import { safeHref } from '../src/ui/dom';
 import { renderActionPlan } from '../src/ui/components/action-plan';
@@ -891,11 +892,14 @@ describe('UI components & XSS safety (happy-dom)', () => {
     expect(report.summary.tier).toBe('Silver');
 
     // Priority alignment with Gold gating logic
-    expect(classifyFindingPriority({ ruleId: 'sorry_in_library', severity: 'fail' })).toBe('P0');
-    expect(classifyFindingPriority({ ruleId: 'eval_in_proof_module', severity: 'warn' })).toBe('P1');
-    expect(classifyFindingPriority({ ruleId: 'missing_ci_build', severity: 'warn' })).toBe('P2');
-    expect(classifyFindingPriority({ ruleId: 'missing_license', severity: 'warn' })).toBe('P2');
-    expect(classifyFindingPriority({ ruleId: 'missing_scope_note', severity: 'info' })).toBe('INFO');
+    expect(classifyFindingPriority({ ruleId: 'sorry_in_library', severity: 'fail' }, false)).toBe('P0');
+    expect(classifyFindingPriority({ ruleId: 'eval_in_proof_module', severity: 'warn' }, false)).toBe('P1');
+    expect(classifyFindingPriority({ ruleId: 'missing_ci_build', severity: 'warn' }, false)).toBe('P1');
+    expect(classifyFindingPriority({ ruleId: 'missing_ci_build', severity: 'warn' }, true)).toBe('P2');
+    expect(classifyFindingPriority({ ruleId: 'missing_axiom_audit', severity: 'warn' }, false)).toBe('P1');
+    expect(classifyFindingPriority({ ruleId: 'missing_axiom_audit', severity: 'warn' }, true)).toBe('P2');
+    expect(classifyFindingPriority({ ruleId: 'missing_license', severity: 'warn' }, false)).toBe('P2');
+    expect(classifyFindingPriority({ ruleId: 'missing_scope_note', severity: 'info' }, false)).toBe('INFO');
 
     const panel = renderFindingsAndFixes(report);
     expect(panel.textContent).toContain('Findings & Fixes');
@@ -1155,5 +1159,49 @@ describe('UI components & XSS safety (happy-dom)', () => {
     const handoffEl = renderStaticHandoffCard(rejectedReport, { busy: false } as never, vi.fn());
     expect(handoffEl.textContent).toContain('Dynamic Kernel Check Reported Failures');
     expect(handoffEl.textContent).not.toContain('Self-Reported');
+  });
+
+  it('keeps legacy headline fallback for saved Rubric 1.0.0 scorecards and renders specific guidance for package assumptions', () => {
+    const snap: RepoSnapshot = {
+      sourceKind: 'github-public',
+      owner: 'org',
+      repo: 'legacy-gold',
+      commitSha: SHA_A,
+      allPaths: [
+        'lean-toolchain',
+        'lakefile.toml',
+        'lake-manifest.json',
+        '.github/workflows/ci.yml',
+        'Main.lean',
+        'formalization.yaml',
+      ],
+      files: {
+        'lean-toolchain': 'leanprover/lean4:v4.36.0\n',
+        'lakefile.toml': 'name = "legacy"\ndefaultTargets = ["Main"]\n[[lean_lib]]\nname = "Main"\n',
+        'lake-manifest.json': JSON.stringify({ packages: [] }),
+        '.github/workflows/ci.yml': 'steps:\n  - run: lake build\n',
+        'Main.lean': 'theorem ok : True := trivial\n',
+        'formalization.yaml': 'status:\n  axioms: [propext, Extra.assumption]\n',
+      },
+    };
+    const report = analyzeSnapshot(snap, '2026-12-05T00:00:00Z');
+    const panel = renderFindingsAndFixes(report);
+    const assumptionItem = panel.querySelector<HTMLLIElement>('[data-rule-id="author_reported_axioms"]');
+    expect(assumptionItem?.dataset['priority']).toBe('P1');
+    expect(assumptionItem?.textContent).toContain('formalization.yaml');
+    expect(assumptionItem?.textContent).not.toContain('This static hygiene rule flags patterns');
+
+    const legacySaved: ScorecardReportV1 = {
+      ...report,
+      rubricVersion: '1.0.0',
+      summary: {
+        ...report.summary,
+        decisionReasons: undefined,
+      },
+    };
+    const legacyCard = renderScorecard(legacySaved, { onAuditLatestHead: vi.fn() });
+    const headline = legacyCard.querySelector('.verdict-headline')?.textContent ?? '';
+    expect(headline).toContain('Silver');
+    expect(headline).not.toContain('predates recorded grading reasons');
   });
 });

@@ -12,6 +12,8 @@ const REMEDIATION_RULE_IDS: Record<string, readonly string[]> = {
   'add-axiom-audit': ['missing_axiom_audit'],
   'add-github-ci': ['missing_ci_build'],
   'clean-non-library-bypasses': ['non_library_soundness_bypass'],
+  'resolve-author-reported-sorry': ['author_reported_sorry'],
+  'resolve-package-assumptions': ['author_reported_axioms', 'imported_assumption_reference'],
   'add-non-vacuity-witness': ['missing_non_vacuity_witness'],
   'add-correspondence-table': ['missing_correspondence_table'],
   'add-ai-disclosure': ['missing_ai_disclosure'],

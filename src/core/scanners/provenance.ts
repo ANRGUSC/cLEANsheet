@@ -4,6 +4,9 @@ import type { LatexSignals, ProvenanceSignals, RepoSnapshot, ScopedWorkspace } f
 import type { DeclarationIndex } from './declaration-index';
 
 const PAPER_ITEM = /\b(?:theorem|lemma|proposition|corollary|definition|algorithm|equation|section)\s+(?:[A-Z]\.)?\d+(?:\.\d+)*/gi;
+const PAPER_LABEL_RE = /\b(?:thm|lem|prop|cor|eq|def):[\w.-]+/gi;
+const CORRESPONDENCE_LABEL_HINT_RE =
+  /\b(?:theorem|lemma|proposition|corollary|definition|algorithm|equation|section|claim|result|thm|lem|prop|cor|eq|def)\b/i;
 
 const SCOPE_NOTE_RE =
   /\b(?:scope|limitations?|caveats?|assumptions?|not\s+formalized|unformalized|partially\s+formalized|remaining\s+gaps?|trust\s+boundar(?:y|ies)|manuscript\s+findings?|known\s+(?:issues?|gaps?|differences?)|pending\s+(?:co-?author\s+)?review)\b/i;
@@ -43,20 +46,43 @@ export function scanProvenance(
     const lines = (snapshot.files[path] ?? '').split(/\r?\n/);
     for (const [i, line] of lines.entries()) {
       if (/^\s*#/.test(line)) continue;
-      const cells = line.trim().startsWith('|') ? line.trim().slice(1).split('|') : undefined;
-      const label = cells?.[0] ?? line;
-      const references = cells ? cells.slice(1).join('|') : line;
+      const trimmed = line.trim();
+      const rawCells = trimmed.startsWith('|') ? trimmed.slice(1).split('|') : undefined;
+      const cells = rawCells && rawCells.at(-1)?.trim() === '' ? rawCells.slice(0, -1) : rawCells;
+      let label = cells?.[0] ?? line;
+      let references = cells ? cells.slice(1).join('|') : line;
+      if (cells && cells.length > 1) {
+        const hasItemOrLabel = (cell: string) =>
+          Boolean(cell.match(PAPER_ITEM)?.length || cell.match(PAPER_LABEL_RE)?.length);
+        if (!hasItemOrLabel(label)) {
+          const itemIdx = cells.findIndex((c, idx) => idx > 0 && hasItemOrLabel(c));
+          if (itemIdx > 0) {
+            label = cells[itemIdx]!;
+            references = cells.filter((_, idx) => idx !== itemIdx).join('|');
+          }
+        }
+      }
       const items = label.match(PAPER_ITEM) ?? [];
       // In a table, "Section 1, Theorem 2" identifies the theorem in context.
       const specific = items.filter(s => !/^section/i.test(s));
-      const labels = cells ? label.match(/\b(?:thm|lem|prop|cor|eq|def):[\w.-]+/gi) ?? [] : [];
+      const labels = cells ? label.match(PAPER_LABEL_RE) ?? [] : [];
       const candidates = specific.length ? specific : items.length ? items : labels;
-      if (cells && /(?:\x60|\.lean\b)/.test(references) && /\w/.test(label) && !unresolvedTable) {
+      const codeRefs = [...references.matchAll(/\x60([\p{L}_][\p{L}\p{N}_'.]*)\x60/gu)]
+        .map(m => m[1]!.replace(/^_root_\./, ''));
+      const hasLeanFileRef = /\.lean\b/i.test(references);
+      const hasOwnedDeclRef = codeRefs.some(name => declarations.has(name));
+      if (
+        cells &&
+        /\w/.test(label) &&
+        !unresolvedTable &&
+        (hasLeanFileRef ||
+          hasOwnedDeclRef ||
+          (/\x60/.test(references) && CORRESPONDENCE_LABEL_HINT_RE.test(label)))
+      ) {
         unresolvedTable = { path, line: i + 1 };
       }
       if (candidates.length !== 1) continue;
-      const refs = [...references.matchAll(/\x60([\p{L}_][\p{L}\p{N}_'.]*)\x60/gu)]
-        .map(m => declarations.get(m[1]!)).filter(d => d != null);
+      const refs = codeRefs.map(name => declarations.get(name)).filter(d => d != null);
       if (!refs.length || (refs.length > 1 && !cells)) continue;
       mapping = { path, line: i + 1, item: candidates[0]!, declaration: refs[0]! };
       break;
