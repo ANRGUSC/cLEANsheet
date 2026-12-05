@@ -66,7 +66,8 @@ describe('source reproducibility badge', () => {
     expect(result(declarations + '\n  | `(term| fallback) => `(True)').reasons).toContain('high_risk_metaprog_override');
   });
   it('limits the platform verdict to supported hosts', () => {
-    const linux = fixture.slice(0, fixture.indexOf('elab "tuesday'));
+    const linux = fixture.slice(0, fixture.indexOf('elab "tuesday')) +
+      '\ntheorem tuesday_example : True := trivial';
     expect(result(linux).badge).toContain('Silver');
     for (const support of ['Linux', 'see table below']) {
       expect(result(linux, { 'README.md': 'Supported platforms: ' + support }).reasons).toEqual([]);

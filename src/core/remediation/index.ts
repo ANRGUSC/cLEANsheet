@@ -18,6 +18,9 @@ export interface RuleFixGuidance {
 const P1_ALWAYS_SILVER_CAP_WARN_RULES = new Set([
   'non_library_soundness_bypass',
   'disclosed_axioms_file',
+  'author_reported_axioms',
+  'author_reported_sorry',
+  'imported_assumption_reference',
   'eval_in_proof_module',
   'high_risk_metaprog_override',
   'proof_source_input_gate',
@@ -27,8 +30,6 @@ const P1_ALWAYS_SILVER_CAP_WARN_RULES = new Set([
   'missing_lake_manifest',
   'unpinned_lake_manifest',
 ]);
-
-const GOLD_EVIDENCE_WARN_RULES = new Set(['missing_axiom_audit', 'missing_ci_build']);
 
 const RULE_FIX_GUIDANCE: Record<string, RuleFixGuidance> = {
   // Category 1: Soundness & Axioms
@@ -323,14 +324,10 @@ const REMEDIATION_ID_BY_RULE: Record<string, string> = Object.fromEntries(
  */
 export function classifyFindingPriority(
   finding: Pick<Finding, 'ruleId' | 'severity'>,
-  hasGoldEvidence = false,
 ): FindingPriority {
   if (finding.severity === 'fail') return 'P0';
   if (finding.severity === 'info') return 'INFO';
   if (P1_ALWAYS_SILVER_CAP_WARN_RULES.has(finding.ruleId)) return 'P1';
-  if (GOLD_EVIDENCE_WARN_RULES.has(finding.ruleId)) {
-    return hasGoldEvidence ? 'P2' : 'P1';
-  }
   return 'P2';
 }
 
@@ -502,7 +499,7 @@ export function buildRemediationPlan(
   if (hasRule(categories, 'missing_axiom_audit')) {
     items.push({
       id: 'add-axiom-audit',
-      priority: 'P1',
+      priority: 'P2',
       categoryId: 1,
       title: 'Add an `Audit.lean` transitive axiom verification script',
       summary:
@@ -523,7 +520,7 @@ export function buildRemediationPlan(
   if (hasRule(categories, 'missing_ci_build')) {
     items.push({
       id: 'add-github-ci',
-      priority: 'P1',
+      priority: 'P2',
       categoryId: 3,
       title: 'Add automated GitHub Actions CI running `lake build`',
       summary:

@@ -4,7 +4,7 @@ export const TOOL_META = {
   version: '2.11.0',
   schemaVersion: 'cleansheet-report.v1' as const,
   dynamicSchemaVersion: 'cleansheet-dynamic.v2' as const,
-  rubricVersion: '1.0.0' as const,
+  rubricVersion: '1.1.0' as const,
   verifierVersion: '2.2.0',
   sandboxImage: 'ghcr.io/anrgusc/cleansheet-sandbox:v2',
   verifyWorkflowPath: 'ANRGUSC/cLEANsheet/.github/workflows/verify.yml',

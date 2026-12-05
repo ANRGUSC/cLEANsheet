@@ -48,7 +48,7 @@ const GOLD_FILES: Record<string, string> = {
     '# Gold Paper Artifact',
     '| Paper Result | Lean Declaration |',
     '| :--- | :--- |',
-    '| Theorem 1 | `Solution.main_theorem` |',
+    '| Definition 1 | `TargetClaim` |',
     '## Scope & Limitations',
     'Formalizes Theorem 1 under standard axioms. Developed with Claude assistance.',
   ].join('\n'),
@@ -141,7 +141,7 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
 
     await expect(page.locator('.tier-gold')).toHaveText('cLEANsheet Static Gold');
     await expect(page.locator('.verdict-headline')).toContainText(
-      'All 6 static hygiene categories passed',
+      'Qualifying static evidence: CI: lake build',
     );
     await expect(page.locator('.target-link')).toHaveText(
       `example-lab/gold-paper@${GOLD_SHA_NEW.slice(0, 7)}`,

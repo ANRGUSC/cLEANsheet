@@ -1,4 +1,5 @@
 import { scanLeanCorpus } from './lean-files';
+import { scanPackageEvidence } from './package-evidence';
 import { scanPackaging } from './packaging';
 import { scanProvenance } from './provenance';
 import type { ExtractedSignals, RepoSnapshot, ScopedWorkspace } from '../types';
@@ -12,7 +13,7 @@ export function extractAllSignals(
 ): ExtractedSignals {
   const packaging = scanPackaging(snapshot, workspace);
   const corpus = scanLeanCorpus(snapshot, workspace, packaging);
-  const provenance = scanProvenance(snapshot, workspace);
+  const provenance = scanProvenance(snapshot, workspace, corpus.declarations);
 
   // Upgrade paradigm to P3 if companion LaTeX carries synchronized blueprint macros
   if (
@@ -26,6 +27,7 @@ export function extractAllSignals(
   }
 
   return {
+    packageEvidence: scanPackageEvidence(snapshot, workspace, corpus.semantics.theoremCount),
     soundness: corpus.soundness,
     metaprog: corpus.metaprog,
     packaging,

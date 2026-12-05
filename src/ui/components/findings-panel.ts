@@ -72,13 +72,12 @@ function buildGroupedFindings(report: ScorecardReportV1): {
   groups: GroupedFindingItem[];
   infoEntries: Array<{ category: CategoryVerdict; finding: Finding }>;
 } {
-  const hasGoldEvidence = report.summary.goldEvidence.length > 0;
   const groupMap = new Map<string, GroupedFindingItem>();
   const infoEntries: Array<{ category: CategoryVerdict; finding: Finding }> = [];
 
   for (const category of report.categories) {
     for (const finding of category.findings) {
-      const priority = classifyFindingPriority(finding, hasGoldEvidence);
+      const priority = classifyFindingPriority(finding);
       if (priority === 'INFO') {
         infoEntries.push({ category, finding });
         continue;

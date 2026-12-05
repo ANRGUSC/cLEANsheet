@@ -53,7 +53,7 @@ describe('Scope resolution and deterministic scanners', () => {
     expect(sig.packaging.leanToolchainValid).toBe(true);
     expect(sig.packaging.hasCiBuild).toBe(true);
     expect(sig.packaging.hasCiAuditCheck).toBe(true);
-    expect(sig.provenance.hasCorrespondenceTable).toBe(true);
+    expect(sig.provenance.hasCorrespondenceTable).toBe(false); // The row points only to a file.
     expect(sig.provenance.hasScopeNote).toBe(true);
     expect(sig.provenance.hasAiDisclosureInReadme).toBe(true);
   });

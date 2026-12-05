@@ -62,6 +62,7 @@ export function analyzeSnapshot(
       incompleteScan: evaluation.incompleteScan,
       failedFetchCount: snapshot.failedFetches?.length ?? 0,
       goldEvidence: evaluation.goldEvidence,
+      decisionReasons: evaluation.decisionReasons,
       leanToolchain: signals.packaging.leanToolchainRaw,
       authoringParadigm: signals.semantics.authoringParadigm,
       operationalCoreModel: signals.semantics.operationalCoreModel,

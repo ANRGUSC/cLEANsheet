@@ -334,7 +334,7 @@ describe('UI components & XSS safety (happy-dom)', () => {
     // T10: Plain-English finding messages avoid opaque survey jargon and keep parenthetical refs
     const cat4 = report.categories.find((c) => c.id === 4)!;
     const nonVacuity = cat4.findings.find((f) => f.ruleId === 'missing_non_vacuity_witness');
-    expect(nonVacuity?.message).toContain('vacuously true');
+    expect(nonVacuity?.message).toContain('hypotheses together');
     expect(nonVacuity?.message).toContain('(Paper: Mode #4)');
   });
 
@@ -891,12 +891,11 @@ describe('UI components & XSS safety (happy-dom)', () => {
     expect(report.summary.tier).toBe('Silver');
 
     // Priority alignment with Gold gating logic
-    expect(classifyFindingPriority({ ruleId: 'sorry_in_library', severity: 'fail' }, false)).toBe('P0');
-    expect(classifyFindingPriority({ ruleId: 'eval_in_proof_module', severity: 'warn' }, false)).toBe('P1');
-    expect(classifyFindingPriority({ ruleId: 'missing_ci_build', severity: 'warn' }, false)).toBe('P1');
-    expect(classifyFindingPriority({ ruleId: 'missing_ci_build', severity: 'warn' }, true)).toBe('P2');
-    expect(classifyFindingPriority({ ruleId: 'missing_license', severity: 'warn' }, false)).toBe('P2');
-    expect(classifyFindingPriority({ ruleId: 'missing_scope_note', severity: 'info' }, false)).toBe('INFO');
+    expect(classifyFindingPriority({ ruleId: 'sorry_in_library', severity: 'fail' })).toBe('P0');
+    expect(classifyFindingPriority({ ruleId: 'eval_in_proof_module', severity: 'warn' })).toBe('P1');
+    expect(classifyFindingPriority({ ruleId: 'missing_ci_build', severity: 'warn' })).toBe('P2');
+    expect(classifyFindingPriority({ ruleId: 'missing_license', severity: 'warn' })).toBe('P2');
+    expect(classifyFindingPriority({ ruleId: 'missing_scope_note', severity: 'info' })).toBe('INFO');
 
     const panel = renderFindingsAndFixes(report);
     expect(panel.textContent).toContain('Findings & Fixes');

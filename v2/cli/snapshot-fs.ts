@@ -31,6 +31,7 @@ const RELEVANT_BASENAMES = new Set([
   'lakefile.toml',
   'lakefile.lean',
   'lake-manifest.json',
+  'formalization.yaml',
   'license',
   'license.md',
   'license.txt',
@@ -94,6 +95,7 @@ export function buildSnapshotFromLocalDir(options: LocalSnapshotOptions): RepoSn
 
   const allPaths: string[] = [];
   const files: Record<string, string> = {};
+  const oversized = new Set<string>();
   const hash = createHash('sha256');
 
   function walk(currentAbs: string, relPrefix: string): void {
@@ -122,6 +124,8 @@ export function buildSnapshotFromLocalDir(options: LocalSnapshotOptions): RepoSn
             hash.update(content);
             hash.update('\0');
           }
+        } else {
+          oversized.add(posixPath);
         }
       }
     }
@@ -137,7 +141,7 @@ export function buildSnapshotFromLocalDir(options: LocalSnapshotOptions): RepoSn
   const repoName = options.repo?.trim() || path.basename(rootDir);
   const owner = options.owner?.trim() || 'local';
 
-  return {
+  const snapshot: RepoSnapshot = {
     sourceKind: options.owner ? 'github-public' : 'local-zip',
     owner,
     repo: repoName,
@@ -146,6 +150,15 @@ export function buildSnapshotFromLocalDir(options: LocalSnapshotOptions): RepoSn
     allPaths,
     files,
   };
+  if (oversized.size) {
+    const scope = resolveScopedWorkspace(snapshot);
+    const selected = new Set([...scope.ownedLeanPaths, ...scope.readmePaths, ...scope.companionDocPaths,
+      ...scope.inRepoTexPaths, ...scope.ciWorkflowPaths, scope.leanToolchainPath, scope.lakeManifestPath, scope.lakefilePath]);
+    if (scope.lakefilePath) selected.add(scope.lakefilePath.replace(/[^/]+$/, 'formalization.yaml'));
+    snapshot.failedFetches = [...oversized].filter(p => selected.has(p))
+      .map(path => ({ path, reason: 'Exceeds the local snapshot read limit' }));
+  }
+  return snapshot;
 }
 
 export interface StaticAuditOutput {

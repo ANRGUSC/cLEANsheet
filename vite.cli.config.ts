@@ -14,7 +14,7 @@ export default defineConfig({
     },
   },
   ssr: {
-    // Bundle tiny pure-JS dependencies (smol-toml) into the single CLI file
-    noExternal: ['smol-toml'],
+    // Keep the distributed CLI self-contained.
+    noExternal: ['smol-toml', 'yaml'],
   },
 });
