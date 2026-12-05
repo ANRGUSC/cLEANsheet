@@ -238,6 +238,70 @@ class PolicyAndAttribution(unittest.TestCase):
             self.assertEqual(res["statementComparison"]["status"], "inconclusive")
             self.assertIn("claim", res["readingPacket"]["declarations"])
 
+            # Pre-4.35 / non-export toolchain reports statementComparison as unavailable
+            empty_bin = root / "old_bin"
+            empty_bin.mkdir()
+            old_res = verify_exports.verify(policy, inputs, empty_bin, 10)
+            self.assertEqual(old_res["proofReplay"]["status"], "unavailable")
+            self.assertEqual(old_res["statementComparison"]["status"], "unavailable")
+
+    def test_comparator_modes_and_challenge_export_without_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            project = root / "proj"
+            project.mkdir()
+            (project / "lean-toolchain").write_text("leanprover/lean4:v4.14.0\n", encoding="utf8")
+            (project / "lakefile.toml").write_text('name = "proj"\ndefaultTargets = ["Main"]\n[[lean_lib]]\nname = "Main"\n')
+            (project / "Main.lean").write_text("theorem claim : True := trivial\n", encoding="utf8")
+            challenge = root / "independent.ndjson"
+            challenge.write_text('{"meta":{"format":{"version":"3.1.0"}}}\n', encoding="utf8")
+
+            def run_case(extra_args, comp_status, with_config=True):
+                cfg_path = project / "comparator.json"
+                if with_config:
+                    cfg_path.write_text(json.dumps({
+                        "challenge_module": "Challenge",
+                        "solution_module": "Solution",
+                        "theorem_names": ["claim"],
+                        "permitted_axioms": STANDARD,
+                    }))
+                elif cfg_path.exists():
+                    cfg_path.unlink()
+                seen_policy = {}
+                def fake_verify(handoff, *_args):
+                    seen_policy.update(json.loads((handoff / "policy.json").read_text()))
+                    return {
+                        "targets": ["claim"],
+                        "proofReplay": {"status": "unavailable" if comp_status == "unavailable" else "accepted"},
+                        "statementComparison": {"status": comp_status},
+                    }
+                out_path = root / "out.json"
+                argv = ["cleanroom", "--repo-dir", str(project), "--commit-sha", "a"*40, "--out", str(out_path), *extra_args]
+                phase_b = {"build_status": "pass", "exit_code": 0, "wall_time_sec": 0.1,
+                           "axioms_audit": {"total_theorems_checked": 1, "axioms_by_theorem": {"claim": []}},
+                           "export_targets": ["claim"]}
+                with patch.object(sys, "argv", argv), \
+                     patch.object(run_cleanroom, "_ensure_toolchain"), \
+                     patch.object(run_cleanroom.subprocess, "check_output", return_value="sha256:" + "0"*64 + " linux/amd64\n"), \
+                     patch.object(run_cleanroom, "_run_phase_b", return_value=(phase_b, [])), \
+                     patch.object(run_cleanroom, "_verify_artifacts", side_effect=fake_verify), \
+                     self.assertRaises(SystemExit) as cm:
+                    run_cleanroom.main()
+                return cm.exception.code, seen_policy
+
+            # Best-effort --run-comparator preserves pass on unavailable, fails on rejected
+            self.assertEqual(run_case(["--run-comparator"], "unavailable")[0], 0)
+            self.assertEqual(run_case(["--run-comparator"], "rejected")[0], 1)
+            # --require-comparator fails on unavailable, passes on accepted
+            self.assertEqual(run_case(["--require-comparator"], "unavailable")[0], 1)
+            self.assertEqual(run_case(["--require-comparator"], "accepted")[0], 0)
+            # --challenge-export + --theorem works without comparator.json and requires match
+            code_ok, pol = run_case(["--challenge-export", str(challenge), "--theorem", "claim"], "accepted", with_config=False)
+            self.assertEqual(code_ok, 0)
+            self.assertTrue(pol.get("useBuiltModules"))
+            self.assertEqual(pol["comparison"]["theorem_names"], ["claim"])
+            self.assertEqual(run_case(["--challenge-export", str(challenge), "--theorem", "claim"], "unavailable", with_config=False)[0], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

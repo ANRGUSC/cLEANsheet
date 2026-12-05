@@ -33,6 +33,7 @@ export interface CliVerifyOptions {
   workflowRef: string;
   force: boolean;
   runComparator: boolean;
+  requireComparator: boolean;
   nanoda: boolean;
   theorems: string[];
   challengeExport: string;
@@ -62,6 +63,7 @@ export function parseCliArgs(argv: string[]): CliVerifyOptions {
     workflowRef: process.env['GITHUB_WORKFLOW_REF'] || '',
     force: false,
     runComparator: false,
+    requireComparator: false,
     nanoda: false,
     theorems: [],
     challengeExport: '',
@@ -258,6 +260,10 @@ export function parseCliArgs(argv: string[]): CliVerifyOptions {
         opts.runComparator = true;
         idx += 1;
         break;
+      case '--require-comparator':
+        opts.requireComparator = true;
+        idx += 1;
+        break;
       default:
         if (!arg.startsWith('-') && !opts.repoDir) {
           opts.repoDir = arg;
@@ -342,8 +348,9 @@ Options:
   --replay-env <name>      Rebuild with an admissible CLEANSHEET_INPUT_* variable unset and set to 1
   --theorem <name>         Replay and review this declaration (repeatable)
   --nanoda                 Run bundled Nanoda on the official checker input
-  --challenge-export <f>   Use an independently supplied challenge export
-  --run-comparator         Compare named targets using the pinned Lake and two exports
+  --challenge-export <f>   Use an independently supplied challenge export (works without comparator.json if --theorem is given; requires match)
+  --run-comparator         Compare named targets best-effort using pinned Lake exports (unavailable on older toolchains does not fail)
+  --require-comparator     Compare named targets and fail unless independent statement comparison confirms a match
   --force                  Bypass v1 static pre-gate (e.g. >15k LoC local verification)
   --out <file>             Write output JSON to file (defaults to stdout)
   --static-out <file>      Also write combined cleansheet-report.v1.json
@@ -443,6 +450,7 @@ export function runCli(argv: string[]): number {
   if (opts.challengeExport) pyArgs.push('--challenge-export', opts.challengeExport);
   for (const theorem of opts.theorems) pyArgs.push('--theorem', theorem);
   if (opts.runComparator) pyArgs.push('--run-comparator');
+  if (opts.requireComparator) pyArgs.push('--require-comparator');
 
   const tmpOut = opts.outPath || '';
   if (tmpOut) {

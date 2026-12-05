@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { buildDynamicCacheKey, isCryptographicallyVerifiedAttestation, parseDynamicReportV2 } from '../src/core';
-import { handleVerifyStatusEndpoint, type WorkerKvStore } from '../cloudflare-worker/src/verify';
+import {
+  handleVerifyRecordEndpoint,
+  handleVerifyStatusEndpoint,
+  type WorkerKvStore,
+} from '../cloudflare-worker/src/verify';
 import { deriveDynamicMonitorStatus } from '../monitor-worker/src/audit/dynamic';
+import { parseCliArgs } from '../v2/cli';
 
 const commit = 'c'.repeat(40);
 const report = { schemaVersion: 'cleansheet-dynamic.v2', verifierVersion: '2.2.0',
@@ -81,5 +86,41 @@ describe('scoped verification evidence', () => {
     expect(body.status).toBe('queued');
     expect(body.cacheKey).toBe(currentKey);
     expect(body.phase).toBe('offline_build');
+  });
+  it('clears pending comparator entry on early failure when /verify/record receives runComparator: true and parses --require-comparator', async () => {
+    expect(parseCliArgs(['verify', '.', '--require-comparator']).requireComparator).toBe(true);
+    const store = new Map<string, string>();
+    const compKey = buildDynamicCacheKey('org', 'repo', commit, '', '2.2.0', true);
+    store.set(`pending:${compKey}`, JSON.stringify({ status: 'queued', queuedAt: '2026-12-05T00:00:00Z' }));
+    const kv: WorkerKvStore = {
+      get: async (k) => store.get(k) ?? null,
+      put: async (k, v) => { store.set(k, v); },
+      delete: async (k) => { store.delete(k); },
+    };
+    const earlyFailReport = {
+      schemaVersion: 'cleansheet-dynamic.v2',
+      verifierVersion: '2.2.0',
+      target: { owner: 'org', repo: 'repo', commitSha: commit, subdir: '' },
+      environment: {
+        runnerEnvironment: 'github-hosted',
+        workflowRef: 'ANRGUSC/cLEANsheet/.github/workflows/verify.yml@main',
+      },
+      build: { passed: false, status: 'fail_packaging', errorSummary: 'Missing lean-toolchain' },
+      axioms: { clean: false, checkedTheorems: 0 },
+    };
+    const req = new Request('https://worker.example/verify/record', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer secret-token' },
+      body: JSON.stringify({ report: earlyFailReport, runComparator: true }),
+    });
+    const res = await handleVerifyRecordEndpoint(
+      req,
+      { VERIFY_CALLBACK_SECRET: 'secret-token' },
+      { kv, fetchImpl: fetch, makeJsonResponse: (b, status) => new Response(JSON.stringify(b), { status }) },
+      null,
+    );
+    expect(res.status).toBe(200);
+    expect(store.has(`pending:${compKey}`)).toBe(false);
+    expect(store.has(`result:${compKey}`)).toBe(true);
   });
 });

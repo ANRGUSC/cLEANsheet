@@ -332,6 +332,7 @@ jobs:
           payload = {
               "report": report,
               "checkRunUrl": os.environ.get("RUN_URL", ""),
+              "runComparator": os.environ.get("CLEANSHEET_COMPARATOR", "").lower() == "true",
           }
           print(json.dumps(payload))
           PY

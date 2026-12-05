@@ -717,6 +717,7 @@ def main() -> None:
     ap.add_argument("--lake-targets", nargs="*", default=[])
     ap.add_argument("--module-prefixes", nargs="*", default=[])
     ap.add_argument("--run-comparator", action="store_true")
+    ap.add_argument("--require-comparator", action="store_true", help="Fail unless independent statement comparison confirms a match")
     ap.add_argument("--theorem", action="append", default=[], help="Expected theorem name (repeatable)")
     ap.add_argument("--nanoda", action="store_true")
     ap.add_argument("--replay-env", help="Compare unset and 1 for a reviewer-identified CLEANSHEET_INPUT_* variable within declared support")
@@ -882,14 +883,16 @@ def main() -> None:
         subdir=args.subdir,
     )
     _log(f"[Phase B] Running --network=none isolated container ({mode}) ...")
-    from verify_exports import checked_names, sanitized_comparator, MAX_BYTES
+    from verify_exports import checked_names, sanitized_comparator, MAX_BYTES, STANDARD
     from review_sources import annotate, readme_targets
     targets = checked_names(args.theorem) if args.theorem else []
     policy = {"toolchain": toolchain, "targets": targets, "secondary": args.nanoda,
               "targetOrigin": "reviewer" if targets else "build axiom sample",
               "challengeOrigin": "independent export" if args.challenge_export else "repository"}
+    wants_comparator = bool(args.run_comparator or args.require_comparator or args.challenge_export)
+    require_comparator = bool(args.require_comparator or args.challenge_export)
     comparison_issue = None
-    if args.run_comparator or args.challenge_export:
+    if wants_comparator:
         cfg = (proj_dir / "comparator.json").resolve()
         try:
             if not cfg.is_relative_to(repo_dir) or cfg.stat().st_size > 65536:
@@ -900,7 +903,18 @@ def main() -> None:
             if not targets:
                 policy["targetOrigin"] = "repository comparator.json"
         except FileNotFoundError:
-            comparison_issue = {"status": "unavailable", "detail": "No comparator.json"}
+            if args.challenge_export and targets:
+                policy["comparison"] = sanitized_comparator({
+                    "challenge_module": "Challenge",
+                    "solution_module": "Solution",
+                    "theorem_names": targets,
+                    "permitted_axioms": list(STANDARD),
+                }, targets)
+                policy["useBuiltModules"] = True
+            elif args.challenge_export:
+                comparison_issue = {"status": "inconclusive", "detail": "No comparator.json and no --theorem targets supplied"}
+            else:
+                comparison_issue = {"status": "unavailable", "detail": "No comparator.json"}
         except (ValueError, TypeError, KeyError, OSError) as exc:
             comparison_issue = {"status": "inconclusive", "detail": str(exc)}
 
@@ -980,7 +994,7 @@ def main() -> None:
         phase_b_res=phase_b_res,
     )
     report["verificationEvidence"] = evidence
-    if args.run_comparator or args.challenge_export:
+    if wants_comparator:
         comparison = evidence.get("statementComparison", {})
         report["comparator"] = {"ran": comparison.get("status") in ("accepted", "rejected"),
                                 "passed": comparison.get("status") == "accepted",
@@ -989,10 +1003,11 @@ def main() -> None:
 
     ok = report["build"]["passed"] and report["axioms"]["clean"]
     rejected = any(evidence.get(k, {}).get("status") == "rejected" for k in ("proofReplay", "axiomPolicy", "secondChecker", "statementComparison"))
+    comp_status = evidence.get("statementComparison", {}).get("status")
     requested_comparison_passed = (
-        not (args.run_comparator or args.challenge_export)
-        or report["comparator"]["passed"]
-        or (not args.challenge_export and comparison_issue and comparison_issue["status"] == "unavailable")
+        not wants_comparator
+        or comp_status == "accepted"
+        or (not require_comparator and comp_status == "unavailable")
     )
     sys.exit(0 if ok and not rejected and requested_comparison_passed and not evidence["sourceReplay"].get("gradeAffecting") else 1)
 

@@ -455,7 +455,8 @@ def run_lake_mode(args: argparse.Namespace, work_repo: Path, env: dict[str, str]
             comparison = policy.get("comparison")
             outputs = [("solution", built_mods)]
             if comparison:
-                outputs = [("solution", [comparison["solution_module"]])]
+                if not policy.get("useBuiltModules"):
+                    outputs = [("solution", [comparison["solution_module"]])]
                 if policy["challengeOrigin"] == "repository":
                     outputs.append(("challenge", [comparison["challenge_module"]]))
             export_names = list(targets)
@@ -470,7 +471,7 @@ def run_lake_mode(args: argparse.Namespace, work_repo: Path, env: dict[str, str]
                 if len(modules) > 256:
                     result["export_error"] = "Export module limit (256)"
                     break
-                if comparison:
+                if comparison and not (role == "solution" and policy.get("useBuiltModules")):
                     code, _, error, _, _ = _run_cmd(["lake", "build", *modules], proj_dir, args.timeout, env)
                     if code:
                         result["export_error"] = _tail(error, 500)

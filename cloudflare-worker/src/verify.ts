@@ -846,7 +846,7 @@ export async function handleVerifyRecordEndpoint(
     return deps.makeJsonResponse({ error: 'Unauthorized callback.' }, 401, corsOrigin);
   }
 
-  let body: { report?: unknown; checkRunUrl?: string };
+  let body: { report?: unknown; checkRunUrl?: string; runComparator?: boolean };
   try {
     body = (await request.json()) as typeof body;
   } catch {
@@ -889,7 +889,16 @@ export async function handleVerifyRecordEndpoint(
 
   const kv = deps.kv ?? env.VERIFY_CACHE;
   const now = (deps.now ?? (() => new Date()))();
-  const cacheKey = buildDynamicCacheKey(owner, repo, att.commitSha, att.subdir ?? '', att.verifierVersion ?? '2.0.0', Boolean(rawReport.comparator));
+  const runComparator =
+    typeof body.runComparator === 'boolean' ? body.runComparator : Boolean(rawReport.comparator);
+  const cacheKey = buildDynamicCacheKey(
+    owner,
+    repo,
+    att.commitSha,
+    att.subdir ?? '',
+    att.verifierVersion ?? '2.0.0',
+    runComparator,
+  );
 
   if (kv) {
     if (att.buildStatus !== 'fail_runner') {

@@ -111,10 +111,14 @@ def verify(policy, root, bindir, timeout):
     official = bindir / "leanchecker"
     if not official.is_file() or not (bindir / "leanexport").is_file():
         out["proofReplay"] = {"status": "unavailable", "tool": "leanchecker --from-export"}
+        if policy.get("comparison"):
+            out["statementComparison"] = {"status": "unavailable", "detail": "toolchain lacks export-based comparison"}
         return out
     probe = run_checker([official, "--from-export"], min(timeout, 10))
     if "Exactly one export file expected" not in probe.get("detail", ""):
         out["proofReplay"] = {"status": "unavailable", "detail": "checker did not advertise export replay"}
+        if policy.get("comparison"):
+            out["statementComparison"] = {"status": "unavailable", "detail": "toolchain lacks export-based comparison"}
         return out
     artifact = inventory(solution, targets)
     out["artifact"] = artifact
