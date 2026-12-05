@@ -14,7 +14,7 @@ Every promotion was Silver to Gold. The remaining three papers reported addition
 
 All 2,509 baseline missing-AI-disclosure warnings disappeared. All 2,509 packages explicitly declared autonomous formalization, including 69 without a model name. All 2,648 missing-build-CI warnings remain visible. Missing CI can coexist with Static Gold. Reviewer inspection found substantive evidence in four of four selected flagged correspondence cases and demonstrable misses in two of four flagged witness cases. The other two witness judgments were inconclusive. These reviewed cases do not establish an overall accuracy rate.
 
-The branch linked a paper item to an owned declaration in 1,639 packages. Another 700 had tables with code or file references that the scanner could not resolve. It surfaced candidate witnesses in 2,385 packages. These counts measure discoverability. The per-package CSV preserves finding IDs from both runs so readers can inspect added and removed warnings.
+The refreshed CSV uses [auditor revision 132ea88](https://github.com/ANRGUSC/cLEANsheet/commit/132ea8845518a67247248498495fac0f93f88903) on all 2,648 original sample inputs and all three supplemental controls. All 2,651 scans completed. Compared with the earlier PR artifact at `9393376`, 294 sampled packages changed finding IDs and all sampled grades stayed the same. The branch linked a paper item to an owned declaration in 1,904 packages. Another 437 had tables with code or file references that the scanner could not resolve. A further 307 had no detected correspondence table or mapping. It surfaced candidate witnesses in 2,385 packages. These counts measure discoverability. The per-package CSV preserves finding IDs from both runs so readers can inspect added and removed warnings.
 
 ## The trust decision
 
@@ -26,9 +26,27 @@ The new Gold route requires a direct dependency at the reviewed checker revision
 | 2305.12803 | `SimpleGraph.IsBipartite.exists_isMatching_isVertexCover` | [Intro, line 218](https://github.com/google-deepmind/formal-papers-2023/blob/817f46184552b72ec77ee6943dfce191d9fe96c6/arxiv/2305.12803/Papers/arxiv_2305_12803/Intro.lean#L218) |
 | 2302.02505 | `PaperLib.MultidimYoungDiagram.koutschanKauersZeilberger_qTSPP` | [Enumerations, line 487](https://github.com/google-deepmind/formal-papers-2023/blob/817f46184552b72ec77ee6943dfce191d9fe96c6/arxiv/2302.02505/Papers/arxiv_2302_02505/Enumerations.lean#L487) |
 
-The supplemental Catalan paper stays Silver. Its appendix calls `Nat.mihailescu_catalan` in the proof of `kappaTransition_not_int`. The authors distinguish that appendix from their main finite-*n* result. Removing only the extra assumption from the manifest leaves the branch score at Silver and produces a source-linked discrepancy. The fully qualified source check covers four reviewed exports at this pin. Short names, dot notation and transitive use generally require elaboration. The three source links above come from manual inspection. The six named exports independently replayed in the earlier study cover three other papers. None of the paired grades measures package-wide kernel verification. [Appendix call](https://github.com/google-deepmind/formal-papers-2026/blob/18792c65c1a00793f457747d168fb4eef3dd5513/arxiv/2608.06810/Papers/arxiv_2608_06810/Asymptotics.lean#L1379) · [Upstream megatheorem](https://github.com/google-deepmind/formal-papers/blob/73c76b4ba5589d4214cc55baeacc7d3984d29c86/PaperLib/NumberTheory/ExponentialEquation/Catalan.lean#L65)
+The supplemental Catalan paper stays Silver. Its appendix calls `Nat.mihailescu_catalan` in the proof of `kappaTransition_not_int`. The authors distinguish that appendix from their main finite-*n* result. The original independent kernel replay covered six named exports in three other papers. The paired grades and the redaction experiment below measure Stage 1 static evidence. [Appendix call](https://github.com/google-deepmind/formal-papers-2026/blob/18792c65c1a00793f457747d168fb4eef3dd5513/arxiv/2608.06810/Papers/arxiv_2608_06810/Asymptotics.lean#L1379) · [Upstream megatheorem](https://github.com/google-deepmind/formal-papers/blob/73c76b4ba5589d4214cc55baeacc7d3984d29c86/PaperLib/NumberTheory/ExponentialEquation/Catalan.lean#L65)
 
 Review changed two rules. First, a checker is evidence of auditability, while a reported or referenced extra assumption caps the package even when CI also qualifies. Existing Bronze blockers take precedence. Second, the documentation scanner reports where a paper item and a declaration appear together. File-only references and witness-shaped statements remain questions for reviewers. The study did not identify a consequential failure that justified introducing Tree-sitter.
+
+## Pre-merge checks on the pinned packages
+
+**Redaction.** For each paper below, we first scanned the unchanged package. We then deleted exactly its nonstandard entry from `formalization.yaml`'s `status.axioms` list in memory, kept the three standard entries and all Lean files unchanged, and ran the same auditor again. The CSV records the unchanged packages only.
+
+| Paper | Unchanged at 132ea88 | Edited manifest at fadf84d | Edited manifest at 132ea88 | Source reference at 132ea88 |
+| --- | --- | --- | --- | --- |
+| 2410.02393 | Silver | Gold | Silver | `Preliminaries.lean:119` (dot notation) |
+| 2305.12803 | Silver | Gold | Silver | `Intro.lean:218` (dot notation) |
+| 2302.02505 | Silver | Gold | Silver | `Enumerations.lean:487` (short name) |
+| 2608.06810 (supplemental) | Silver | Silver | Silver | `Asymptotics.lean:1379` (qualified name) |
+
+All four edited runs produced an `imported_assumption_reference` at the manually reviewed line and identified the name missing from the edited manifest. The published manifests disclose all four assumptions. On short names, the warning describes a possible match under a direct import. Determining transitive use for a particular theorem requires elaboration or a kernel axiom report. [Previous auditor](https://github.com/ANRGUSC/cLEANsheet/commit/fadf84d87efd77233329b9e7e0535ac7cc6e5490)
+
+**Staged README ownership.** We isolated the root README on the real `arxiv/2410.02393` snapshot by blanking the package documentation in memory. We checked README presence, scope, AI disclosure, axiom disclosure and paper-to-declaration mapping directly, so the package's YAML disclosure could not mask a README error. Repeating each variant with another package's paths visible gave the same results as staging the selected paper alone.
+
+- The original period README and a control naming only another paper supplied none of the five signals. A root README headed by `For arxiv/2410.02393:` or `For all packages in this repository.` supplied all five when followed by a scope note, disclosures and a row mapping Theorem 2.1 to `theorem_2_1_a`.
+- Two controlled cases expose limits of this revision. Changing the colon after the selected ID to a period lost all five signals. Starting a mixed README with `All packages use Lean.` and putting the disclosures and table under `For arxiv/2407.10682 only:` incorrectly credited those claims to the selected paper. The ownership test accepts or rejects the entire document. These edits were made only for this experiment. None of the 23 actual period-root READMEs named the selected paper or matched the scanner's all-packages wording on the staged inputs.
 
 ## Reproduce a result
 
