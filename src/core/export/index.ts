@@ -37,9 +37,10 @@ const BADGE_COLORS: Record<HygieneTier, string> = {
  */
 export function buildShieldsBadgeMarkdown(report: ScorecardReportV1): string {
   const scopeWord = report.summary.verificationScope === 'dynamic-verified' ? 'Verified' : 'Static';
+  const tier = report.summary.incompleteScan ? `Provisional ${report.summary.tier}` : report.summary.tier;
   const color = BADGE_COLORS[report.summary.tier];
-  const imgUrl = `https://img.shields.io/badge/cLEANsheet_${scopeWord}-${report.summary.tier}-${color}?style=flat-square`;
-  const alt = `cLEANsheet ${scopeWord}: ${report.summary.tier}`;
+  const imgUrl = `https://img.shields.io/badge/cLEANsheet_${scopeWord}-${encodeURIComponent(tier)}-${color}?style=flat-square`;
+  const alt = `cLEANsheet ${scopeWord}: ${tier}`;
   if (report.target.permalink) {
     return `[![${alt}](${imgUrl})](${report.target.permalink})`;
   }
@@ -70,6 +71,9 @@ export function formatReportMarkdown(report: ScorecardReportV1): string {
     `- **Detected Paradigm:** \`${report.summary.authoringParadigm}\`${report.summary.operationalCoreModel ? ' · Zero-Mathlib Core Model' : ''}`,
   ];
 
+  if (report.target.auditInputSha256) lines.push(`- **Local audit input SHA-256:** \`${report.target.auditInputSha256}\``);
+  if (report.summary.scannedLeanFiles !== undefined) lines.push(`- **Lean files scanned:** ${report.summary.scannedLeanFiles} of ${report.summary.ownedLeanFiles}`);
+  for (const file of report.summary.skippedFiles ?? []) lines.push(`- Skipped \`${file.path}\` — ${file.reason}`);
   if (report.summary.decisionReasons?.length) lines.push('- **Static decision:** ' + report.summary.decisionReasons.join('. '));
   if (report.summary.goldEvidence.length > 0 && report.summary.tier !== 'Gold') {
     lines.push(`- **Audit Evidence:** ${report.summary.goldEvidence.join(', ')}`);

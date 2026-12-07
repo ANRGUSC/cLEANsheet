@@ -469,7 +469,10 @@ export function renderVerdictCard(
       ? h(
           'div',
           { className: 'callout callout-warn' },
-          `${summary.failedFetchCount} file(s) could not be fetched or exceeded size limits. Static Gold is withheld until a complete scan succeeds.`,
+          `Provisional tier. ${summary.failedFetchCount} file(s) could not be scanned.`,
+          summary.scannedLeanFiles === undefined ? null : h('p', null, `${summary.scannedLeanFiles} of ${summary.ownedLeanFiles} owned Lean files scanned.`),
+          summary.skippedFiles?.length ? h('details', null, h('summary', null, 'Skipped files'),
+            h('ul', null, ...summary.skippedFiles.map(file => h('li', null, h('code', null, file.path), ` — ${file.reason}`)))) : null,
         )
       : null,
 

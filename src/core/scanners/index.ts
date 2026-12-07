@@ -1,4 +1,5 @@
 import { scanLeanCorpus } from './lean-files';
+import { buildAxiomAuditTemplate } from './axiom-template';
 import { scanPackageEvidence } from './package-evidence';
 import { scanPackaging } from './packaging';
 import { scanProvenance } from './provenance';
@@ -27,6 +28,7 @@ export function extractAllSignals(
   }
 
   return {
+    axiomAuditTemplate: buildAxiomAuditTemplate(snapshot, workspace, packaging, corpus.declarations, provenance.mapping?.declaration.name),
     packageEvidence: scanPackageEvidence(snapshot, workspace, corpus.semantics.theoremCount),
     soundness: corpus.soundness,
     metaprog: corpus.metaprog,

@@ -2,6 +2,14 @@
 
 Reuses `src/core/` static analysis directly alongside the `v2/sandbox/` two-phase offline Docker clean-room verifier to produce combined static + dynamic `cleansheet-dynamic.v2.json` reports locally or inside GitHub Actions.
 
+## Reading local results
+
+The JSON scorecard records how many owned Lean files were discovered and scanned. An incomplete run lists skipped paths and reasons. Its displayed static tier and exported badges are provisional. An empty file counts as scanned when its contents were read.
+
+The CLI records a full SHA-256 in `report.target.auditInputSha256`. It covers the sorted file inventory, decoded audit inputs (including the toolchain, Lake files, and documentation), unread file sizes, selected scope, requested theorem names, and read limit. Compare this field across local runs. `commitSha` still identifies the Git revision when one is available. Compare tool and rubric versions alongside the digest.
+
+To generate a script for particular results, run `node dist-cli/cleansheet-cli.mjs static ./my-project --theorem Paper.main --out audit.json`. Repeat `--theorem` for additional declarations. `report.requestedAxiomAudit` contains the generated Lean source even if the package already supplies its own audit. Review the imports and run the script with the project's pinned Lean toolchain. Ambiguous names or source roots receive an explanatory comment. Without a selection, remediation prefers a documented paper-to-Lean correspondence, then offers explicitly labeled samples.
+
 ## Quickstart
 
 ```bash

@@ -346,7 +346,7 @@ Options:
   --lake-target <name>     Optional explicit Lake target (repeatable)
   --module-prefix <name>   Optional explicit axiom-audit module prefix (repeatable)
   --replay-env <name>      Rebuild with an admissible CLEANSHEET_INPUT_* variable unset and set to 1
-  --theorem <name>         Replay and review this declaration (repeatable)
+  --theorem <name>         Select a theorem for the static audit template or dynamic replay (repeatable)
   --nanoda                 Run bundled Nanoda on the official checker input
   --challenge-export <f>   Use an independently supplied challenge export (works without comparator.json if --theorem is given; requires match)
   --run-comparator         Compare named targets best-effort using pinned Lake exports (unavailable on older toolchains does not fail)
@@ -378,6 +378,7 @@ export function runCli(argv: string[]): number {
     repo: opts.repo || undefined,
     commitSha: opts.commitSha || undefined,
     subdir: opts.subdir || undefined,
+    requestedTheorems: opts.theorems,
   });
 
   if (opts.command === 'static') {

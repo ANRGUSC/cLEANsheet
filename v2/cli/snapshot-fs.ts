@@ -80,6 +80,7 @@ export interface LocalSnapshotOptions {
   repo?: string;
   commitSha?: string;
   subdir?: string;
+  requestedTheorems?: string[];
 }
 
 /**
@@ -94,9 +95,8 @@ export function buildSnapshotFromLocalDir(options: LocalSnapshotOptions): RepoSn
   }
 
   const allPaths: string[] = [];
-  const files: Record<string, string> = {};
-  const oversized = new Set<string>();
-  const hash = createHash('sha256');
+  const files: Record<string, string> = Object.create(null);
+  const oversized = new Map<string, number>();
 
   function walk(currentAbs: string, relPrefix: string): void {
     const entries = readdirSync(currentAbs, { withFileTypes: true }).sort((a, b) =>
@@ -118,14 +118,8 @@ export function buildSnapshotFromLocalDir(options: LocalSnapshotOptions): RepoSn
         if (st.size <= MAX_READ_BYTES) {
           const content = readFileSync(absFile, 'utf8');
           files[posixPath] = content;
-          if (posixPath.endsWith('.lean')) {
-            hash.update(posixPath);
-            hash.update('\0');
-            hash.update(content);
-            hash.update('\0');
-          }
         } else {
-          oversized.add(posixPath);
+          oversized.set(posixPath, st.size);
         }
       }
     }
@@ -133,10 +127,18 @@ export function buildSnapshotFromLocalDir(options: LocalSnapshotOptions): RepoSn
 
   walk(rootDir, '');
 
+  // File presence also affects grading, for example licenses and dependency paths.
+  // JSON framing distinguishes absent, empty and unread contents, including NULs.
+  const hash = createHash('sha256');
+  hash.update(JSON.stringify(['cleansheet-local-v1', MAX_READ_BYTES, options.subdir?.trim() || '', options.requestedTheorems ?? []]));
+  for (const name of [...allPaths].sort()) {
+    hash.update(JSON.stringify([name, files[name] ?? null, oversized.get(name) ?? null]));
+  }
+  const auditInputSha256 = hash.digest('hex');
   const resolvedSha =
     options.commitSha?.trim() ||
     detectGitCommitSha(rootDir) ||
-    hash.digest('hex').slice(0, 40);
+    auditInputSha256.slice(0, 40);
 
   const repoName = options.repo?.trim() || path.basename(rootDir);
   const owner = options.owner?.trim() || 'local';
@@ -146,6 +148,8 @@ export function buildSnapshotFromLocalDir(options: LocalSnapshotOptions): RepoSn
     owner,
     repo: repoName,
     commitSha: resolvedSha,
+    auditInputSha256,
+    requestedTheorems: options.requestedTheorems,
     subdir: options.subdir?.trim() || undefined,
     allPaths,
     files,
@@ -153,10 +157,11 @@ export function buildSnapshotFromLocalDir(options: LocalSnapshotOptions): RepoSn
   if (oversized.size) {
     const scope = resolveScopedWorkspace(snapshot);
     const selected = new Set([...scope.ownedLeanPaths, ...scope.readmePaths, ...scope.companionDocPaths,
-      ...scope.inRepoTexPaths, ...scope.ciWorkflowPaths, scope.leanToolchainPath, scope.lakeManifestPath, scope.lakefilePath]);
+      ...scope.inRepoTexPaths, ...scope.ciWorkflowPaths, ...scope.comparatorConfigPaths, ...scope.licensePaths,
+      scope.leanToolchainPath, scope.lakeManifestPath, scope.lakefilePath]);
     if (scope.lakefilePath) selected.add(scope.lakefilePath.replace(/[^/]+$/, 'formalization.yaml'));
-    snapshot.failedFetches = [...oversized].filter(p => selected.has(p))
-      .map(path => ({ path, reason: 'Exceeds the local snapshot read limit' }));
+    snapshot.failedFetches = [...oversized].filter(([path]) => selected.has(path))
+      .map(([path, size]) => ({ path, reason: `${size} bytes exceeds the ${MAX_READ_BYTES}-byte local read limit` }));
   }
   return snapshot;
 }

@@ -1,10 +1,11 @@
 // Small source index for navigating static evidence. Lean elaboration is required
 // to resolve arbitrary aliases, notation and transitive dependencies.
-export interface DeclarationLocation { name: string; path: string; line: number }
+export interface DeclarationLocation { name: string; path: string; line: number; exportedTheorem: boolean }
 export type DeclarationIndex = Map<string, DeclarationLocation | null>;
 
 export function indexDeclarations(lines: string[], path: string, index: DeclarationIndex): void {
-  const scopes: Array<{ kind: 'namespace' | 'section'; name: string }> = [];
+  const scopes: Array<{ kind: 'namespace' | 'section'; name: string; visibility?: string }> = [];
+  const modular = lines.some(line => /^\s*module\s*$/.test(line));
   for (const [i, line] of lines.entries()) {
     const scope = /^\s*(?:(?:public|private|noncomputable)\s+)?(namespace|section|end)\b(?:\s+([\p{L}_][\p{L}\p{N}_.']*))?/u.exec(line);
     if (scope) {
@@ -27,10 +28,10 @@ export function indexDeclarations(lines: string[], path: string, index: Declarat
         }
       } else if (scope[1] === 'namespace') {
         for (const seg of (scope[2] ?? '').split('.').filter(Boolean)) {
-          scopes.push({ kind: 'namespace', name: seg });
+          scopes.push({ kind: 'namespace', name: seg, visibility: /^\s*(public|private)\s+/.exec(line)?.[1] });
         }
       } else {
-        scopes.push({ kind: 'section', name: scope[2] ?? '' });
+        scopes.push({ kind: 'section', name: scope[2] ?? '', visibility: /^\s*(public|private)\s+/.exec(line)?.[1] });
       }
       continue;
     }
@@ -38,8 +39,13 @@ export function indexDeclarations(lines: string[], path: string, index: Declarat
     if (!decl) continue;
     const name = decl[1]!;
     const nsParts = scopes.filter((s) => s.kind === 'namespace' && s.name).map((s) => s.name);
-    const full = [...nsParts, name].join('.');
-    const location = { name: full, path, line: i + 1 };
+    const full = name.startsWith('_root_.') ? name.slice(7) : [...nsParts, name].join('.');
+    const header = decl[0].slice(0, -name.length);
+    const visibility = /\b(public|private)\b/.exec(header)?.[1] ??
+      scopes.filter(scope => scope.visibility).at(-1)?.visibility;
+    const exportedTheorem = /\b(?:theorem|lemma)\s*$/.test(header) &&
+      (visibility === 'public' || (!modular && visibility !== 'private'));
+    const location = { name: full, path, line: i + 1, exportedTheorem };
     const fullParts = full.split('.');
     const keys = new Set<string>([full, name]);
     for (let k = 1; k < fullParts.length; k++) {

@@ -571,12 +571,7 @@ export function buildRemediationPlan(
       template: {
         filename: 'Audit.lean',
         language: 'lean',
-        content: [
-          `import ${primaryLib}`,
-          '',
-          '-- Verify transitive axioms for all main paper theorems:',
-          ...sampleTheorems.map((t) => `#print axioms ${t}`),
-        ].join('\n'),
+        content: signals.axiomAuditTemplate,
       },
     });
   }

@@ -818,7 +818,7 @@ export function evaluateRubric(
   const badgeLabel = hasVerifiedDynamic
     ? 'cLEANsheet Verified Gold'
     : incompleteScan
-      ? `cLEANsheet Static ${tier} (Incomplete Scan)`
+      ? `cLEANsheet Provisional Static ${tier} (Incomplete Scan)`
       : `cLEANsheet Static ${tier}`;
 
   return {
