@@ -1,0 +1,274 @@
+{
+  "report": {
+    "schemaVersion": "cleansheet-report.v1",
+    "rubricVersion": "1.1.0",
+    "toolVersion": "2.11.0",
+    "generatedAt": "2026-12-07T06:03:17.846Z",
+    "target": {
+      "sourceKind": "local-zip",
+      "owner": "local",
+      "repo": "Resolution",
+      "commitSha": "9f163adf305b07cda89d8b6a654f74765497a4f9",
+      "isBehindDefaultBranchHead": false
+    },
+    "summary": {
+      "tier": "Silver",
+      "verificationScope": "static",
+      "badgeLabel": "cLEANsheet Static Silver",
+      "incompleteScan": false,
+      "failedFetchCount": 0,
+      "goldEvidence": [],
+      "decisionReasons": [
+        "No qualifying Gold evidence route detected (one route suffices)"
+      ],
+      "leanToolchain": "leanprover/lean4:v4.33.1",
+      "authoringParadigm": "P1",
+      "operationalCoreModel": false,
+      "ownedLeanFiles": 38409,
+      "ownedLoc": 4097757,
+      "excludedLoc": 0,
+      "theoremCount": 217880,
+      "defCount": 49950
+    },
+    "categories": [
+      {
+        "id": 1,
+        "key": "soundness_tcb",
+        "title": "Soundness & TCB Hygiene",
+        "status": "Warn",
+        "surveyModes": [
+          "Layer B — Mode #6"
+        ],
+        "metrics": {
+          "sorryCount": 0,
+          "p4ChallengeStubCount": 0,
+          "sorryAxCount": 0,
+          "admitCount": 0,
+          "customAxiomCount": 0,
+          "nativeDecideCount": 0,
+          "printAxiomsCount": 0,
+          "hasAuditEvidence": false,
+          "scopedCheckerAvailable": false
+        },
+        "findings": [
+          {
+            "ruleId": "missing_axiom_audit",
+            "severity": "warn",
+            "message": "No author-supplied `#print axioms` / `Lean.collectAxioms` audit script or CI axiom/kernel check detected."
+          }
+        ]
+      },
+      {
+        "id": 2,
+        "key": "metaprogramming_spec",
+        "title": "Metaprogramming & Spec Integrity",
+        "status": "Pass",
+        "surveyModes": [
+          "Layer B — Modes #5 & #7"
+        ],
+        "metrics": {
+          "unsafeCount": 0,
+          "evalCount": 0,
+          "highRiskMetaprogCount": 0,
+          "benignNotationCount": 33,
+          "hasPinnedSpecPair": false,
+          "hasComparatorConfig": false
+        },
+        "findings": [
+          {
+            "ruleId": "benign_local_notation",
+            "severity": "info",
+            "message": "Detected 33 benign `local`/`scoped` notation/fixity declaration(s) (informational; does not block Gold).",
+            "path": "Foliation/CodimOne/ClosedForms/AdjointJordanDecomposition.lean",
+            "line": 32
+          }
+        ]
+      },
+      {
+        "id": 3,
+        "key": "build_packaging",
+        "title": "Build Reproducibility & Packaging",
+        "status": "Warn",
+        "surveyModes": [
+          "Layer C — Mode #12"
+        ],
+        "metrics": {
+          "hasLeanToolchain": true,
+          "leanToolchain": "leanprover/lean4:v4.33.1",
+          "hasLakefile": true,
+          "hasDefaultTarget": true,
+          "hasLakeManifest": true,
+          "lakeManifestWaivedZeroDep": false,
+          "thirdPartyDepCount": 0,
+          "escapingRelativeDepCount": 0,
+          "hasCiBuild": false,
+          "ciSignalCount": 0
+        },
+        "findings": [
+          {
+            "ruleId": "missing_ci_build",
+            "severity": "warn",
+            "message": "No GitHub Actions / GitLab CI workflow running `lake build` detected."
+          }
+        ]
+      },
+      {
+        "id": 4,
+        "key": "semantic_grounding",
+        "title": "Semantic Grounding & Authoring Paradigm",
+        "status": "Warn",
+        "surveyModes": [
+          "Layer A Proxies — Modes #1, #3, #4"
+        ],
+        "metrics": {
+          "mathlibImportFiles": 3454,
+          "operationalCoreModel": false,
+          "theoremCount": 217880,
+          "defCount": 49950,
+          "nonVacuityWitnessCount": 45,
+          "totalizationHazardCount": 33792,
+          "authoringParadigm": "P1"
+        },
+        "findings": [
+          {
+            "ruleId": "witness_candidate",
+            "severity": "info",
+            "path": "Desingularization/AlgebraicIndependence/AdjoinAlgebraicIndependent.lean",
+            "line": 11,
+            "message": "Candidate witness declaration: exists_mvPolynomial_aeval_eq_of_mem_adjoin. Check whether its conclusion supplies the hypotheses of the claimed result together."
+          },
+          {
+            "ruleId": "post_hoc_paradigm_p1",
+            "severity": "warn",
+            "message": "Repository appears formalized independently of a machine-linked spec or blueprint (Paper: Paradigm P1). To help reviewers check that Lean statements match the paper, consider a Lean blueprint linking LaTeX to declarations (P3) or separating fixed theorem statements in a Spec/Challenge file from proofs (P4)."
+          },
+          {
+            "ruleId": "totalization_hazards_review",
+            "severity": "info",
+            "message": "Detected 33792 Lean default-value / totalization operation(s) in statement headers & definitions (review triage — informational): `ENNReal.toReal`/`toNNReal`/`ofReal` (502; ⊤.toReal = 0), `Filter.limUnder` (36; arbitrary default when limit does not exist), `Function.invFun` (9; arbitrary default outside range), `sInf`/`sSup`/`iInf`/`iSup` (1882; sInf ∅ = 0 in ℝ/ℕ), `tsum` (`∑'`) (375; 0 when not summable), `deriv`/`fderiv` (1; 0 when not differentiable), +4 more. Verify hypotheses guard denominators, domains, finiteness, and integrability.",
+            "path": "Desingularization/LogResolution/ExistenceOfResolution/FunctorialResolution/MovesOverBase/ChartConditions.lean",
+            "line": 125,
+            "snippet": "(Real.toNNReal (_root_.Desingularization.LogResolution.ExistenceOfResolution.TorsorDescent.untiltIdealNorm (_root_.Desingularization.LogResolution.ExistenceOfR…"
+          }
+        ]
+      },
+      {
+        "id": 5,
+        "key": "scale_modularity",
+        "title": "Scale, Modularity & Proof Bloat",
+        "status": "Warn",
+        "surveyModes": [
+          "Layer C — Mode #10"
+        ],
+        "metrics": {
+          "ownedLeanFiles": 38409,
+          "ownedLoc": 4097757,
+          "ownedCodeLoc": 4097757,
+          "excludedLoc": 0,
+          "largestFileLoc": 5582,
+          "avgLocPerTheorem": 18.8,
+          "hasCompactSpecModule": true
+        },
+        "findings": [
+          {
+            "ruleId": "proof_bloat_over_20k",
+            "severity": "warn",
+            "message": "Paper-owned codebase (4,097,757 LoC) exceeds 20,000 LoC, which makes independent human inspection difficult — consider separating a concise summary of main statements from lengthy proof scripts (Paper: Mode #10)."
+          },
+          {
+            "ruleId": "monolithic_file",
+            "severity": "warn",
+            "message": "Monolithic Lean module detected: `LargeCharacteristic/Mixed/LogStage/PhaseOneStep.lean` (5,582 LoC > 3,000 LoC).",
+            "path": "LargeCharacteristic/Mixed/LogStage/PhaseOneStep.lean"
+          }
+        ]
+      },
+      {
+        "id": 6,
+        "key": "provenance_alignment",
+        "title": "Provenance, Scope & Manuscript Alignment",
+        "status": "Warn",
+        "surveyModes": [
+          "Layer A/C — Modes #2 & #12"
+        ],
+        "metrics": {
+          "hasReadme": false,
+          "companionDocCount": 0,
+          "hasCorrespondenceTable": false,
+          "hasScopeNote": false,
+          "hasLicense": false,
+          "hasAiDisclosure": false,
+          "reportedAuthoringMethod": null,
+          "latexTheoremEnvs": null
+        },
+        "findings": [
+          {
+            "ruleId": "missing_readme",
+            "severity": "warn",
+            "message": "No `README` file found in scope or repository root."
+          },
+          {
+            "ruleId": "missing_license",
+            "severity": "warn",
+            "message": "No `LICENSE` file or recognized repository license detected."
+          },
+          {
+            "ruleId": "missing_ai_disclosure",
+            "severity": "warn",
+            "message": "No AI-assistance / authoring provenance disclosure detected in README, companion docs, or manuscript."
+          }
+        ]
+      }
+    ],
+    "remediation": [
+      {
+        "id": "add-axiom-audit",
+        "priority": "P1",
+        "categoryId": 1,
+        "title": "Add an `Audit.lean` transitive axiom verification script",
+        "summary": "Verify that every main theorem depends only on standard Lean axioms (`propext`, `Classical.choice`, `Quot.sound`). Either route can supply the missing Gold evidence.",
+        "template": {
+          "filename": "Audit.lean",
+          "language": "lean",
+          "content": "import Desingularization\n\n-- Verify transitive axioms for all main paper theorems:\n#print axioms exists_mvPolynomial_aeval_eq_of_mem_adjoin\n#print axioms forall_eq_zero_of_mem_algebraAdjoin_of_algebraicIndependent\n#print axioms exists_eq_div_of_mem_adjoin\n#print axioms forall_eq_zero_of_mem_fieldAdjoin_of_algebraicIndependent\n#print axioms intermediateField_fg_of_essFiniteType"
+        }
+      },
+      {
+        "id": "add-github-ci",
+        "priority": "P1",
+        "categoryId": 3,
+        "title": "Add automated GitHub Actions CI running `lake build`",
+        "summary": "Run `lake build` (and your axiom audit) automatically on every push so reviewers can inspect reproducible build history. Either route can supply the missing Gold evidence.",
+        "template": {
+          "filename": ".github/workflows/lean-ci.yml",
+          "language": "yaml",
+          "content": "name: Lean CI\n\non:\n  push:\n  pull_request:\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: leanprover/lean-action@v1\n        with:\n          use-github-cache: true\n"
+        }
+      },
+      {
+        "id": "isolate-spec-and-distill",
+        "priority": "P2",
+        "categoryId": 5,
+        "title": "Isolate human-readable theorem statements in `Spec.lean` (<250 lines)",
+        "summary": "Separate concise theorem statements from large tactic proof files and distill redundant helper lemmas (Survey Mode #10)."
+      },
+      {
+        "id": "add-ai-disclosure",
+        "priority": "P2",
+        "categoryId": 6,
+        "title": "Add an AI-use & provenance disclosure note",
+        "summary": "Document any AI tools/models used during formalization and the scope of human theorem-statement auditing."
+      }
+    ]
+  },
+  "preGate": {
+    "eligible": false,
+    "reasons": [
+      "Paper-owned LoC (4,097,757) exceeds the 15,000 LoC runner pool ceiling."
+    ],
+    "exceedsCompactCeiling": true,
+    "recommendedFallback": "reviewer-fork",
+    "ownedLoc": 4097757,
+    "compactCeilingLoc": 15000
+  }
+}

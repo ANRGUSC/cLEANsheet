@@ -1,0 +1,89 @@
+{
+  "pdfs": [
+    {
+      "name": "overview.pdf",
+      "pages": 105,
+      "sha256": "4e1dd19a2ce5eab286dbed5aaf40ba3220b0e389c10ae1087ed776d5331ed74c",
+      "bytes": 974630
+    },
+    {
+      "name": "res-F-finite.pdf",
+      "pages": 116,
+      "sha256": "f9bd255938fb63338a6c133aba31beba323e190b8088a56bd208b7e2122b86b9",
+      "bytes": 1225035
+    },
+    {
+      "name": "res-local-uniformization.pdf",
+      "pages": 52,
+      "sha256": "377fae97fa425d569c4577fd79fbf9fc3bcf8de42dd81bc8489a5128ed3511e2",
+      "bytes": 691957
+    },
+    {
+      "name": "res-quasi-excellent.pdf",
+      "pages": 36,
+      "sha256": "771d2ed7694c13b9aa9ffe559155e627d1fd848f6f7329e1835ae1eb378c743c",
+      "bytes": 618144
+    },
+    {
+      "name": "res-varieties.pdf",
+      "pages": 158,
+      "sha256": "136f595e8f1f504c98f36b010a1ed87f1837bc6c75acb9635bd61f034adc8c2c",
+      "bytes": 1494842
+    }
+  ],
+  "modules": {
+    "(project root)": 3,
+    "Desingularization": 33763,
+    "Foliation": 3334,
+    "LargeCharacteristic": 757,
+    "ResolutionCharZero": 481,
+    "Together": 68,
+    "WeakFactorisation": 3
+  },
+  "largestLeanBytes": 1514696,
+  "otherFiles": [
+    "Resolution/lake-manifest.json",
+    "Resolution/lakefile.toml",
+    "Resolution/lean-toolchain"
+  ],
+  "leanFiles": 38409,
+  "physicalLeanLines": 4534001,
+  "nonemptyLeanLines": 4097757,
+  "moduleNonemptyLines": {
+    "(project root)": 93,
+    "Desingularization": 3267106,
+    "Foliation": 415554,
+    "LargeCharacteristic": 266532,
+    "ResolutionCharZero": 133329,
+    "Together": 13117,
+    "WeakFactorisation": 2026
+  },
+  "medianFileNonemptyLines": 85,
+  "filesOver3000": 6,
+  "largestFiles": [
+    [
+      5582,
+      "Resolution/LargeCharacteristic/Mixed/LogStage/PhaseOneStep.lean"
+    ],
+    [
+      5536,
+      "Resolution/Desingularization/LogResolution/FFiniteResolution/PositiveCharacteristic/ToricResolution/LogChartProperties.lean"
+    ],
+    [
+      3721,
+      "Resolution/Desingularization/SemistableReduction/FamilyLocalUniformization/PositiveCharacteristicResolution/LogChartsAndTaylorMaps.lean"
+    ],
+    [
+      3483,
+      "Resolution/LargeCharacteristic/Mixed/LogGerm/Cone.lean"
+    ],
+    [
+      3436,
+      "Resolution/LargeCharacteristic/Mixed/LogGerm/SpecialProjection.lean"
+    ],
+    [
+      3244,
+      "Resolution/LargeCharacteristic/Mixed/LogGerm/ConeRank.lean"
+    ]
+  ]
+}

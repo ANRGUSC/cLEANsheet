@@ -1,0 +1,18 @@
+[
+  {
+    "bytes": 1500000,
+    "files": 2,
+    "incomplete": false,
+    "nonblank": 3,
+    "customAxioms": 1,
+    "tier": "Bronze"
+  },
+  {
+    "bytes": 1500001,
+    "files": 2,
+    "incomplete": true,
+    "nonblank": 1,
+    "customAxioms": 0,
+    "tier": "Silver"
+  }
+]

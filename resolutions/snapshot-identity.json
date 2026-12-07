@@ -1,0 +1,18 @@
+[
+  {
+    "toolchain": "pinned",
+    "sourceIdentifier": "1d2868014aa5fca4667e55a54d5be6e5aa6d7eeb",
+    "tier": "Silver",
+    "gate": true,
+    "reasons": []
+  },
+  {
+    "toolchain": "missing",
+    "sourceIdentifier": "1d2868014aa5fca4667e55a54d5be6e5aa6d7eeb",
+    "tier": "Bronze",
+    "gate": false,
+    "reasons": [
+      "Requires an official pinned lean-toolchain (leanprover/lean4:v4.x.y); found \"none\"."
+    ]
+  }
+]
