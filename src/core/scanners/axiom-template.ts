@@ -1,4 +1,5 @@
 import { parse as parseToml } from 'smol-toml';
+import { stripLeanComments } from '../lexer/lean';
 import { dirnamePosix, isNonLibraryLeanPath } from '../scope';
 import type { PackagingSignals, RepoSnapshot, ScopedWorkspace } from '../types';
 import type { DeclarationIndex, DeclarationLocation } from './declaration-index';
@@ -16,6 +17,7 @@ function sourceRoots(snapshot: RepoSnapshot, scope: ScopedWorkspace): string[] {
     try {
       const lake = parseToml(config);
       const libs = Array.isArray(lake.lean_lib) ? lake.lean_lib : [];
+      if (lake.srcDir !== undefined && typeof lake.srcDir !== 'string') return [];
       const pkgSrc = typeof lake.srcDir === 'string' ? lake.srcDir : '.';
       dirs = [];
       for (const lib of libs) {
@@ -28,9 +30,12 @@ function sourceRoots(snapshot: RepoSnapshot, scope: ScopedWorkspace): string[] {
     } catch {
       return [];
     }
-  } else if (/\bsrcDir\b/.test(config)) return [];
-  return [...new Set(dirs.filter(parts => parts.every(p => typeof p === 'string' && !p.startsWith('/') && !p.split('/').includes('..')))
-    .map(parts => [pkg, ...parts].flatMap(p => p.split('/')).filter(p => p && p !== '.').join('/')))];
+  } else if (/\bsrcDir\b/.test(stripLeanComments(config))) return [];
+  return [...new Set(dirs.filter(parts => parts.every(p => {
+    const norm = p.replace(/\\/g, '/');
+    return !norm.startsWith('/') && !/^[A-Za-z]:/.test(norm) && !norm.split('/').includes('..');
+  }))
+    .map(parts => [pkg, ...parts].flatMap(p => p.replace(/\\/g, '/').split('/')).filter(p => p && p !== '.').join('/')))];
 }
 
 export function buildAxiomAuditTemplate(
@@ -49,9 +54,10 @@ export function buildAxiomAuditTemplate(
     checks.add(decl.name);
     return true;
   };
-  const requested = snapshot.requestedTheorems?.length ? snapshot.requestedTheorems : mapped ? [mapped] : [];
+  const explicitRequested = snapshot.requestedTheorems?.map(n => n.trim()).filter(Boolean) ?? [];
+  const requested = explicitRequested.length ? explicitRequested : mapped ? [mapped] : [];
   if (requested.length) {
-    notes.push(snapshot.requestedTheorems?.length ? '-- Reviewer-selected theorems.' : '-- Target from the documented paper-to-Lean correspondence.');
+    notes.push(explicitRequested.length ? '-- Reviewer-selected theorems.' : '-- Target from the documented paper-to-Lean correspondence.');
     for (const name of requested) {
       if (!add(declarations.get(name.replace(/^_root_\./, '')))) {
         notes.push('-- Could not resolve a unique exported theorem and source module for ' + JSON.stringify(name) + '.');

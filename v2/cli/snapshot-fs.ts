@@ -6,10 +6,11 @@ import {
   analyzeSnapshot,
   classifyExcludedPath,
   evaluateStaticPreGate,
-  extractAllSignals,
   isCompanionDocFilename,
   isLicenseFilename,
+  normalizePosixPath,
   resolveScopedWorkspace,
+  scanPackaging,
   type RepoSnapshot,
   type ScorecardReportV1,
   type StaticPreGateResult,
@@ -127,10 +128,13 @@ export function buildSnapshotFromLocalDir(options: LocalSnapshotOptions): RepoSn
 
   walk(rootDir, '');
 
+  const normalizedSubdir = options.subdir?.trim() ? normalizePosixPath(options.subdir.trim()) : '';
+  const requestedTheorems = options.requestedTheorems?.map((t) => t.trim()).filter(Boolean) ?? [];
+
   // File presence also affects grading, for example licenses and dependency paths.
   // JSON framing distinguishes absent, empty and unread contents, including NULs.
   const hash = createHash('sha256');
-  hash.update(JSON.stringify(['cleansheet-local-v1', MAX_READ_BYTES, options.subdir?.trim() || '', options.requestedTheorems ?? []]));
+  hash.update(JSON.stringify(['cleansheet-local-v1', MAX_READ_BYTES, normalizedSubdir, requestedTheorems]));
   for (const name of [...allPaths].sort()) {
     hash.update(JSON.stringify([name, files[name] ?? null, oversized.get(name) ?? null]));
   }
@@ -149,8 +153,8 @@ export function buildSnapshotFromLocalDir(options: LocalSnapshotOptions): RepoSn
     repo: repoName,
     commitSha: resolvedSha,
     auditInputSha256,
-    requestedTheorems: options.requestedTheorems,
-    subdir: options.subdir?.trim() || undefined,
+    requestedTheorems: requestedTheorems.length ? requestedTheorems : undefined,
+    subdir: normalizedSubdir || undefined,
     allPaths,
     files,
   };
@@ -177,9 +181,9 @@ export interface StaticAuditOutput {
 export function runLocalStaticAudit(options: LocalSnapshotOptions): StaticAuditOutput {
   const snapshot = buildSnapshotFromLocalDir(options);
   const workspace = resolveScopedWorkspace(snapshot);
-  const signals = extractAllSignals(snapshot, workspace);
+  const packaging = scanPackaging(snapshot, workspace);
   const report = analyzeSnapshot(snapshot);
   const preGate = evaluateStaticPreGate(report);
-  const packageDir = signals.packaging.packageDir ?? options.subdir?.trim() ?? '';
+  const packageDir = packaging.packageDir ?? (options.subdir?.trim() ? normalizePosixPath(options.subdir.trim()) : '');
   return { snapshot, report, preGate, packageDir };
 }

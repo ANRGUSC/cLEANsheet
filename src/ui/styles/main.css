@@ -489,6 +489,25 @@ code,
   color: var(--warn-fg);
 }
 
+.callout-stack {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.35rem;
+}
+
+.callout-stack p {
+  margin: 0;
+}
+
+.callout-stack details {
+  width: 100%;
+}
+
+.callout-stack ul {
+  margin: 0.35rem 0 0;
+  padding-left: 1.25rem;
+}
+
 .callout-error {
   background: var(--fail-bg);
   color: var(--fail-fg);

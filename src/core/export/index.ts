@@ -73,7 +73,14 @@ export function formatReportMarkdown(report: ScorecardReportV1): string {
 
   if (report.target.auditInputSha256) lines.push(`- **Local audit input SHA-256:** \`${report.target.auditInputSha256}\``);
   if (report.summary.scannedLeanFiles !== undefined) lines.push(`- **Lean files scanned:** ${report.summary.scannedLeanFiles} of ${report.summary.ownedLeanFiles}`);
-  for (const file of report.summary.skippedFiles ?? []) lines.push(`- Skipped \`${file.path}\` — ${file.reason}`);
+  const skippedFiles = report.summary.skippedFiles ?? [];
+  const MAX_MD_SKIPPED = 20;
+  for (const file of skippedFiles.slice(0, MAX_MD_SKIPPED)) {
+    lines.push(`- Skipped \`${file.path}\` — ${file.reason}`);
+  }
+  if (skippedFiles.length > MAX_MD_SKIPPED) {
+    lines.push(`- … and ${(skippedFiles.length - MAX_MD_SKIPPED).toLocaleString()} more skipped file(s)`);
+  }
   if (report.summary.decisionReasons?.length) lines.push('- **Static decision:** ' + report.summary.decisionReasons.join('. '));
   if (report.summary.goldEvidence.length > 0 && report.summary.tier !== 'Gold') {
     lines.push(`- **Audit Evidence:** ${report.summary.goldEvidence.join(', ')}`);

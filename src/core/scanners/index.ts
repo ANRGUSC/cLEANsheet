@@ -5,6 +5,8 @@ import { scanPackaging } from './packaging';
 import { scanProvenance } from './provenance';
 import type { ExtractedSignals, RepoSnapshot, ScopedWorkspace } from '../types';
 
+export { scanPackaging };
+
 /**
  * Runs all six deterministic scanners over a scoped repository workspace.
  */
@@ -28,7 +30,7 @@ export function extractAllSignals(
   }
 
   return {
-    axiomAuditTemplate: buildAxiomAuditTemplate(snapshot, workspace, packaging, corpus.declarations, provenance.mapping?.declaration.name),
+    axiomAuditTemplate: buildAxiomAuditTemplate(snapshot, workspace, packaging, corpus.declarations, provenance.mappedTheorem?.name),
     packageEvidence: scanPackageEvidence(snapshot, workspace, corpus.semantics.theoremCount),
     soundness: corpus.soundness,
     metaprog: corpus.metaprog,

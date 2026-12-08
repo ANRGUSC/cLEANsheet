@@ -414,6 +414,7 @@ export interface LatexSignals {
 export interface ProvenanceSignals {
   unresolvedTable?: { path: string; line: number };
   mapping?: { path: string; line: number; item: string; declaration: { name: string; path: string; line: number } };
+  mappedTheorem?: { name: string; path: string; line: number };
   hasReadme: boolean;
   companionDocPaths: string[];
   hasCorrespondenceTable: boolean;

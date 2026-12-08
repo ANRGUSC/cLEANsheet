@@ -468,11 +468,28 @@ export function renderVerdictCard(
     summary.incompleteScan
       ? h(
           'div',
-          { className: 'callout callout-warn' },
-          `Provisional tier. ${summary.failedFetchCount} file(s) could not be scanned.`,
-          summary.scannedLeanFiles === undefined ? null : h('p', null, `${summary.scannedLeanFiles} of ${summary.ownedLeanFiles} owned Lean files scanned.`),
-          summary.skippedFiles?.length ? h('details', null, h('summary', null, 'Skipped files'),
-            h('ul', null, ...summary.skippedFiles.map(file => h('li', null, h('code', null, file.path), ` — ${file.reason}`)))) : null,
+          { className: 'callout callout-warn callout-stack' },
+          h('strong', null, `Provisional tier. ${summary.failedFetchCount} file(s) could not be scanned.`),
+          summary.scannedLeanFiles === undefined
+            ? null
+            : h('p', null, `${summary.scannedLeanFiles} of ${summary.ownedLeanFiles} owned Lean files scanned.`),
+          summary.skippedFiles?.length
+            ? h(
+                'details',
+                null,
+                h('summary', null, `Skipped files (${summary.skippedFiles.length})`),
+                h(
+                  'ul',
+                  null,
+                  ...summary.skippedFiles.slice(0, 50).map((file) =>
+                    h('li', null, h('code', null, file.path), ` — ${file.reason}`),
+                  ),
+                  summary.skippedFiles.length > 50
+                    ? h('li', null, `… and ${(summary.skippedFiles.length - 50).toLocaleString()} more skipped file(s)`)
+                    : null,
+                ),
+              )
+            : null,
         )
       : null,
 

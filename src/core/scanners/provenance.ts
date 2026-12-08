@@ -145,6 +145,7 @@ export function scanProvenance(
   const combinedDocs = [...docs.values()].join('\n\n');
 
   let mapping: ProvenanceSignals['mapping'];
+  let mappedTheorem: ProvenanceSignals['mappedTheorem'];
   let unresolvedTable: ProvenanceSignals['unresolvedTable'];
   for (const [path, text] of docs) {
     const lines = text.split(/\r?\n/);
@@ -188,10 +189,16 @@ export function scanProvenance(
       if (candidates.length !== 1) continue;
       const refs = codeRefs.map(name => declarations.get(name)).filter(d => d != null);
       if (!refs.length || (refs.length > 1 && !cells)) continue;
-      mapping = { path, line: i + 1, item: candidates[0]!, declaration: refs[0]! };
-      break;
+      if (!mapping) {
+        mapping = { path, line: i + 1, item: candidates[0]!, declaration: refs[0]! };
+      }
+      if (!mappedTheorem) {
+        const thm = refs.find(d => d.exportedTheorem);
+        if (thm) mappedTheorem = { name: thm.name, path: thm.path, line: thm.line };
+      }
+      if (mapping && mappedTheorem) break;
     }
-    if (mapping) break;
+    if (mapping && mappedTheorem) break;
   }
   const hasCorrespondenceTable = Boolean(mapping);
 
@@ -257,6 +264,7 @@ export function scanProvenance(
     companionDocPaths,
     hasCorrespondenceTable,
     mapping,
+    mappedTheorem,
     unresolvedTable: mapping ? undefined : unresolvedTable,
     hasScopeNote,
     hasAiDisclosureInReadme,

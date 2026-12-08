@@ -5,7 +5,8 @@ export type DeclarationIndex = Map<string, DeclarationLocation | null>;
 
 export function indexDeclarations(lines: string[], path: string, index: DeclarationIndex): void {
   const scopes: Array<{ kind: 'namespace' | 'section'; name: string; visibility?: string }> = [];
-  const modular = lines.some(line => /^\s*module\s*$/.test(line));
+  const firstNonEmpty = lines.find(line => line.trim().length > 0);
+  const modular = Boolean(firstNonEmpty && /^\s*module\s*$/.test(firstNonEmpty));
   for (const [i, line] of lines.entries()) {
     const scope = /^\s*(?:(?:public|private|noncomputable)\s+)?(namespace|section|end)\b(?:\s+([\p{L}_][\p{L}\p{N}_.']*))?/u.exec(line);
     if (scope) {
@@ -40,7 +41,7 @@ export function indexDeclarations(lines: string[], path: string, index: Declarat
     const name = decl[1]!;
     const nsParts = scopes.filter((s) => s.kind === 'namespace' && s.name).map((s) => s.name);
     const full = name.startsWith('_root_.') ? name.slice(7) : [...nsParts, name].join('.');
-    const header = decl[0].slice(0, -name.length);
+    const header = decl[0].slice(0, -name.length).replace(/@\[[^\]]*\]/g, '');
     const visibility = /\b(public|private)\b/.exec(header)?.[1] ??
       scopes.filter(scope => scope.visibility).at(-1)?.visibility;
     const exportedTheorem = /\b(?:theorem|lemma)\s*$/.test(header) &&
