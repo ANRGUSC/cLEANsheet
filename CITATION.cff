@@ -16,7 +16,7 @@ url: "https://anrgusc.github.io/cLEANsheet/"
 license: BSD-3-Clause
 version: "2.11.0"
 preferred-citation:
-  type: unpublished
+  type: article
   title: "Lean Adoption in Engineering Research: A Longitudinal Empirical Study of arXiv Preprints and Formal Proof Artifacts"
   authors:
     - family-names: Moeller
@@ -28,5 +28,6 @@ preferred-citation:
       given-names: Bhaskar
       affiliation: "Autonomous Networks Research Group (ANRG), Ming Hsieh Department of Electrical and Computer Engineering, Viterbi School of Engineering, University of Southern California"
   year: 2026
-  url: "https://github.com/ANRGUSC/lean-engineering-study/releases/download/papers-latest/lean-adoption-2026.pdf"
-  notes: "Working paper; replication archive at https://github.com/ANRGUSC/lean-engineering-study"
+  journal: "arXiv preprint arXiv:2612.09157"
+  url: "https://arxiv.org/abs/2612.09157"
+  notes: "arXiv:2612.09157 [cs.SE]; replication archive at https://github.com/ANRGUSC/lean-engineering-study"

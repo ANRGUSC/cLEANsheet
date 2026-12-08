@@ -106,7 +106,7 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
     await page.locator('#topbar-glossary-link').click();
     await expect(page.locator('#cleansheet-help-modal')).toBeVisible();
     await expect(page.locator('#paper-glossary')).toContainText('cLEANsheet Verified Gold');
-    await expect(page.locator('#paper-glossary a[href*="lean-adoption-2026.pdf"]')).toBeVisible();
+    await expect(page.locator('#paper-glossary a[href*="arxiv.org/pdf/2612.09157"]')).toBeVisible();
 
     await page.locator('#help-tab-limitations').click();
     await expect(

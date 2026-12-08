@@ -21,8 +21,9 @@ export const TOOL_META = {
   proofAtlasRepoUrl: 'https://github.com/ANRGUSC/proof-atlas',
   proofAtlasDemoUrl: 'https://anrgusc.github.io/markov-block-hierarchy-proof-atlas/',
   studyRepoUrl: 'https://github.com/ANRGUSC/lean-engineering-study',
-  paperPdfUrl:
-    'https://github.com/ANRGUSC/lean-engineering-study/releases/download/papers-latest/lean-adoption-2026.pdf',
+  arxivId: '2612.09157',
+  paperUrl: 'https://arxiv.org/abs/2612.09157',
+  paperPdfUrl: 'https://arxiv.org/pdf/2612.09157',
   taxonomyUrl:
     'https://github.com/ANRGUSC/lean-engineering-study/blob/main/docs/proof-methods.md',
   license: 'BSD-3-Clause',
@@ -36,23 +37,30 @@ export const CITATION_META = {
   title:
     'Lean Adoption in Engineering Research: A Longitudinal Empirical Study of arXiv Preprints and Formal Proof Artifacts',
   year: 2026,
-  /** Direct CI-built rolling PDF release until arXiv posting is finalized. */
+  arxivId: TOOL_META.arxivId,
+  primaryClass: 'cs.SE',
+  /** Permanent arXiv abstract page (used in citations). */
+  paperUrl: TOOL_META.paperUrl,
+  /** arXiv PDF (used for direct "PDF" links in the UI). */
   paperPdfUrl: TOOL_META.paperPdfUrl,
   studyUrl: TOOL_META.studyRepoUrl,
 } as const;
 
 export function formatPlainTextCitation(): string {
-  return `${CITATION_META.authors} (${CITATION_META.year}). "${CITATION_META.title}." Working paper. ${CITATION_META.paperPdfUrl}`;
+  return `${CITATION_META.authors} (${CITATION_META.year}). "${CITATION_META.title}." arXiv:${CITATION_META.arxivId} [${CITATION_META.primaryClass}]. ${CITATION_META.paperUrl}`;
 }
 
 export function formatBibtexCitation(): string {
   return [
     '@misc{moeller2026lean_engineering,',
-    `  author       = {${CITATION_META.bibtexAuthors}},`,
-    `  title        = {${CITATION_META.title}},`,
-    `  year         = {${CITATION_META.year}},`,
-    '  howpublished = {Working paper},',
-    `  url          = {${CITATION_META.paperPdfUrl}}`,
+    `  author        = {${CITATION_META.bibtexAuthors}},`,
+    `  title         = {${CITATION_META.title}},`,
+    `  year          = {${CITATION_META.year}},`,
+    `  eprint        = {${CITATION_META.arxivId}},`,
+    '  archivePrefix = {arXiv},',
+    `  primaryClass  = {${CITATION_META.primaryClass}},`,
+    `  howpublished  = {arXiv:${CITATION_META.arxivId} [${CITATION_META.primaryClass}]},`,
+    `  url           = {${CITATION_META.paperUrl}}`,
     '}',
   ].join('\n');
 }

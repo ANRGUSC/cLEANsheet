@@ -4,7 +4,7 @@
 
 - **Live Web App (`v2.11.0`):** <https://anrgusc.github.io/cLEANsheet/> *(live Verified Gold demo: [`electronjoe/lifo-backpressure-lean@94cc56f`](https://anrgusc.github.io/cLEANsheet/?repo=electronjoe%2Flifo-backpressure-lean&ref=94cc56f0efcfa8c83605123613f70c916dc3dd75) · chronological showcase: [**Good Examples to Follow**](https://anrgusc.github.io/cLEANsheet/?view=examples))*
 - **Current Status:** **`v2.11.0` Live in Production** — unified **`Findings & Fixes`** encompassing **both Stage 1 (Static Hygiene) and Stage 2 (Clean-Room Kernel Verification)** when both have run (Stage 2 summary strip + kernel P0 blockers & Kernel Expr informational notes right in the main list), accurate Verdict Card badges (`✓ Kernel Verified` vs. `Self-Reported Dynamic Result`) and stage-aware trust line copy, cleaner Verdict Card without cryptic `Detected evidence:` tokens, 1-line `P0 → P1 → P2` accordions with **"Why it matters"** + **"How to fix"** (+ templates & per-finding `Copy for AI`), complete **Copy AI Fix Prompt (All Findings)** & **Download `.md`**, streamlined two-step certification stepper, 4-CPU / 12 GB / 960s free-tier clean-room `verify.yml`, constructive-vs-classical axiom profiling & `noncomputable` statement audit, Lean default-value / totalization hazard scanning, chronological **Good Examples to Follow** showcase (`?view=examples`), and live daily arXiv Monitor Phase 1.
-- **Scientific Basis:** Grounded in **Moeller & Krishnamachari (2026)**, *"Lean Adoption in Engineering Research: A Longitudinal Empirical Study of arXiv Preprints and Formal Proof Artifacts"* ([**Latest Paper PDF**](https://github.com/ANRGUSC/lean-engineering-study/releases/download/papers-latest/lean-adoption-2026.pdf) · companion replication repo: [`ANRGUSC/lean-engineering-study`](https://github.com/ANRGUSC/lean-engineering-study)).
+- **Scientific Basis:** Grounded in **Moeller & Krishnamachari (2026)**, *"Lean Adoption in Engineering Research: A Longitudinal Empirical Study of arXiv Preprints and Formal Proof Artifacts"* ([**arXiv:2612.09157**](https://arxiv.org/abs/2612.09157) · companion replication repo: [`ANRGUSC/lean-engineering-study`](https://github.com/ANRGUSC/lean-engineering-study)).
 - **Companion Authoring Tool:** [**Proof Atlas**](https://github.com/ANRGUSC/proof-atlas) ([live Markov Folio demo](https://anrgusc.github.io/markov-block-hierarchy-proof-atlas/)) — agent skill for building statement-locked Lean 4 formalizations, interactive Folio readers, and human paper-to-Lean correspondence reviews designed to pair cleanly with cLEANsheet’s independent static & clean-room audits.
 - **Authors & Lab:** Built by Scott Moeller (Independent Researcher) and Bhaskar Krishnamachari ([Autonomous Networks Research Group (ANRG)](https://anrg.usc.edu/), Viterbi School of Engineering, University of Southern California).
 
@@ -59,15 +59,18 @@ Review the [source reproducibility grading rules](docs/source-reproducibility.md
 
 ## Citation
 
-If you use `cLEANsheet` in your research, artifact evaluation, or paper workflow, please cite the companion empirical study ([Latest Paper PDF](https://github.com/ANRGUSC/lean-engineering-study/releases/download/papers-latest/lean-adoption-2026.pdf)):
+If you use `cLEANsheet` in your research, artifact evaluation, or paper workflow, please cite the companion empirical study ([arXiv:2612.09157](https://arxiv.org/abs/2612.09157)):
 
 ```bibtex
 @misc{moeller2026lean_engineering,
-  author       = {Moeller, Scott and Krishnamachari, Bhaskar},
-  title        = {Lean Adoption in Engineering Research: A Longitudinal Empirical Study of arXiv Preprints and Formal Proof Artifacts},
-  year         = {2026},
-  howpublished = {Working paper},
-  url          = {https://github.com/ANRGUSC/lean-engineering-study/releases/download/papers-latest/lean-adoption-2026.pdf}
+  author        = {Moeller, Scott and Krishnamachari, Bhaskar},
+  title         = {Lean Adoption in Engineering Research: A Longitudinal Empirical Study of arXiv Preprints and Formal Proof Artifacts},
+  year          = {2026},
+  eprint        = {2612.09157},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.SE},
+  howpublished  = {arXiv:2612.09157 [cs.SE]},
+  url           = {https://arxiv.org/abs/2612.09157}
 }
 ```
 

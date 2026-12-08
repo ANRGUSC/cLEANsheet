@@ -23,12 +23,13 @@ describe('M0 bootstrap smoke checks', () => {
     const bib = formatBibtexCitation();
     expect(bib).toContain('@misc{moeller2026lean_engineering,');
     expect(bib).toContain(CITATION_META.shortTitle);
-    expect(bib).toContain(CITATION_META.paperPdfUrl);
+    expect(bib).toContain(CITATION_META.paperUrl);
+    expect(bib).toContain(`eprint        = {${CITATION_META.arxivId}}`);
 
     const plain = formatPlainTextCitation();
     expect(plain).toContain(CITATION_META.authors);
     expect(plain).toContain(CITATION_META.title);
-    expect(plain).toContain(CITATION_META.paperPdfUrl);
+    expect(plain).toContain(CITATION_META.paperUrl);
 
     const readme = readFileSync(resolve(process.cwd(), 'README.md'), 'utf8');
     expect(readme.replace(/\r\n/g, '\n')).toContain(bib);
@@ -36,7 +37,7 @@ describe('M0 bootstrap smoke checks', () => {
     const cff = readFileSync(resolve(process.cwd(), 'CITATION.cff'), 'utf8');
     expect(cff).toContain('cff-version: 1.2.0');
     expect(cff).toContain(`title: "${CITATION_META.title}"`);
-    expect(cff).toContain(`url: "${CITATION_META.paperPdfUrl}"`);
+    expect(cff).toContain(`url: "${CITATION_META.paperUrl}"`);
     expect(cff).toContain(`license: ${TOOL_META.license}`);
     expect(cff).toContain(`version: "${TOOL_META.version}"`);
   });
