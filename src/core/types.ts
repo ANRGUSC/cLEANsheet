@@ -23,6 +23,7 @@ export type RepoSourceKind = 'github-public' | 'github-private' | 'local-zip';
 export interface RepoSnapshot {
   sourceKind: RepoSourceKind;
   auditInputSha256?: string;
+  maxReadBytes?: number;
   requestedTheorems?: string[];
   owner: string;
   repo: string;
@@ -414,7 +415,8 @@ export interface LatexSignals {
 export interface ProvenanceSignals {
   unresolvedTable?: { path: string; line: number };
   mapping?: { path: string; line: number; item: string; declaration: { name: string; path: string; line: number } };
-  mappedTheorem?: { name: string; path: string; line: number };
+  /** Distinct theorem entries mapped in README/companion docs, in document order. */
+  mappedTheorems?: string[];
   hasReadme: boolean;
   companionDocPaths: string[];
   hasCorrespondenceTable: boolean;
@@ -426,8 +428,14 @@ export interface ProvenanceSignals {
   latex?: LatexSignals;
 }
 
+export interface AxiomAuditTargetSummary {
+  resolved: string[];
+  unresolved: string[];
+}
+
 export interface ExtractedSignals {
   axiomAuditTemplate: string;
+  axiomAuditTargets?: AxiomAuditTargetSummary;
   packageEvidence?: import('./scanners/package-evidence').PackageEvidence;
   soundness: SoundnessSignals;
   metaprog: MetaprogSignals;
@@ -482,6 +490,7 @@ export interface ScorecardReportV1 {
   target: {
     sourceKind: RepoSourceKind;
     auditInputSha256?: string;
+    maxReadBytes?: number;
     owner: string;
     repo: string;
     requestedRef?: string;
@@ -520,6 +529,8 @@ export interface ScorecardReportV1 {
   categories: CategoryVerdict[];
   /** Generated Lean source for explicitly selected declarations. This is not execution evidence. */
   requestedAxiomAudit?: string;
+  /** Summary of explicitly requested theorem targets that resolved vs. could not be resolved. */
+  requestedAxiomAuditTargets?: AxiomAuditTargetSummary;
   remediation: RemediationItem[];
   dynamicAttestation?: DynamicAttestationV2;
 }

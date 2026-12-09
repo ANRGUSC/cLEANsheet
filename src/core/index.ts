@@ -64,6 +64,7 @@ export function analyzeSnapshot(
     target: {
       sourceKind: snapshot.sourceKind,
       auditInputSha256: snapshot.auditInputSha256,
+      maxReadBytes: snapshot.maxReadBytes,
       owner: snapshot.owner,
       repo: snapshot.repo,
       requestedRef: snapshot.requestedRef,
@@ -101,6 +102,7 @@ export function analyzeSnapshot(
     requestedAxiomAudit: snapshot.requestedTheorems?.some((t) => t.trim().length > 0)
       ? signals.axiomAuditTemplate
       : undefined,
+    requestedAxiomAuditTargets: signals.axiomAuditTargets,
     remediation,
     dynamicAttestation: snapshot.dynamicAttestation,
   };

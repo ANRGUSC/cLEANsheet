@@ -856,6 +856,7 @@ const BADGE_TIER_COLORS: Record<HygieneTier, string> = {
   Silver: '94A3B8',
   Bronze: 'C2410C',
 };
+const INCOMPLETE_BADGE_COLOR = 'D97706';
 
 /**
  * Generates a Shields.io endpoint JSON (`cleansheet-badge.json`) for repositories
@@ -901,7 +902,7 @@ export function buildDynamicBadgeEndpointJson(
   return {
     schemaVersion: 1,
     label: 'cLEANsheet Static',
-    message: report.summary.incompleteScan ? `Provisional ${report.summary.tier}` : report.summary.tier,
-    color: BADGE_TIER_COLORS[report.summary.tier],
+    message: report.summary.incompleteScan ? 'Incomplete scan' : report.summary.tier,
+    color: report.summary.incompleteScan ? INCOMPLETE_BADGE_COLOR : BADGE_TIER_COLORS[report.summary.tier],
   };
 }

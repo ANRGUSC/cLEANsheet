@@ -29,8 +29,17 @@ export function extractAllSignals(
     corpus.semantics.authoringParadigm = 'P3';
   }
 
+  const axiomAudit = buildAxiomAuditTemplate(
+    snapshot,
+    workspace,
+    packaging,
+    corpus.declarations,
+    provenance.mappedTheorems,
+  );
+
   return {
-    axiomAuditTemplate: buildAxiomAuditTemplate(snapshot, workspace, packaging, corpus.declarations, provenance.mappedTheorem?.name),
+    axiomAuditTemplate: axiomAudit.content,
+    axiomAuditTargets: axiomAudit.targets,
     packageEvidence: scanPackageEvidence(snapshot, workspace, corpus.semantics.theoremCount),
     soundness: corpus.soundness,
     metaprog: corpus.metaprog,
