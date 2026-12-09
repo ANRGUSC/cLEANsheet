@@ -1176,13 +1176,13 @@ function renderAttestationSummary(
       id: 'static-gold-gate',
       title: `${rows.length + 1}. Stage 1 Static Hygiene Gate`,
       status: 'Warn',
-      summary: `Static ${report.summary.tier} (Gold required)`,
+      summary: `${report.summary.badgeLabel} (Gold required)`,
       defaultOpen: true,
       body: [
         h(
           'p',
           { className: 'dynamic-check-note' },
-          `Clean-room kernel verification passed, but Verified Gold also requires Stage 1 Static Gold (currently Static ${report.summary.tier}).`,
+          `Clean-room kernel verification passed, but Verified Gold also requires Stage 1 Static Gold (currently ${report.summary.badgeLabel}).`,
         ),
         cb.onSwitchToStaticTab
           ? h(

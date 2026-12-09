@@ -3,7 +3,7 @@ import { buildPermalink } from './export';
 import { buildRemediationPlan } from './remediation';
 import { evaluateRubric } from './rubric';
 import { extractAllSignals } from './scanners';
-import { resolveScopedWorkspace } from './scope';
+import { normalizePosixPath, resolveScopedWorkspace } from './scope';
 import type { RepoSnapshot, ScorecardReportV1 } from './types';
 
 export * from './types';
@@ -26,6 +26,21 @@ export function analyzeSnapshot(
   generatedAt: string = new Date().toISOString(),
 ): ScorecardReportV1 {
   const workspace = resolveScopedWorkspace(snapshot);
+  const skipped = new Map(
+    snapshot.failedFetches?.map((file) => [
+      file.path === '*' ? '*' : normalizePosixPath(file.path),
+      file.reason,
+    ]),
+  );
+  if (!skipped.has('*')) {
+    for (const path of workspace.ownedLeanPaths) {
+      if (!Object.hasOwn(snapshot.files, path) && !skipped.has(path)) {
+        skipped.set(path, 'Source contents unavailable');
+      }
+    }
+  }
+  const skippedFiles = Array.from(skipped, ([path, reason]) => ({ path, reason }));
+  if (skippedFiles.length) snapshot = { ...snapshot, failedFetches: skippedFiles };
   const signals = extractAllSignals(snapshot, workspace);
   const evaluation = evaluateRubric(snapshot, signals);
   const remediation = buildRemediationPlan(
@@ -48,6 +63,8 @@ export function analyzeSnapshot(
     generatedAt,
     target: {
       sourceKind: snapshot.sourceKind,
+      auditInputSha256: snapshot.auditInputSha256,
+      maxReadBytes: snapshot.maxReadBytes,
       owner: snapshot.owner,
       repo: snapshot.repo,
       requestedRef: snapshot.requestedRef,
@@ -65,7 +82,11 @@ export function analyzeSnapshot(
       verificationScope: evaluation.verificationScope,
       badgeLabel: evaluation.badgeLabel,
       incompleteScan: evaluation.incompleteScan,
-      failedFetchCount: snapshot.failedFetches?.length ?? 0,
+      failedFetchCount: skippedFiles.length,
+      skippedFiles,
+      scannedLeanFiles: workspace.ownedLeanPaths.filter(
+        (path) => Object.hasOwn(snapshot.files, path) && !skipped.has(path),
+      ).length,
       goldEvidence: evaluation.goldEvidence,
       decisionReasons: evaluation.decisionReasons,
       leanToolchain: signals.packaging.leanToolchainRaw,
@@ -78,6 +99,10 @@ export function analyzeSnapshot(
       defCount: signals.semantics.defCount,
     },
     categories: evaluation.categories,
+    requestedAxiomAudit: snapshot.requestedTheorems?.some((t) => t.trim().length > 0)
+      ? signals.axiomAuditTemplate
+      : undefined,
+    requestedAxiomAuditTargets: signals.axiomAuditTargets,
     remediation,
     dynamicAttestation: snapshot.dynamicAttestation,
   };

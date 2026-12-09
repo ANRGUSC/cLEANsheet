@@ -1168,7 +1168,7 @@ function handleClearDynamicAttestation(): void {
         ...r.summary,
         verificationScope: 'static',
         badgeLabel: r.summary.incompleteScan
-          ? `cLEANsheet Static ${r.summary.tier} (Incomplete Scan)`
+          ? `cLEANsheet Provisional Static ${r.summary.tier} (Incomplete Scan)`
           : `cLEANsheet Static ${r.summary.tier}`,
       },
       dynamicAttestation: undefined,

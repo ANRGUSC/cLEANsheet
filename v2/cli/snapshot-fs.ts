@@ -6,16 +6,28 @@ import {
   analyzeSnapshot,
   classifyExcludedPath,
   evaluateStaticPreGate,
-  extractAllSignals,
   isCompanionDocFilename,
   isLicenseFilename,
+  normalizePosixPath,
   resolveScopedWorkspace,
+  scanPackaging,
   type RepoSnapshot,
   type ScorecardReportV1,
   type StaticPreGateResult,
 } from '../../src/core';
 
-const MAX_READ_BYTES = 1_500_000;
+export const DEFAULT_MAX_READ_BYTES = 1_500_000;
+export const MAX_ALLOWED_READ_BYTES = 16_000_000;
+
+export function resolveMaxReadBytes(raw?: number): number {
+  if (raw === undefined) return DEFAULT_MAX_READ_BYTES;
+  if (!Number.isInteger(raw) || raw < 1 || raw > MAX_ALLOWED_READ_BYTES) {
+    throw new Error(
+      `maxReadBytes must be an integer between 1 and ${MAX_ALLOWED_READ_BYTES.toLocaleString()} (got ${raw})`,
+    );
+  }
+  return raw;
+}
 const SKIP_WALK_DIRS = new Set([
   '.git',
   '.lake',
@@ -80,6 +92,9 @@ export interface LocalSnapshotOptions {
   repo?: string;
   commitSha?: string;
   subdir?: string;
+  requestedTheorems?: string[];
+  /** Bounded per-file read limit in bytes (default: 1,500,000; max: 16,000,000). */
+  maxReadBytes?: number;
 }
 
 /**
@@ -88,15 +103,15 @@ export interface LocalSnapshotOptions {
  * never bloat memory.
  */
 export function buildSnapshotFromLocalDir(options: LocalSnapshotOptions): RepoSnapshot {
+  const maxReadBytes = resolveMaxReadBytes(options.maxReadBytes);
   const rootDir = path.resolve(options.repoDir);
   if (!existsSync(rootDir) || !statSync(rootDir).isDirectory()) {
     throw new Error(`Repository directory does not exist: ${rootDir}`);
   }
 
   const allPaths: string[] = [];
-  const files: Record<string, string> = {};
-  const oversized = new Set<string>();
-  const hash = createHash('sha256');
+  const files: Record<string, string> = Object.create(null);
+  const oversized = new Map<string, number>();
 
   function walk(currentAbs: string, relPrefix: string): void {
     const entries = readdirSync(currentAbs, { withFileTypes: true }).sort((a, b) =>
@@ -115,17 +130,11 @@ export function buildSnapshotFromLocalDir(options: LocalSnapshotOptions): RepoSn
       if (isRelevantTextFile(posixPath)) {
         const absFile = path.join(currentAbs, entry.name);
         const st = statSync(absFile);
-        if (st.size <= MAX_READ_BYTES) {
+        if (st.size <= maxReadBytes) {
           const content = readFileSync(absFile, 'utf8');
           files[posixPath] = content;
-          if (posixPath.endsWith('.lean')) {
-            hash.update(posixPath);
-            hash.update('\0');
-            hash.update(content);
-            hash.update('\0');
-          }
         } else {
-          oversized.add(posixPath);
+          oversized.set(posixPath, st.size);
         }
       }
     }
@@ -133,10 +142,21 @@ export function buildSnapshotFromLocalDir(options: LocalSnapshotOptions): RepoSn
 
   walk(rootDir, '');
 
+  const normalizedSubdir = options.subdir?.trim() ? normalizePosixPath(options.subdir.trim()) : '';
+  const requestedTheorems = options.requestedTheorems?.map((t) => t.trim()).filter(Boolean) ?? [];
+
+  // File presence also affects grading, for example licenses and dependency paths.
+  // JSON framing distinguishes absent, empty and unread contents, including NULs.
+  const hash = createHash('sha256');
+  hash.update(JSON.stringify(['cleansheet-local-v1', maxReadBytes, normalizedSubdir, requestedTheorems]));
+  for (const name of [...allPaths].sort()) {
+    hash.update(JSON.stringify([name, files[name] ?? null, oversized.get(name) ?? null]));
+  }
+  const auditInputSha256 = hash.digest('hex');
   const resolvedSha =
     options.commitSha?.trim() ||
     detectGitCommitSha(rootDir) ||
-    hash.digest('hex').slice(0, 40);
+    auditInputSha256.slice(0, 40);
 
   const repoName = options.repo?.trim() || path.basename(rootDir);
   const owner = options.owner?.trim() || 'local';
@@ -146,17 +166,21 @@ export function buildSnapshotFromLocalDir(options: LocalSnapshotOptions): RepoSn
     owner,
     repo: repoName,
     commitSha: resolvedSha,
-    subdir: options.subdir?.trim() || undefined,
+    auditInputSha256,
+    maxReadBytes,
+    requestedTheorems: requestedTheorems.length ? requestedTheorems : undefined,
+    subdir: normalizedSubdir || undefined,
     allPaths,
     files,
   };
   if (oversized.size) {
     const scope = resolveScopedWorkspace(snapshot);
     const selected = new Set([...scope.ownedLeanPaths, ...scope.readmePaths, ...scope.companionDocPaths,
-      ...scope.inRepoTexPaths, ...scope.ciWorkflowPaths, scope.leanToolchainPath, scope.lakeManifestPath, scope.lakefilePath]);
+      ...scope.inRepoTexPaths, ...scope.ciWorkflowPaths, ...scope.comparatorConfigPaths, ...scope.licensePaths,
+      scope.leanToolchainPath, scope.lakeManifestPath, scope.lakefilePath]);
     if (scope.lakefilePath) selected.add(scope.lakefilePath.replace(/[^/]+$/, 'formalization.yaml'));
-    snapshot.failedFetches = [...oversized].filter(p => selected.has(p))
-      .map(path => ({ path, reason: 'Exceeds the local snapshot read limit' }));
+    snapshot.failedFetches = [...oversized].filter(([path]) => selected.has(path))
+      .map(([path, size]) => ({ path, reason: `${size} bytes exceeds the ${maxReadBytes}-byte local read limit` }));
   }
   return snapshot;
 }
@@ -172,9 +196,9 @@ export interface StaticAuditOutput {
 export function runLocalStaticAudit(options: LocalSnapshotOptions): StaticAuditOutput {
   const snapshot = buildSnapshotFromLocalDir(options);
   const workspace = resolveScopedWorkspace(snapshot);
-  const signals = extractAllSignals(snapshot, workspace);
+  const packaging = scanPackaging(snapshot, workspace);
   const report = analyzeSnapshot(snapshot);
   const preGate = evaluateStaticPreGate(report);
-  const packageDir = signals.packaging.packageDir ?? options.subdir?.trim() ?? '';
+  const packageDir = packaging.packageDir ?? (options.subdir?.trim() ? normalizePosixPath(options.subdir.trim()) : '');
   return { snapshot, report, preGate, packageDir };
 }

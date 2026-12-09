@@ -14,7 +14,12 @@ import {
   type ScorecardReportV1,
   type StaticPreGateResult,
 } from '../../src/core';
-import { runLocalStaticAudit } from './snapshot-fs';
+import {
+  DEFAULT_MAX_READ_BYTES,
+  MAX_ALLOWED_READ_BYTES,
+  resolveMaxReadBytes,
+  runLocalStaticAudit,
+} from './snapshot-fs';
 
 export interface CliVerifyOptions {
   command: 'static' | 'verify' | 'help';
@@ -43,6 +48,7 @@ export interface CliVerifyOptions {
   badgeOutPath: string;
   lakeTargets: string[];
   modulePrefixes: string[];
+  maxReadBytes?: number;
 }
 
 export function parseCliArgs(argv: string[]): CliVerifyOptions {
@@ -264,6 +270,15 @@ export function parseCliArgs(argv: string[]): CliVerifyOptions {
         opts.requireComparator = true;
         idx += 1;
         break;
+      case '--max-read-bytes':
+        if (!next || !/^\d+$/.test(next)) {
+          throw new Error(
+            `--max-read-bytes must be an integer between 1 and ${MAX_ALLOWED_READ_BYTES.toLocaleString()}`,
+          );
+        }
+        opts.maxReadBytes = resolveMaxReadBytes(Number.parseInt(next, 10));
+        idx += 2;
+        break;
       default:
         if (!arg.startsWith('-') && !opts.repoDir) {
           opts.repoDir = arg;
@@ -346,7 +361,8 @@ Options:
   --lake-target <name>     Optional explicit Lake target (repeatable)
   --module-prefix <name>   Optional explicit axiom-audit module prefix (repeatable)
   --replay-env <name>      Rebuild with an admissible CLEANSHEET_INPUT_* variable unset and set to 1
-  --theorem <name>         Replay and review this declaration (repeatable)
+  --theorem <name>         Select a theorem for the static audit template or dynamic replay (repeatable)
+  --max-read-bytes <n>     Per-file local read limit in bytes (default: ${DEFAULT_MAX_READ_BYTES.toLocaleString()}; max: ${MAX_ALLOWED_READ_BYTES.toLocaleString()})
   --nanoda                 Run bundled Nanoda on the official checker input
   --challenge-export <f>   Use an independently supplied challenge export (works without comparator.json if --theorem is given; requires match)
   --run-comparator         Compare named targets best-effort using pinned Lake exports (unavailable on older toolchains does not fail)
@@ -378,6 +394,8 @@ export function runCli(argv: string[]): number {
     repo: opts.repo || undefined,
     commitSha: opts.commitSha || undefined,
     subdir: opts.subdir || undefined,
+    requestedTheorems: opts.theorems,
+    maxReadBytes: opts.maxReadBytes,
   });
 
   if (opts.command === 'static') {

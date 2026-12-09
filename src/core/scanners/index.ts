@@ -1,8 +1,11 @@
 import { scanLeanCorpus } from './lean-files';
+import { buildAxiomAuditTemplate } from './axiom-template';
 import { scanPackageEvidence } from './package-evidence';
 import { scanPackaging } from './packaging';
 import { scanProvenance } from './provenance';
 import type { ExtractedSignals, RepoSnapshot, ScopedWorkspace } from '../types';
+
+export { scanPackaging };
 
 /**
  * Runs all six deterministic scanners over a scoped repository workspace.
@@ -26,7 +29,17 @@ export function extractAllSignals(
     corpus.semantics.authoringParadigm = 'P3';
   }
 
+  const axiomAudit = buildAxiomAuditTemplate(
+    snapshot,
+    workspace,
+    packaging,
+    corpus.declarations,
+    provenance.mappedTheorems,
+  );
+
   return {
+    axiomAuditTemplate: axiomAudit.content,
+    axiomAuditTargets: axiomAudit.targets,
     packageEvidence: scanPackageEvidence(snapshot, workspace, corpus.semantics.theoremCount),
     soundness: corpus.soundness,
     metaprog: corpus.metaprog,

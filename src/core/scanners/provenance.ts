@@ -145,6 +145,14 @@ export function scanProvenance(
   const combinedDocs = [...docs.values()].join('\n\n');
 
   let mapping: ProvenanceSignals['mapping'];
+  const mappedTheorems: string[] = [];
+  const seenMapped = new Set<string>();
+  const addMappedTheorem = (name: string): void => {
+    const clean = name.replace(/^_root_\./, '');
+    if (!clean || seenMapped.has(clean)) return;
+    seenMapped.add(clean);
+    mappedTheorems.push(clean);
+  };
   let unresolvedTable: ProvenanceSignals['unresolvedTable'];
   for (const [path, text] of docs) {
     const lines = text.split(/\r?\n/);
@@ -187,11 +195,24 @@ export function scanProvenance(
       }
       if (candidates.length !== 1) continue;
       const refs = codeRefs.map(name => declarations.get(name)).filter(d => d != null);
-      if (!refs.length || (refs.length > 1 && !cells)) continue;
-      mapping = { path, line: i + 1, item: candidates[0]!, declaration: refs[0]! };
-      break;
+      if (refs.length && (refs.length === 1 || cells)) {
+        if (!mapping) {
+          mapping = { path, line: i + 1, item: candidates[0]!, declaration: refs[0]! };
+        }
+      }
+      const isTheoremClaim = /^(?:theorem|lemma|proposition|corollary|thm:|lem:|prop:|cor:)/i.test(candidates[0]!);
+      const exportedRefs = refs.filter(d => d.exportedTheorem);
+      if (exportedRefs.length && (refs.length === 1 || cells)) {
+        for (const thm of exportedRefs) addMappedTheorem(thm.name);
+      } else if (isTheoremClaim) {
+        const declCodeRefs = codeRefs.filter(name => !/\.lean$/i.test(name));
+        for (const ref of declCodeRefs) {
+          if (cells || declarations.has(ref)) {
+            addMappedTheorem(ref);
+          }
+        }
+      }
     }
-    if (mapping) break;
   }
   const hasCorrespondenceTable = Boolean(mapping);
 
@@ -257,6 +278,7 @@ export function scanProvenance(
     companionDocPaths,
     hasCorrespondenceTable,
     mapping,
+    mappedTheorems: mappedTheorems.length ? mappedTheorems : undefined,
     unresolvedTable: mapping ? undefined : unresolvedTable,
     hasScopeNote,
     hasAiDisclosureInReadme,

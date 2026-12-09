@@ -30,6 +30,7 @@ const BADGE_COLORS: Record<HygieneTier, string> = {
   Silver: '94A3B8',
   Bronze: 'C2410C',
 };
+const INCOMPLETE_BADGE_COLOR = 'D97706';
 
 /**
  * Generates a ready-to-paste Markdown README badge using Shields.io linked to the
@@ -37,9 +38,10 @@ const BADGE_COLORS: Record<HygieneTier, string> = {
  */
 export function buildShieldsBadgeMarkdown(report: ScorecardReportV1): string {
   const scopeWord = report.summary.verificationScope === 'dynamic-verified' ? 'Verified' : 'Static';
-  const color = BADGE_COLORS[report.summary.tier];
-  const imgUrl = `https://img.shields.io/badge/cLEANsheet_${scopeWord}-${report.summary.tier}-${color}?style=flat-square`;
-  const alt = `cLEANsheet ${scopeWord}: ${report.summary.tier}`;
+  const message = report.summary.incompleteScan ? 'Incomplete scan' : report.summary.tier;
+  const color = report.summary.incompleteScan ? INCOMPLETE_BADGE_COLOR : BADGE_COLORS[report.summary.tier];
+  const imgUrl = `https://img.shields.io/badge/cLEANsheet_${scopeWord}-${encodeURIComponent(message)}-${color}?style=flat-square`;
+  const alt = `cLEANsheet ${scopeWord}: ${message}`;
   if (report.target.permalink) {
     return `[![${alt}](${imgUrl})](${report.target.permalink})`;
   }
@@ -70,6 +72,36 @@ export function formatReportMarkdown(report: ScorecardReportV1): string {
     `- **Detected Paradigm:** \`${report.summary.authoringParadigm}\`${report.summary.operationalCoreModel ? ' · Zero-Mathlib Core Model' : ''}`,
   ];
 
+  if (report.target.auditInputSha256) lines.push(`- **Local audit input SHA-256:** \`${report.target.auditInputSha256}\``);
+  if (report.target.maxReadBytes !== undefined) {
+    lines.push(`- **Local per-file read limit:** ${report.target.maxReadBytes.toLocaleString()} bytes`);
+  }
+  if (report.summary.scannedLeanFiles !== undefined) lines.push(`- **Lean files scanned:** ${report.summary.scannedLeanFiles} of ${report.summary.ownedLeanFiles}`);
+  const skippedFiles = report.summary.skippedFiles ?? [];
+  const MAX_MD_SKIPPED = 20;
+  for (const file of skippedFiles.slice(0, MAX_MD_SKIPPED)) {
+    lines.push(`- Skipped \`${file.path}\` — ${file.reason}`);
+  }
+  if (skippedFiles.length > MAX_MD_SKIPPED) {
+    lines.push(`- … and ${(skippedFiles.length - MAX_MD_SKIPPED).toLocaleString()} more skipped file(s)`);
+  }
+  if (report.requestedAxiomAuditTargets) {
+    const formatTargetList = (names: string[]): string => {
+      const MAX_SHOW = 10;
+      const shown = names.slice(0, MAX_SHOW).map((n) => `\`${n}\``).join(', ');
+      return names.length > MAX_SHOW ? `${shown} (+${names.length - MAX_SHOW} more)` : shown;
+    };
+    const parts: string[] = [];
+    if (report.requestedAxiomAuditTargets.resolved.length > 0) {
+      parts.push(`generated checks for ${formatTargetList(report.requestedAxiomAuditTargets.resolved)}`);
+    }
+    if (report.requestedAxiomAuditTargets.unresolved.length > 0) {
+      parts.push(`unresolved: ${formatTargetList(report.requestedAxiomAuditTargets.unresolved)}`);
+    }
+    if (parts.length > 0) {
+      lines.push(`- **Requested axiom audit targets:** ${parts.join('; ')}`);
+    }
+  }
   if (report.summary.decisionReasons?.length) lines.push('- **Static decision:** ' + report.summary.decisionReasons.join('. '));
   if (report.summary.goldEvidence.length > 0 && report.summary.tier !== 'Gold') {
     lines.push(`- **Audit Evidence:** ${report.summary.goldEvidence.join(', ')}`);
