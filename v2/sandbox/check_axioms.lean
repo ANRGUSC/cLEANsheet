@@ -88,7 +88,7 @@ private def exprTypeLabel (e? : Option Expr) : String :=
   | none => ""
 
 /-- Walks a compiled Lean `Expr` collecting default-value / totalization operations
-    (ported from Proof Atlas's `proofAtlasDefaults`, excluding division/inversion by nonzero numerals). -/
+    (ported from Proof Rosetta's `proofAtlasDefaults`, excluding division/inversion by nonzero numerals). -/
 private partial def collectDefaultHazards (e : Expr) (acc : Array (String × String)) :
     Array (String × String) :=
   match e with

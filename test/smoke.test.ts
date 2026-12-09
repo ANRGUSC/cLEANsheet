@@ -16,7 +16,7 @@ describe('M0 bootstrap smoke checks', () => {
     expect(TOOL_META.name).toBe('cLEANsheet');
     expect(TOOL_META.schemaVersion).toBe('cleansheet-report.v1');
     expect(TOOL_META.studyRepoUrl).toBe('https://github.com/ANRGUSC/lean-engineering-study');
-    expect(TOOL_META.proofAtlasRepoUrl).toBe('https://github.com/ANRGUSC/proof-atlas');
+    expect(TOOL_META.proofRosettaRepoUrl).toBe('https://github.com/ANRGUSC/proof-rosetta');
     expect(TOOL_META.citeUrl).toBe('https://anrgusc.github.io/cLEANsheet/?cite=1');
     expect(GRADING_CATEGORIES).toHaveLength(6);
 

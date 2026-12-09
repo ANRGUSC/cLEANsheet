@@ -1453,13 +1453,13 @@ function renderFooter(): HTMLElement {
       h(
         'a',
         {
-          href: TOOL_META.proofAtlasRepoUrl,
+          href: TOOL_META.proofRosettaRepoUrl,
           target: '_blank',
           rel: 'noopener noreferrer',
           title:
-            'Proof Atlas: companion agent skill for statement-locked Lean 4 formalization, interactive Folio readers, and human statement-correspondence review',
+            'Proof Rosetta: companion agent skill for statement-locked Lean 4 formalization, interactive Folio readers, and human statement-correspondence review',
         },
-        'Companion Tool: Proof Atlas ↗',
+        'Companion Tool: Proof Rosetta ↗',
       ),
       ' · ',
       h(

@@ -301,7 +301,7 @@ export function scanLeanSource(code: string): LeanFileScanCounts {
 
 /**
  * Metadata describing Lean 4 / Mathlib default-value (totalization) hazards
- * aligned with Proof Atlas's `DEFAULT_VALUES` inventory.
+ * aligned with Proof Rosetta's `DEFAULT_VALUES` inventory.
  */
 export const TOTALIZATION_HAZARD_META: Record<
   TotalizationHazardKind,
