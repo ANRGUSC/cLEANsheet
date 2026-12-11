@@ -37,6 +37,15 @@ import {
 } from './email/digest';
 import { buildOutreachDraft, persistOutreachDraft } from './email/drafts';
 import {
+  evaluateAndSendGoldAutoOutreach,
+  isAutoOutreachGoldEnabled,
+  isEligibleForGoldAutoOutreach,
+  parseAutoOutreachPaceMs,
+  runGoldBacklogOutreach,
+  type AutoOutreachOutcome,
+  type GoldBacklogOutreachParams,
+} from './email/outreach';
+import {
   discoverAndVerifyGithubTarget,
   fetchPublicGitHubContactHint,
   type PublicGitHubContactHint,
@@ -60,6 +69,7 @@ export interface MonitorRunParams {
   dryRun?: boolean;
   skipDispatch?: boolean;
   skipEmail?: boolean;
+  skipAutoOutreach?: boolean;
   forceSendDigest?: boolean;
   reconcileOnly?: boolean;
   backfillOnly?: boolean;
@@ -67,6 +77,9 @@ export interface MonitorRunParams {
   maxPollAttempts?: number;
   pollIntervalMs?: number;
   oaiDelayMs?: number;
+  autoOutreachPaceMs?: number;
+  /** Optional workflow-driven backlog outreach mode (skips OAI harvest & operator digest). */
+  sendGoldOutreachOnly?: GoldBacklogOutreachParams;
 }
 
 export interface PipelineDeps {
@@ -83,6 +96,8 @@ export interface PipelineRunSummary {
   reconciledIds: string[];
   failedIds: string[];
   stillPendingIds: string[];
+  autoOutreachSentCount: number;
+  autoOutreachOutcomes: AutoOutreachOutcome[];
   digest: SendDigestOutcome;
 }
 
@@ -266,6 +281,47 @@ export async function runDailyMonitorPipeline(
   const sleepFn = deps.sleepImpl ?? defaultSleep;
   const runStep = deps.runStep ?? (async <T>(_name: string, fn: () => Promise<T>) => fn());
   const nowFn = deps.now ?? (() => new Date());
+
+  if (params.sendGoldOutreachOnly) {
+    const startedIso = nowFn().toISOString().replace(/\.\d{3}Z$/, 'Z');
+    const backlog = await runGoldBacklogOutreach(env, params.sendGoldOutreachOnly, {
+      fetchImpl: fetchFn,
+      sleepImpl: sleepFn,
+      runStep,
+      now: nowFn,
+    });
+    const finishedIso = nowFn().toISOString().replace(/\.\d{3}Z$/, 'Z');
+    const run: MonitorRunRow = {
+      run_id: deps.runId ?? `backlog-${startedIso.replace(/[:.]/g, '-')}`,
+      started_at: startedIso,
+      finished_at: finishedIso,
+      status: 'completed',
+      oai_from_date: startedIso.slice(0, 10),
+      oai_until_date: startedIso.slice(0, 10),
+      records_scanned: 0,
+      candidates_screened: 0,
+      fulltext_fetches: 0,
+      repos_audited: 0,
+      builds_dispatched: 0,
+      builds_reconciled: 0,
+      digest_sent_at: null,
+      error_summary: null,
+    };
+    return {
+      run,
+      auditedEntries: [],
+      reconciledIds: [],
+      failedIds: [],
+      stillPendingIds: [],
+      autoOutreachSentCount: backlog.sentCount,
+      autoOutreachOutcomes: backlog.results,
+      digest: {
+        sent: false,
+        reason: 'sendGoldOutreachOnly mode: operator digest skipped.',
+        rendered: { subject: '', text: '', html: '' },
+      },
+    };
+  }
 
   const categories = parseMonitorCategories(env.ARXIV_CATEGORIES);
   const maxDailyBuilds = parsePositiveInt(env.BOT_MAX_DAILY_BUILDS, DEFAULT_BOT_MAX_DAILY_BUILDS);
@@ -571,9 +627,10 @@ export async function runDailyMonitorPipeline(
         })
       : [];
 
-    // 8. Load all unemailed entries (or all entries in backfillOnly mode),
-    //    refresh unclassified roles, re-align dynamic statuses & positive-first drafts, and send operator digest.
-    const digest = await runStep('finalize-and-send-digest', async () => {
+    // 8a. Load all unemailed entries (or all entries in backfillOnly mode),
+    //     refresh unclassified roles, re-align dynamic statuses & positive-first drafts.
+    //     Return compact serializable items (without heavy R2 snapshots) to stay well under Workflow step limits.
+    const prepared = await runStep('prepare-digest-items', async () => {
       const dbEntries = params.backfillOnly
         ? await loadAllEntriesFromDb(env)
         : await loadUnemailedEntriesFromDb(env);
@@ -644,7 +701,11 @@ export async function runDailyMonitorPipeline(
         }
       }
 
-      const digestItems: DigestEntryItem[] = [];
+      const compactItems: Array<{
+        entry: FeedEntryRow;
+        triage: Partial<OperatorTriageRow>;
+        contactHint: PublicGitHubContactHint | null;
+      }> = [];
       const contactCache = new Map<string, PublicGitHubContactHint | null>();
       const roleDiagnostics: Array<{ arxivId: string; label: string; model: string | null; note?: string }> = [];
 
@@ -787,12 +848,6 @@ export async function runDailyMonitorPipeline(
           }
         }
 
-        // Keep in-memory auditedEntries synchronized with reconciled DB fields
-        const auditedIdx = auditedEntries.findIndex((a) => a.id === entry.id);
-        if (auditedIdx >= 0) {
-          auditedEntries[auditedIdx] = { ...entry };
-        }
-
         const ownerKey = entry.repo_owner.toLowerCase();
         let contactHint: PublicGitHubContactHint | null = null;
         if (contactCache.has(ownerKey)) {
@@ -814,11 +869,98 @@ export async function runDailyMonitorPipeline(
           draft_email_subject: draft.subject,
           draft_email_body: draft.body,
         };
-        digestItems.push({
+        compactItems.push({
           entry,
           triage: mergedTriage,
-          snapshot: loadedSnap,
           contactHint,
+        });
+      }
+
+      return { compactItems, roleDiagnostics };
+    });
+
+    // Keep in-memory auditedEntries synchronized with reconciled DB fields
+    for (const item of prepared.compactItems) {
+      const auditedIdx = auditedEntries.findIndex((a) => a.id === item.entry.id);
+      if (auditedIdx >= 0) {
+        auditedEntries[auditedIdx] = { ...item.entry };
+      }
+    }
+
+    // 8b. Metered Verified Gold automated author outreach (top-level durable step.sleep between sends)
+    const autoOutreachOutcomes: AutoOutreachOutcome[] = [];
+    const autoOutreachByEntryId = new Map<string, AutoOutreachOutcome>();
+    const autoOutreachDryRun = Boolean(
+      params.dryRun || params.skipEmail || params.skipAutoOutreach || params.backfillOnly,
+    );
+    const autoOutreachPaceMs = params.autoOutreachPaceMs ?? parseAutoOutreachPaceMs(env);
+    let autoOutreachSentCount = 0;
+
+    if (!autoOutreachDryRun && isAutoOutreachGoldEnabled(env)) {
+      for (const item of prepared.compactItems) {
+        const elig = isEligibleForGoldAutoOutreach(item.entry, item.triage);
+        if (!elig.eligible) continue;
+
+        if (autoOutreachSentCount > 0 && autoOutreachPaceMs > 0) {
+          await sleepFn(autoOutreachPaceMs, 'auto-outreach-pace');
+        }
+
+        const stepSuffix = item.entry.id.slice(0, 12);
+        const sentSoFar = autoOutreachSentCount;
+        const outcome = await runStep(`auto-outreach-${stepSuffix}`, async () =>
+          evaluateAndSendGoldAutoOutreach(item.entry, item.triage, env, {
+            contactHint: item.contactHint,
+            fetchImpl: fetchFn,
+            now: nowFn(),
+            dryRun: autoOutreachDryRun,
+            sentSoFarInRun: sentSoFar,
+          }),
+        );
+        autoOutreachOutcomes.push(outcome);
+        autoOutreachByEntryId.set(item.entry.id, outcome);
+        if (outcome.sent) {
+          autoOutreachSentCount += 1;
+        }
+      }
+    }
+
+    // 8c. Reload snapshots, merge auto-outreach outcomes into operator digest, and send digest
+    const digest = await runStep('finalize-and-send-digest', async () => {
+      const digestItems: DigestEntryItem[] = [];
+      for (const item of prepared.compactItems) {
+        let loadedSnap: SnapshotV1 | null = null;
+        if (env.SNAPSHOT_BUCKET) {
+          const snapObj = await env.SNAPSHOT_BUCKET.get(item.entry.snapshot_r2_key);
+          if (snapObj) {
+            try {
+              loadedSnap = await snapObj.json<SnapshotV1>();
+            } catch {
+              loadedSnap = null;
+            }
+          }
+        }
+
+        const outcome = autoOutreachByEntryId.get(item.entry.id);
+        const mergedTriage: Partial<OperatorTriageRow> = {
+          ...item.triage,
+          ...(outcome
+            ? {
+                auto_outreach_status: outcome.status,
+                auto_outreach_sent_at: outcome.sentAt,
+                auto_outreach_recipients:
+                  outcome.recipients.length > 0 ? JSON.stringify(outcome.recipients) : null,
+                auto_outreach_email_source: outcome.emailSource,
+                auto_outreach_error: outcome.sent ? null : (outcome.reason ?? null),
+                ...(outcome.sent ? { operator_status: 'sent' as const } : {}),
+              }
+            : {}),
+        };
+
+        digestItems.push({
+          entry: item.entry,
+          triage: mergedTriage,
+          snapshot: loadedSnap,
+          contactHint: item.contactHint,
         });
       }
 
@@ -851,10 +993,10 @@ export async function runDailyMonitorPipeline(
         }
       }
       await saveRunRow(env, run);
-      if (roleDiagnostics.length > 0 && params.backfillOnly) {
+      if (prepared.roleDiagnostics.length > 0 && params.backfillOnly) {
         return {
           ...sendOutcome,
-          reason: `${sendOutcome.reason ?? 'backfill'} | roles=${JSON.stringify(roleDiagnostics.slice(0, 12))}`,
+          reason: `${sendOutcome.reason ?? 'backfill'} | roles=${JSON.stringify(prepared.roleDiagnostics.slice(0, 12))}`,
         };
       }
       return sendOutcome;
@@ -866,6 +1008,8 @@ export async function runDailyMonitorPipeline(
       reconciledIds,
       failedIds,
       stillPendingIds,
+      autoOutreachSentCount,
+      autoOutreachOutcomes,
       digest,
     };
   } catch (err) {

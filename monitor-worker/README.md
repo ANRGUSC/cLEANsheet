@@ -3,9 +3,9 @@
 Isolated Cloudflare Worker for polite daily monitoring of arXiv preprints with Lean 4 formalizations across the 15 engineering & applied-theory categories studied in [`ANRGUSC/lean-engineering-study`](https://github.com/ANRGUSC/lean-engineering-study).
 
 - **Live Worker URL:** `https://cleansheet-monitor.northernlightssoftware.workers.dev` (`0 3 * * MON-FRI` UTC Mon–Fri; once-per-paper/repo discovery alerting + one-time Friday material-upgrade summaries)
-- **Public Read-Only Routes:** `GET /health` · `GET /feed.json?status=verified_gold&role=...&limit=50` (CORS-enabled, 10-min edge cache, strictly querying public `feed_entries`) · `GET /s/:shortId` (`302` redirect to commit-pinned cLEANsheet scorecard)
-- **Admin Routes (`Authorization: Bearer <ADMIN_TOKEN>`):** `POST /admin/run` · `GET /admin/runs` · `GET /admin/preview-digest` · `POST /admin/seed` (idempotent historical showcase backfill) · `POST /admin/check-impact` · `GET /admin/impact`
-- **Live Resources:** D1 `cleansheet-monitor-db` (`73079056-e45e-4d03-8035-bfdaf8cf643a`, migrations `0001_init.sql` + `0002_impact_tracking.sql` + `0003_dedup_and_notify_watermark.sql`) · R2 `cleansheet-monitor-snapshots` · Shared KV `VERIFY_CACHE` (reads both `2.1.0` and legacy `2.0.0` passing attestations) · Email Sending `scotthmoeller.com` (`electronjoe@gmail.com,bkrishna@usc.edu`)
+- **Public Read-Only Routes:** `GET /health` · `GET /feed.json?status=verified_gold&role=...&limit=50` (CORS-enabled, 10-min edge cache, strictly querying public `feed_entries`) · `GET /s/:shortId` (`302` redirect to commit-pinned cLEANsheet scorecard) · `GET / POST /unsubscribe` (HMAC-signed 1-click & RFC 8058 opt-out backed by `outreach_suppressions`)
+- **Admin Routes (`Authorization: Bearer <ADMIN_TOKEN>`):** `POST /admin/run` · `GET /admin/runs` · `GET /admin/preview-digest` · `POST /admin/send-gold-outreach` (controlled backlog preview/send) · `POST /admin/seed` (idempotent historical showcase backfill) · `POST /admin/check-impact` · `GET /admin/impact`
+- **Live Resources:** D1 `cleansheet-monitor-db` (`73079056-e45e-4d03-8035-bfdaf8cf643a`, migrations `0001_init.sql`..`0004_gold_auto_outreach.sql`) · R2 `cleansheet-monitor-snapshots` · Shared KV `VERIFY_CACHE` (reads both `2.1.0` and legacy `2.0.0` passing attestations) · Email Sending + Inbound Email Routing on `scotthmoeller.com` (`cleansheet@scotthmoeller.com` -> dual-forwarded to `scott.h.moeller@gmail.com,bkrishna@usc.edu`)
 - **Design Proposal:** [docs/arxiv-monitor-proposal.md](../docs/arxiv-monitor-proposal.md)
 - **Phase 1 Plan (Phase 2–Ready):** [docs/arxiv-monitor-phase1-plan.md](../docs/arxiv-monitor-phase1-plan.md)
 - **Worker E2E Testing Plan:** [docs/worker-e2e-testing-plan.md](../docs/worker-e2e-testing-plan.md)
@@ -33,7 +33,7 @@ Isolated Cloudflare Worker for polite daily monitoring of arXiv preprints with L
    wrangler secret put GITHUB_APP_INSTALLATION_ID
    wrangler secret put GITHUB_APP_PRIVATE_KEY < path/to/cleansheet-verifier.private-key.pem
    wrangler secret put ADMIN_TOKEN
-   # Optional override (defaults in wrangler.toml to electronjoe@gmail.com,bkrishna@usc.edu):
+   # Optional override (defaults in wrangler.toml to scott.h.moeller@gmail.com,bkrishna@usc.edu):
    # wrangler secret put OPERATOR_EMAIL
    # Optional non-blocking 4-way role tagger (defaults to 'unclassified' if omitted):
    wrangler secret put ROLE_TAGGER_API_KEY

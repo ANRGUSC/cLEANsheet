@@ -10,9 +10,18 @@ import {
 import { buildCleanSheetPermalink } from './audit/static';
 import {
   renderOperatorDigestEmail,
+  escapeHtml,
   type DigestEntryItem,
   type DigestImpactImprovement,
 } from './email/digest';
+import {
+  isAutoOutreachGoldEnabled,
+  recordOutreachSuppressions,
+  resolveUnsubscribeSecret,
+  runGoldBacklogOutreach,
+  verifySignedUnsubscribeToken,
+  type GoldBacklogOutreachParams,
+} from './email/outreach';
 import { buildShortScorecardUrl, SHORT_ID_LENGTH } from './email/drafts';
 import {
   runDailyMonitorPipeline,
@@ -24,9 +33,11 @@ import {
   DEFAULT_BOT_MAX_OWNED_LOC,
   DEFAULT_CLEANSHEET_WEB_URL,
   parseMonitorCategories,
+  parseOperatorEmails,
   parsePositiveInt,
   type DynamicMonitorStatus,
   type FeedEntryRow,
+  type InboundEmailMessage,
   type MonitorEnv,
   type MonitorRunRow,
   type OperatorTriageRow,
@@ -146,6 +157,7 @@ export async function handleMonitorRequest(
       categories: parseMonitorCategories(env.ARXIV_CATEGORIES),
       botMaxOwnedLoc: parsePositiveInt(env.BOT_MAX_OWNED_LOC, DEFAULT_BOT_MAX_OWNED_LOC),
       botMaxDailyBuilds: parsePositiveInt(env.BOT_MAX_DAILY_BUILDS, DEFAULT_BOT_MAX_DAILY_BUILDS),
+      autoOutreachGoldEnabled: isAutoOutreachGoldEnabled(env),
       bindings: {
         verifyCache: Boolean(env.VERIFY_CACHE),
         monitorDb: Boolean(env.MONITOR_DB),
@@ -343,6 +355,98 @@ export async function handleMonitorRequest(
     });
   }
 
+  if (url.pathname === '/unsubscribe') {
+    const secret = resolveUnsubscribeSecret(env);
+    if (!secret) {
+      return jsonResponse({ error: 'Unsubscribe signing secret is not configured.' }, 503);
+    }
+
+    if (request.method === 'GET') {
+      const token = url.searchParams.get('token')?.trim() ?? '';
+      const verified = token ? await verifySignedUnsubscribeToken(token, secret) : null;
+      if (!verified) {
+        return new Response(
+          `<!doctype html><html><body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:560px;margin:40px auto;padding:20px;color:#0f172a;">
+            <h1 style="font-size:20px;color:#990000;">Invalid or malformed opt-out link</h1>
+            <p>We could not verify this opt-out link. If you would like to opt out of automated cLEANsheet emails, reply directly to the email with "unsubscribe" and we will add you immediately.</p>
+          </body></html>`,
+          { status: 400, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } },
+        );
+      }
+
+      const targetSummary = verified.r
+        ? `repository <code>${escapeHtml(verified.r)}</code>`
+        : 'your email address';
+      return new Response(
+        `<!doctype html><html><body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:560px;margin:40px auto;padding:20px;color:#0f172a;">
+          <h1 style="font-size:20px;color:#990000;">Opt out of automated cLEANsheet emails</h1>
+          <p>Click below to permanently opt out ${targetSummary} and the associated recipient address from future automated cLEANsheet verification notices.</p>
+          <form method="POST" action="/unsubscribe">
+            <input type="hidden" name="token" value="${escapeHtml(token)}" />
+            <button type="submit" style="background:#990000;color:#ffffff;border:none;padding:10px 18px;border-radius:6px;font-size:14px;font-weight:600;cursor:pointer;">Confirm Opt-Out</button>
+          </form>
+        </body></html>`,
+        { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    if (request.method === 'POST') {
+      if (!env.MONITOR_DB) {
+        return jsonResponse({ error: 'MONITOR_DB binding not configured.' }, 503);
+      }
+      let token = url.searchParams.get('token')?.trim() ?? '';
+      const contentType = request.headers.get('Content-Type') ?? '';
+      let isOneClickPost = false;
+      try {
+        const rawBody = await request.text();
+        if (rawBody.includes('List-Unsubscribe=One-Click')) {
+          isOneClickPost = true;
+        }
+        if (!token) {
+          if (contentType.includes('application/json')) {
+            const parsed = JSON.parse(rawBody) as { token?: string };
+            token = parsed.token?.trim() ?? '';
+          } else {
+            const params = new URLSearchParams(rawBody);
+            token = params.get('token')?.trim() ?? '';
+          }
+        }
+      } catch {
+        // Fall through to token verification
+      }
+
+      const verified = token ? await verifySignedUnsubscribeToken(token, secret) : null;
+      if (!verified) {
+        return jsonResponse({ error: 'Invalid or malformed unsubscribe token.' }, 400);
+      }
+
+      const nowIso = (deps.now ? deps.now() : new Date()).toISOString().replace(/\.\d{3}Z$/, 'Z');
+      await recordOutreachSuppressions(
+        env.MONITOR_DB,
+        verified,
+        nowIso,
+        isOneClickPost ? 'rfc8058_one_click_unsubscribe' : 'web_confirm_unsubscribe',
+      );
+
+      if (isOneClickPost) {
+        return new Response('Unsubscribed.\n', {
+          status: 200,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
+        });
+      }
+
+      return new Response(
+        `<!doctype html><html><body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:560px;margin:40px auto;padding:20px;color:#0f172a;">
+          <h1 style="font-size:20px;color:#065f46;">You are opted out</h1>
+          <p>Your address${verified.r ? ` and <code>${escapeHtml(verified.r)}</code>` : ''} have been added to the permanent cLEANsheet opt-out list. You will not receive further automated cLEANsheet verification emails.</p>
+        </body></html>`,
+        { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    return jsonResponse({ error: 'Method not allowed' }, 405);
+  }
+
   if (url.pathname.startsWith('/admin/')) {
     const authErr = verifyAdminBearer(request, env);
     if (authErr) return authErr;
@@ -373,6 +477,8 @@ export async function handleMonitorRequest(
         reconciledIds: summary.reconciledIds,
         failedIds: summary.failedIds,
         stillPendingIds: summary.stillPendingIds,
+        autoOutreachSentCount: summary.autoOutreachSentCount,
+        autoOutreachOutcomes: summary.autoOutreachOutcomes,
         digestSent: summary.digest.sent,
         digestReason: summary.digest.reason ?? null,
         digestSubject: summary.digest.rendered.subject,
@@ -418,6 +524,27 @@ export async function handleMonitorRequest(
         errorCount: results.filter((r) => r.status === 'error').length,
         results,
       });
+    }
+
+    if (request.method === 'POST' && url.pathname === '/admin/send-gold-outreach') {
+      if (!env.MONITOR_DB) {
+        return jsonResponse({ error: 'MONITOR_DB binding not configured.' }, 503);
+      }
+      let body: GoldBacklogOutreachParams = {};
+      try {
+        const text = await request.text();
+        if (text.trim()) {
+          body = JSON.parse(text) as GoldBacklogOutreachParams;
+        }
+      } catch {
+        return jsonResponse({ error: 'Invalid JSON request body.' }, 400);
+      }
+
+      const summary = await runGoldBacklogOutreach(env, body, {
+        fetchImpl: deps.fetchImpl,
+        now: deps.now,
+      });
+      return jsonResponse(summary);
     }
 
     if (request.method === 'POST' && url.pathname === '/admin/check-impact') {
@@ -560,6 +687,32 @@ export async function handleMonitorScheduled(
   }
 }
 
+export async function handleInboundEmail(
+  message: InboundEmailMessage,
+  env: MonitorEnv,
+): Promise<{ forwarded: string[]; failed: Array<{ address: string; error: string }> }> {
+  const destinations = parseOperatorEmails(env.INBOUND_FORWARD_TO ?? env.OPERATOR_EMAIL);
+  const forwarded: string[] = [];
+  const failed: Array<{ address: string; error: string }> = [];
+
+  for (const dest of destinations) {
+    try {
+      await message.forward(dest);
+      forwarded.push(dest);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      failed.push({ address: dest, error: msg });
+      console.error(`Inbound email forward to ${dest} failed: ${msg}`);
+    }
+  }
+
+  if (forwarded.length === 0 && destinations.length > 0) {
+    message.setReject('Temporary forwarding error: no verified operator destination accepted delivery.');
+  }
+
+  return { forwarded, failed };
+}
+
 export default {
   async fetch(request: Request, env: MonitorEnv): Promise<Response> {
     return handleMonitorRequest(request, env);
@@ -570,5 +723,8 @@ export default {
     ctx: { waitUntil(promise: Promise<unknown>): void },
   ): Promise<void> {
     await handleMonitorScheduled(env, ctx);
+  },
+  async email(message: InboundEmailMessage, env: MonitorEnv): Promise<void> {
+    await handleInboundEmail(message, env);
   },
 };

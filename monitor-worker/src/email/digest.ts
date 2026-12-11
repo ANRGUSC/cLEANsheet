@@ -526,6 +526,24 @@ export function renderRichOutreachDraftHtml(
   return htmlBlocks.join('\n');
 }
 
+const EMAIL_SOURCE_LABELS: Record<string, string> = {
+  arxiv_latex: 'arXiv LaTeX',
+  arxiv_html: 'arXiv HTML5',
+  arxiv_pdf: 'arXiv PDF',
+  github_profile: 'GitHub profile',
+  github_commit: 'GitHub commit',
+};
+
+function parseAutoOutreachRecipients(raw?: string | null): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string' && x.length > 0) : [];
+  } catch {
+    return [];
+  }
+}
+
 export function renderOperatorDigestEmail(options: {
   run: MonitorRunRow;
   entries: readonly DigestEntryItem[];
@@ -537,8 +555,11 @@ export function renderOperatorDigestEmail(options: {
   const impactImprovements = options.impactImprovements ?? [];
   const dateLabel = (options.now ?? new Date()).toISOString().slice(0, 10);
   const verifiedCount = entries.filter((x) => x.entry.dynamic_status === 'verified_gold').length;
+  const autoSentCount = entries.filter((x) => x.triage?.auto_outreach_status === 'sent').length;
   const retroactiveCount = entries.filter((x) => x.entry.is_retroactive_addition === 1).length;
 
+  const autoSentSubjectSuffix =
+    autoSentCount > 0 ? ` · ${autoSentCount} Auto-Emailed` : '';
   const impactSubjectSuffix =
     impactImprovements.length > 0
       ? ` · ${impactImprovements.length} Author Improvement${impactImprovements.length === 1 ? '' : 's'}`
@@ -546,7 +567,7 @@ export function renderOperatorDigestEmail(options: {
   const subject =
     entries.length === 0
       ? `[cLEANsheet Monitor] ${dateLabel} Heartbeat - 0 new Lean 4 repos (${run.records_scanned} arXiv papers scanned)${impactSubjectSuffix}`
-      : `[cLEANsheet Monitor] ${dateLabel} - ${entries.length} Lean 4 repo${entries.length === 1 ? '' : 's'} (${verifiedCount} Verified Gold)${impactSubjectSuffix}`;
+      : `[cLEANsheet Monitor] ${dateLabel} - ${entries.length} Lean 4 repo${entries.length === 1 ? '' : 's'} (${verifiedCount} Verified Gold)${autoSentSubjectSuffix}${impactSubjectSuffix}`;
 
   const grouped = new Map<Role4Way, DigestEntryItem[]>();
   for (const role of ROLE_GROUP_ORDER) {
@@ -561,7 +582,7 @@ export function renderOperatorDigestEmail(options: {
   const textLines: string[] = [
     `cLEANsheet Daily arXiv Monitor Digest (${dateLabel})`,
     `Window: ${run.oai_from_date} -> ${run.oai_until_date} | Run ID: ${run.run_id}`,
-    `Scanned: ${run.records_scanned} papers | Candidates: ${run.candidates_screened} | Audited: ${entries.length} | Verified Gold: ${verifiedCount} | Retroactive v2+: ${retroactiveCount}`,
+    `Scanned: ${run.records_scanned} papers | Candidates: ${run.candidates_screened} | Audited: ${entries.length} | Verified Gold: ${verifiedCount} | Auto-Emailed Gold: ${autoSentCount} | Retroactive v2+: ${retroactiveCount}`,
     '',
   ];
 
@@ -618,11 +639,32 @@ export function renderOperatorDigestEmail(options: {
           textLines.push(`    (${FINDINGS_TLDR_DISCLAIMER})`);
         }
         textLines.push(`  Public Contact Hint (Operator Only): ${formatContactHintText(entry, contactHint)}`);
+        const autoStatus = triage?.auto_outreach_status;
+        if (autoStatus === 'sent') {
+          const recips = parseAutoOutreachRecipients(triage?.auto_outreach_recipients);
+          const srcLabel = triage?.auto_outreach_email_source
+            ? (EMAIL_SOURCE_LABELS[triage.auto_outreach_email_source] ?? triage.auto_outreach_email_source)
+            : 'unknown source';
+          textLines.push(
+            `  Auto-Outreach Status: SENT to ${recips.join(', ') || 'author'} (source: ${srcLabel}; BCC operators; at ${triage?.auto_outreach_sent_at ?? 'n/a'}) - no manual send needed.`,
+          );
+        } else if (
+          autoStatus &&
+          autoStatus !== 'skipped_ineligible' &&
+          autoStatus !== 'skipped_disabled'
+        ) {
+          textLines.push(
+            `  Auto-Outreach Status: HELD FOR MANUAL REVIEW (${autoStatus}: ${triage?.auto_outreach_error ?? 'manual lookup required'})`,
+          );
+        }
         if (triage?.draft_outreach_kind && triage.draft_email_body) {
           const isPilotBronze = triage.draft_outreach_kind === 'pilot_bronze_feedback';
-          const draftHeader = isPilotBronze
-            ? 'Optional Pilot Draft (Bronze - review before sending)'
-            : `Draft Outreach (${triage.draft_outreach_kind})`;
+          const draftHeader =
+            autoStatus === 'sent'
+              ? `Auto-Sent Author Email Copy (${triage.draft_outreach_kind} - already sent)`
+              : isPilotBronze
+                ? 'Optional Pilot Draft (Bronze - review before sending)'
+                : `Draft Outreach (${triage.draft_outreach_kind})`;
           textLines.push(`  ${draftHeader}:`);
           textLines.push(`    Subject: ${triage.draft_email_subject ?? ''}`);
           textLines.push(
@@ -689,12 +731,34 @@ export function renderOperatorDigestEmail(options: {
               ? ' <span style="background:#fef3c7;color:#92400e;padding:2px 6px;border-radius:4px;font-size:11px;font-weight:600;">Retroactive v2+</span>'
               : '';
           const isPilotBronze = triage?.draft_outreach_kind === 'pilot_bronze_feedback';
-          const draftHeaderHtml = isPilotBronze
-            ? `<span style="display:inline-block;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:700;margin-right:6px;">Optional Pilot Draft (Bronze - review before sending)</span><span style="font-weight:400;color:#64748b;">select &amp; copy box below directly into Gmail / Apple Mail</span>`
-            : `Draft Author Email (${escapeHtml(triage?.draft_outreach_kind ?? 'draft')}) - <span style="font-weight:400;color:#64748b;">select &amp; copy box below directly into Gmail / Apple Mail</span>`;
-          const draftContainerStyle = isPilotBronze
-            ? 'margin-top:10px;padding:10px 12px;background:#fffbeb;border:1px solid #fcd34d;border-radius:6px;'
-            : 'margin-top:10px;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;';
+          const autoStatus = triage?.auto_outreach_status;
+          const autoRecipients = parseAutoOutreachRecipients(triage?.auto_outreach_recipients);
+          const autoSourceLabel = triage?.auto_outreach_email_source
+            ? (EMAIL_SOURCE_LABELS[triage.auto_outreach_email_source] ?? triage.auto_outreach_email_source)
+            : 'unknown source';
+          const autoOutreachBannerHtml =
+            autoStatus === 'sent'
+              ? `<div style="margin-top:10px;padding:10px 12px;background:#ecfdf5;border:1px solid #6ee7b7;border-radius:6px;font-size:12px;color:#065f46;">
+                  <strong>Auto-Sent Verified Gold Email</strong> - sent to <code>${escapeHtml(autoRecipients.join(', ') || 'author')}</code>
+                  (source: ${escapeHtml(autoSourceLabel)}; operators BCC'd; ${escapeHtml(triage?.auto_outreach_sent_at ?? '')}). No manual action needed.
+                </div>`
+              : autoStatus && autoStatus !== 'skipped_ineligible' && autoStatus !== 'skipped_disabled'
+                ? `<div style="margin-top:10px;padding:10px 12px;background:#fff7ed;border:1px solid #fdba74;border-radius:6px;font-size:12px;color:#9a3412;">
+                    <strong>Manual Send Needed (${escapeHtml(autoStatus)}):</strong> ${escapeHtml(triage?.auto_outreach_error ?? 'Could not auto-send; please look up author email and send draft below.')}
+                  </div>`
+                : '';
+          const draftHeaderHtml =
+            autoStatus === 'sent'
+              ? `<span style="display:inline-block;background:#d1fae5;color:#065f46;border:1px solid #6ee7b7;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:700;margin-right:6px;">Already Auto-Sent</span><span style="font-weight:400;color:#64748b;">copy of message delivered to author</span>`
+              : isPilotBronze
+                ? `<span style="display:inline-block;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:700;margin-right:6px;">Optional Pilot Draft (Bronze - review before sending)</span><span style="font-weight:400;color:#64748b;">select &amp; copy box below directly into Gmail / Apple Mail</span>`
+                : `Draft Author Email (${escapeHtml(triage?.draft_outreach_kind ?? 'draft')}) - <span style="font-weight:400;color:#64748b;">select &amp; copy box below directly into Gmail / Apple Mail</span>`;
+          const draftContainerStyle =
+            autoStatus === 'sent'
+              ? 'margin-top:10px;padding:10px 12px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:6px;'
+              : isPilotBronze
+                ? 'margin-top:10px;padding:10px 12px;background:#fffbeb;border:1px solid #fcd34d;border-radius:6px;'
+                : 'margin-top:10px;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;';
           const draftBlock =
             triage?.draft_email_body
               ? `<div style="${draftContainerStyle}">
@@ -726,6 +790,7 @@ export function renderOperatorDigestEmail(options: {
             </div>
             ${tldrHtml}
             ${contactHtml}
+            ${autoOutreachBannerHtml}
             ${draftBlock}
           </div>`;
         })
@@ -768,7 +833,7 @@ export function renderOperatorDigestEmail(options: {
       Scanned: <strong>${run.records_scanned}</strong> ·
       Candidates: <strong>${run.candidates_screened}</strong> ·
       Audited: <strong>${entries.length}</strong> ·
-      Verified Gold: <strong>${verifiedCount}</strong>
+      Verified Gold: <strong>${verifiedCount}</strong>${autoSentCount > 0 ? ` · Auto-Emailed Gold: <strong>${autoSentCount}</strong>` : ''}
     </div>
     ${impactSummaryHtml}
     ${sectionsHtml.join('\n')}
@@ -780,7 +845,7 @@ export function renderOperatorDigestEmail(options: {
       ${escapeHtml(OUTREACH_DRAFT_POLICY_NOTE)}
     </div>
     <div style="font-size:12px;color:#64748b;">
-      Operator-only digest from <code>cleansheet-monitor</code> (Phase 1 human-in-the-loop mode; zero automated author emails sent). Run ID: <code>${escapeHtml(run.run_id)}</code>.
+      Operator digest from <code>cleansheet-monitor</code> (${autoSentCount > 0 ? `${autoSentCount} Verified Gold author email${autoSentCount === 1 ? '' : 's'} auto-sent in this run; all non-Gold &amp; unmatched entries remain manual` : 'Verified Gold auto-outreach enabled for high-confidence matches; 0 automated author emails sent in this run'}). Run ID: <code>${escapeHtml(run.run_id)}</code>.
     </div>
   </div>
 </body>

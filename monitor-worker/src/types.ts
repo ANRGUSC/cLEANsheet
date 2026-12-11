@@ -27,8 +27,13 @@ export const DEFAULT_CLEANSHEET_WEB_URL = 'https://anrgusc.github.io/cLEANsheet/
 export const DEFAULT_SHORT_LINK_BASE_URL =
   'https://cleansheet-monitor.northernlightssoftware.workers.dev';
 export const DEFAULT_DIGEST_FROM = 'cLEANsheet Monitor <cleansheet@scotthmoeller.com>';
+export const DEFAULT_OUTREACH_FROM = 'Scott Moeller <cleansheet@scotthmoeller.com>';
+export const DEFAULT_OUTREACH_REPLY_TO = 'cleansheet@scotthmoeller.com';
+export const DEFAULT_AUTO_OUTREACH_MIN_ATTRIBUTION = 0.5;
+export const DEFAULT_AUTO_OUTREACH_MAX_DAILY = 5;
+export const DEFAULT_AUTO_OUTREACH_PACE_SECONDS = 120;
 export const DEFAULT_OPERATOR_EMAILS = [
-  'electronjoe@gmail.com',
+  'scott.h.moeller@gmail.com',
   'bkrishna@usc.edu',
 ] as const;
 
@@ -107,13 +112,42 @@ export interface MonitorR2Bucket {
   ): Promise<unknown>;
 }
 
+export type AutoOutreachStatus =
+  | 'sent'
+  | 'skipped_disabled'
+  | 'skipped_ineligible'
+  | 'skipped_low_attribution'
+  | 'skipped_no_email'
+  | 'skipped_suppressed'
+  | 'skipped_already_contacted'
+  | 'skipped_daily_cap'
+  | 'failed';
+
+export type AuthorEmailSource =
+  | 'arxiv_latex'
+  | 'arxiv_html'
+  | 'arxiv_pdf'
+  | 'github_profile'
+  | 'github_commit';
+
 export interface MonitorEmailPayload {
   from: string;
   to: string | string[];
+  cc?: string | string[];
+  bcc?: string | string[];
   subject: string;
   text: string;
   html?: string;
   replyTo?: string;
+  headers?: Record<string, string>;
+}
+
+export interface InboundEmailMessage {
+  readonly from: string;
+  readonly to: string;
+  readonly headers: Headers;
+  forward(rcptTo: string, headers?: Headers): Promise<void>;
+  setReject(reason: string): void;
 }
 
 export interface MonitorEmailBinding {
@@ -134,6 +168,15 @@ export interface MonitorEnv extends GitHubAppEnv {
   BOT_MAX_DAILY_BUILDS?: string;
   BOT_MAX_DAILY_FULLTEXT_FETCHES?: string;
   DIGEST_FROM?: string;
+  OUTREACH_FROM?: string;
+  OUTREACH_REPLY_TO?: string;
+  OUTREACH_BCC?: string;
+  INBOUND_FORWARD_TO?: string;
+  AUTO_OUTREACH_GOLD_ENABLED?: string;
+  AUTO_OUTREACH_MIN_ATTRIBUTION?: string;
+  AUTO_OUTREACH_MAX_DAILY?: string;
+  AUTO_OUTREACH_PACE_SECONDS?: string;
+  UNSUBSCRIBE_SECRET?: string;
   OPERATOR_EMAIL?: string;
   ADMIN_TOKEN?: string;
   ROLE_TAGGER_ENABLED?: string;
@@ -193,6 +236,11 @@ export interface OperatorTriageRow {
   draft_email_body: string | null;
   operator_status: 'pending' | 'approved' | 'sent' | 'dismissed';
   debug_notes: string | null;
+  auto_outreach_status?: AutoOutreachStatus | null;
+  auto_outreach_sent_at?: string | null;
+  auto_outreach_recipients?: string | null;
+  auto_outreach_email_source?: AuthorEmailSource | null;
+  auto_outreach_error?: string | null;
 }
 
 export interface MonitorRunRow {

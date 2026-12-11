@@ -487,6 +487,6 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     expect(outcome.sent).toBe(true);
     expect(sentPayloads).toHaveLength(1);
     expect(sentPayloads[0]?.from).toBe('cLEANsheet Monitor <cleansheet@scotthmoeller.com>');
-    expect(sentPayloads[0]?.to).toEqual(['electronjoe@gmail.com', 'bkrishna@usc.edu']);
+    expect(sentPayloads[0]?.to).toEqual(['scott.h.moeller@gmail.com', 'bkrishna@usc.edu']);
   });
 });

@@ -126,6 +126,14 @@ export interface MockRepoFixture {
     company?: string | null;
     blog?: string | null;
   };
+  /** Optional commit history entries for `GET /repos/:owner/:repo/commits?sha=...` */
+  commits?: Array<{
+    sha?: string;
+    authorName?: string | null;
+    authorEmail?: string | null;
+    committerName?: string | null;
+    committerEmail?: string | null;
+  }>;
   /** Optional ref aliases -> SHA (e.g., branch names or prior commit SHAs). */
   extraCommits?: Record<string, { sha: string; commitDate?: string; files: Record<string, string> }>;
 }
@@ -232,9 +240,17 @@ export function makeVerifiedGoldReportV2(opts: {
   };
 }
 
+export interface MockArxivSourceFixture {
+  eprint?: string | Uint8Array;
+  html?: string;
+  pdf?: Uint8Array;
+}
+
 export interface MockExternalWorldOptions {
   /** OAI records returned per set (e.g., `eess:eess.SY`), or array for `eess:eess.SY` only. */
   oaiRecordsBySet?: Record<string, OaiRecordInput[]>;
+  /** Optional mocked arXiv `/e-print/:id`, `/html/:id`, and `/pdf/:id.pdf` payloads (defaults to 404 strictly offline). */
+  arxivSourcesById?: Record<string, MockArxivSourceFixture>;
   repos?: MockRepoFixture[];
   geminiRole?: {
     label: string;
@@ -286,6 +302,50 @@ export function installMockExternalWorld(opts: MockExternalWorldOptions): {
       });
     }),
 
+    // 1b. arXiv e-print, HTML5, and PDF companion endpoints (strictly offline; 404 unless provided)
+    http.get('https://arxiv.org/e-print/:id', ({ params }) => {
+      const id = String(params.id);
+      const fixture = opts.arxivSourcesById?.[id];
+      if (!fixture?.eprint) {
+        return new HttpResponse('Not Found', { status: 404 });
+      }
+      if (typeof fixture.eprint === 'string') {
+        return new HttpResponse(fixture.eprint, {
+          status: 200,
+          headers: { 'Content-Type': 'application/x-tex' },
+        });
+      }
+      return new HttpResponse(fixture.eprint, {
+        status: 200,
+        headers: { 'Content-Type': 'application/octet-stream' },
+      });
+    }),
+
+    http.get('https://arxiv.org/html/:id', ({ params }) => {
+      const id = String(params.id);
+      const fixture = opts.arxivSourcesById?.[id];
+      if (!fixture?.html) {
+        return new HttpResponse('Not Found', { status: 404 });
+      }
+      return new HttpResponse(fixture.html, {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      });
+    }),
+
+    http.get('https://arxiv.org/pdf/:file', ({ params }) => {
+      const file = String(params.file);
+      const id = file.replace(/\.pdf$/i, '');
+      const fixture = opts.arxivSourcesById?.[id] ?? opts.arxivSourcesById?.[file];
+      if (!fixture?.pdf) {
+        return new HttpResponse('Not Found', { status: 404 });
+      }
+      return new HttpResponse(fixture.pdf, {
+        status: 200,
+        headers: { 'Content-Type': 'application/pdf' },
+      });
+    }),
+
     // 2. GitHub repo metadata
     http.get('https://api.github.com/repos/:owner/:repo', ({ params }) => {
       const key = `${String(params.owner).toLowerCase()}/${String(params.repo).toLowerCase()}`;
@@ -304,7 +364,30 @@ export function installMockExternalWorld(opts: MockExternalWorldOptions): {
       });
     }),
 
-    // 3. GitHub commit resolution
+    // 3a. GitHub commits list (for commit-author email fallback)
+    http.get('https://api.github.com/repos/:owner/:repo/commits', ({ params }) => {
+      const key = `${String(params.owner).toLowerCase()}/${String(params.repo).toLowerCase()}`;
+      const repo = repoByKey.get(key);
+      if (!repo) {
+        return HttpResponse.json({ message: 'Not Found' }, { status: 404 });
+      }
+      const list = (repo.commits ?? []).map((c) => ({
+        sha: c.sha ?? repo.commitSha,
+        commit: {
+          author: {
+            name: c.authorName ?? null,
+            email: c.authorEmail ?? null,
+          },
+          committer: {
+            name: c.committerName ?? null,
+            email: c.committerEmail ?? null,
+          },
+        },
+      }));
+      return HttpResponse.json(list);
+    }),
+
+    // 3b. GitHub commit resolution
     http.get('https://api.github.com/repos/:owner/:repo/commits/:ref', ({ params }) => {
       const key = `${String(params.owner).toLowerCase()}/${String(params.repo).toLowerCase()}`;
       const repo = repoByKey.get(key);
