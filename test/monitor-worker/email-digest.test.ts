@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildOutreachDraft, buildShortScorecardUrl } from '../../monitor-worker/src/email/drafts';
+import { buildOutreachDraft, buildShortScorecardUrl, stripOutreachMarkdown } from '../../monitor-worker/src/email/drafts';
 import {
   escapeHtml,
   explainNoDraftReason,
@@ -74,7 +74,7 @@ function makeEntry(overrides: Partial<FeedEntryRow> = {}): FeedEntryRow {
 }
 
 describe('P1-M5: outreach drafts & daily operator digest email', () => {
-  it('generates concise 3-paragraph outreach drafts with early scorecard links, zero warning bullet walls, and optional Bronze pilot drafts (T14 & T15)', () => {
+  it('generates concise 2-bullet outreach drafts across all 4 tiers with dynamic minor-improvement notes and zero em-dashes', () => {
     const goldDraft = buildOutreachDraft(
       makeEntry({
         dynamic_status: 'verified_gold',
@@ -88,32 +88,38 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     );
     expect(goldDraft.kind).toBe('celebrate_verified_gold');
     expect(goldDraft.body).toContain('Dear Alice and co-authors,');
-    expect(goldDraft.body).toContain('leading edge of Lean theorem proving in our domains');
-    expect(goldDraft.body).toContain('A question for you (read the rest for context):');
-    expect(goldDraft.body).toContain('Did you use any agentic tools?');
-    expect(goldDraft.body).toContain('cLEANsheet Verified Gold');
-    expect(goldDraft.body).toContain('88 audited theorems');
-    expect(goldDraft.body).toContain('cryptographically attested cLEANsheet scorecard');
+    expect(goldDraft.body).toContain('Congratulations on your new preprint');
+    expect(goldDraft.body).toContain('leading-edge Lean work you are doing in our domains');
+    expect(goldDraft.body).toContain('**cLEANsheet Verified Gold** (88 audited theorems, standard Lean axioms only)');
+    expect(goldDraft.body).toContain('**Scorecard & Minor Suggestion:**');
+    expect(goldDraft.body).toContain('one minor suggested improvement');
+    expect(goldDraft.body).toContain('permanent cryptographically attested scorecard');
     expect(goldDraft.body).not.toContain('Sigstore-backed');
     expect(goldDraft.body).toContain('1-click AI fix prompt');
-    expect(goldDraft.body).toContain('highlight one minor improvement worth a quick look');
-    expect(goldDraft.body).toContain('Re-run on Latest Commit');
-    expect(goldDraft.body).toContain(
-      'highlighted on our chronological Good Examples to Follow showcase (which we add all Verified Gold repos to:',
-    );
-    // T14+: Greeting + 5 body paragraphs (intro, question, verdict/scorecard, showcase, feedback/citation) + signature = 7 blocks; scorecard link in paragraph 3 (block index 3)
+    expect(goldDraft.body).toContain('**"Re-run on Latest Commit"**');
+    expect(goldDraft.body).toContain('**Showcase:**');
+    expect(goldDraft.body).toContain('Good Examples to Follow showcase (https://anrgusc.github.io/cLEANsheet/?view=examples)');
+    expect(goldDraft.body).toContain('**A quick question for you:**');
+    expect(goldDraft.body).toContain('did you use any agentic tools');
+    expect(goldDraft.body).not.toContain('read the rest for context');
+    // Greeting + Congrats + Run/Verdict + 2-bullet block + Question + Closing + Signature = 7 blocks
     const goldBlocks = goldDraft.body!.trim().split(/\n\s*\n/);
     expect(goldBlocks).toHaveLength(7);
-    expect(goldBlocks[2]).toContain('A question for you (read the rest for context):');
     expect(goldBlocks[3]).toContain('https://anrgusc.github.io/cLEANsheet/');
-    expect(goldBlocks[5]).toContain('make changes to your Lean repo as a result');
-    expect(goldBlocks[5]).toContain('Feel free to share cLEANsheet with colleagues as well');
-    expect(goldBlocks[5]).toContain('audit any public GitHub Lean 4 repository directly on the website');
-    expect(goldBlocks[5]).toContain('if any of the findings are in error');
+    expect(goldBlocks[4]).toContain('**A quick question for you:**');
+    expect(goldBlocks[5]).toContain('make any updates based on it');
+    expect(goldBlocks[5]).toContain('Feel free to share cLEANsheet with colleagues');
     expect(goldBlocks[5]).toContain('https://anrgusc.github.io/cLEANsheet/?cite=1');
     expect(goldDraft.body).not.toContain('\n- Category ');
 
-    // Multi-warning Gold draft says "a few minor improvements"
+    // Plain-text stripping removes raw markdown bold/code markers cleanly
+    const plainGold = stripOutreachMarkdown(goldDraft.body!);
+    expect(plainGold).not.toContain('**');
+    expect(plainGold).not.toContain('`');
+    expect(plainGold).toContain('cLEANsheet Verified Gold (88 audited theorems, standard Lean axioms only)');
+    expect(plainGold).toContain('Scorecard & Minor Suggestion:');
+
+    // Multi-warning Gold draft says "Scorecard & Minor Suggestions" and "a few minor suggested improvements"
     const multiWarnGoldDraft = buildOutreachDraft(
       makeEntry({
         dynamic_status: 'verified_gold',
@@ -126,9 +132,10 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
         }),
       }),
     );
-    expect(multiWarnGoldDraft.body).toContain('highlight a few minor improvements worth a quick look');
+    expect(multiWarnGoldDraft.body).toContain('**Scorecard & Minor Suggestions:**');
+    expect(multiWarnGoldDraft.body).toContain('a few minor suggested improvements');
 
-    // T7: Hex SHA-256 entry IDs produce compact /s/<10-char> short URLs in plain-text drafts
+    // T7: Hex SHA-256 entry IDs produce compact /s/<10-char> short URLs and 0-warning repos use plain "Scorecard:"
     const hexId = 'cb2e0a1efc5a3b7003aaf1812cb22e2b0d853dbe314d7797fa8c954e253a23cb';
     const shortUrl = buildShortScorecardUrl(makeEntry({ id: hexId }));
     expect(shortUrl).toBe('https://cleansheet-monitor.northernlightssoftware.workers.dev/s/cb2e0a1efc');
@@ -136,10 +143,10 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
       makeEntry({ id: hexId, dynamic_status: 'verified_gold', checked_theorems: 88 }),
     );
     expect(hexGoldDraft.body).toContain(shortUrl);
-    expect(hexGoldDraft.body).not.toContain('highlight one minor improvement');
-    expect(hexGoldDraft.body).not.toContain('highlight a few minor improvements');
+    expect(hexGoldDraft.body).toContain('- **Scorecard:**');
+    expect(hexGoldDraft.body).not.toContain('minor suggested improvement');
 
-    // T1 & T14: Silver repo passing clean-room build NEVER claims Verified Gold, includes author question + minor improvements note, and omits inline warning bullet wall
+    // T1: Silver repo passing clean-room build NEVER claims Verified Gold and uses the same 2-bullet structure
     const silverDraft = buildOutreachDraft(
       makeEntry({
         authors_json: JSON.stringify(['Elliot Hariri']),
@@ -156,22 +163,23 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     );
     expect(silverDraft.kind).toBe('celebrate_build_passed_silver');
     expect(silverDraft.body).toContain('Dear Elliot,');
-    expect(silverDraft.body).toContain('leading edge of Lean theorem proving in our domains');
-    expect(silverDraft.body).toContain('A question for you (read the rest for context):');
-    expect(silverDraft.body).toContain('cLEANsheet Static Silver');
-    expect(silverDraft.body).not.toContain('earned cLEANsheet Verified Gold');
-    expect(silverDraft.body).not.toContain('Gold rating below');
+    expect(silverDraft.body).toContain('leading-edge Lean work you are doing in our domains');
+    expect(silverDraft.body).toContain('**cLEANsheet Static Silver**');
+    expect(silverDraft.body).not.toContain('earned **cLEANsheet Verified Gold**');
+    expect(silverDraft.body).not.toContain('to hit Gold');
     expect(silverDraft.body).not.toContain('- Category 2:');
     expect(silverDraft.body).toContain('1-click AI fix prompt');
-    expect(silverDraft.body).toContain('highlight a few minor improvements worth a quick look');
-    expect(silverDraft.body).toContain(
-      'browse our chronological Good Examples to Follow showcase (which we add all Verified Gold repos to:',
-    );
+    expect(silverDraft.body).toContain('**Scorecard & Minor Suggestions:**');
+    expect(silverDraft.body).toContain('a few minor suggested improvements');
+    expect(silverDraft.body).toContain('**Showcase:**');
+    expect(silverDraft.body).toContain('Good Examples to Follow showcase (https://anrgusc.github.io/cLEANsheet/?view=examples)');
+    expect(silverDraft.body).toContain('**A quick question for you:**');
     expect(silverDraft.body).toContain('Re-run on Latest Commit');
     const silverBlocks = silverDraft.body!.trim().split(/\n\s*\n/);
     expect(silverBlocks).toHaveLength(7);
     expect(silverBlocks[3]).toContain('https://anrgusc.github.io/cLEANsheet/');
-    expect(silverBlocks[5]).toContain('make changes to your Lean repo as a result');
+    expect(silverBlocks[4]).toContain('**A quick question for you:**');
+    expect(silverBlocks[5]).toContain('make any updates based on it');
     expect(silverBlocks[5]).toContain('https://anrgusc.github.io/cLEANsheet/?cite=1');
 
     // T2: 0-theorem run NEVER gets celebrate_verified_gold
@@ -196,11 +204,11 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     );
     expect(tipDraft.kind).toBe('surgical_packaging_tip');
     expect(tipDraft.body).toContain('@[default_target]');
-    expect(tipDraft.body).toContain('leading edge of Lean theorem proving in our domains');
-    expect(tipDraft.body).toContain('A question for you (read the rest for context):');
+    expect(tipDraft.body).toContain('leading-edge Lean work you are doing in our domains');
+    expect(tipDraft.body).toContain('**A quick question for you:**');
     expect(tipDraft.body!.trim().split(/\n\s*\n/)).toHaveLength(7);
     expect(tipDraft.body!.trim().split(/\n\s*\n/)[3]).toContain('https://anrgusc.github.io/cLEANsheet/');
-    expect(tipDraft.body!.trim().split(/\n\s*\n/)[5]).toContain('make changes to your Lean repo as a result');
+    expect(tipDraft.body!.trim().split(/\n\s*\n/)[4]).toContain('**A quick question for you:**');
     expect(tipDraft.body!.trim().split(/\n\s*\n/)[5]).toContain('https://anrgusc.github.io/cLEANsheet/?cite=1');
 
     // T15: Static Bronze generates optional humble learning-oriented pilot draft
@@ -209,18 +217,19 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     );
     expect(bronzeDraft.kind).toBe('pilot_bronze_feedback');
     expect(bronzeDraft.subject).toContain('Feedback check on Lean 4 audit');
-    expect(bronzeDraft.body).toContain('cLEANsheet Static Bronze');
-    expect(bronzeDraft.body).toContain('A question for you (read the rest for context):');
+    expect(bronzeDraft.body).toContain('**cLEANsheet Static Bronze**');
+    expect(bronzeDraft.body).toContain('**Scorecard:**');
+    expect(bronzeDraft.body).toContain('**Feedback Check:**');
+    expect(bronzeDraft.body).toContain('**A quick question for you:**');
     expect(bronzeDraft.body).toContain(shortUrl);
-    expect(bronzeDraft.body).toContain('did we miss part of your proof structure or layout');
-    expect(bronzeDraft.body).toContain('Report false positive');
-    expect(bronzeDraft.body).toContain('Re-run on Latest Commit');
+    expect(bronzeDraft.body).toContain('did we miss part of your proof structure');
+    expect(bronzeDraft.body).toContain('**"Report false positive"**');
+    expect(bronzeDraft.body).toContain('**"Re-run on Latest Commit"**');
     expect(bronzeDraft.body!.trim().split(/\n\s*\n/)).toHaveLength(7);
     expect(bronzeDraft.body!.trim().split(/\n\s*\n/)[3]).toContain(shortUrl);
-    expect(bronzeDraft.body!.trim().split(/\n\s*\n/)[5]).toContain('make changes to your Lean repo as a result');
-    expect(bronzeDraft.body!.trim().split(/\n\s*\n/)[5]).toContain(
-      'Feel free to share cLEANsheet with colleagues as well',
-    );
+    expect(bronzeDraft.body!.trim().split(/\n\s*\n/)[4]).toContain('**A quick question for you:**');
+    expect(bronzeDraft.body!.trim().split(/\n\s*\n/)[5]).toContain('make any updates based on it');
+    expect(bronzeDraft.body!.trim().split(/\n\s*\n/)[5]).toContain('Feel free to share cLEANsheet with colleagues');
     expect(bronzeDraft.body!.trim().split(/\n\s*\n/)[5]).toContain('https://anrgusc.github.io/cLEANsheet/?cite=1');
 
     // Never emit em-dashes in author outreach drafts
@@ -375,7 +384,11 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     expect(richHtml).toContain('>Good Examples to Follow</a>');
     expect(richHtml).toContain('href="https://anrgusc.github.io/cLEANsheet/?cite=1"');
     expect(richHtml).toContain('>citation instructions</a>');
-    expect(richHtml).not.toContain('<ul ');
+    expect(richHtml).toContain('<ul ');
+    expect(richHtml).toContain('<strong>Scorecard &amp; Minor Suggestion:</strong>');
+    expect(richHtml).toContain('<strong>Showcase:</strong>');
+    expect(richHtml).toContain('<strong>A quick question for you:</strong>');
+    expect(richHtml).not.toContain('**');
 
     const bronzeEntry = makeEntry({
       id: '99887766554433221100aabbccddeeff99887766554433221100aabbccddeeff',

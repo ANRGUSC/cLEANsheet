@@ -22,7 +22,7 @@ import {
 } from '../github/discover';
 import { discoverAuthorEmails } from './author-contacts';
 import { escapeHtml, renderRichOutreachDraftHtml } from './digest';
-import { buildOutreachDraft, persistOutreachDraft } from './drafts';
+import { buildOutreachDraft, persistOutreachDraft, stripOutreachMarkdown } from './drafts';
 
 export interface UnsubscribeTokenPayload {
   /** Lowercase recipient email(s) included on the outreach message */
@@ -379,7 +379,7 @@ export function renderGoldAutoOutreachEmail(options: {
   const textFooter = unsubscribeUrl
     ? `\n\n---\nThis automated cLEANsheet verification note was sent for your new arXiv preprint's Lean 4 repository. To opt out of future automated cLEANsheet emails for this repository or address: ${unsubscribeUrl}`
     : '';
-  const text = `${draftBody.trim()}${textFooter}`;
+  const text = `${stripOutreachMarkdown(draftBody).trim()}${textFooter}`;
 
   const richBodyHtml = renderRichOutreachDraftHtml(draftBody, entry, shortLinkBaseUrl);
   const htmlFooter = unsubscribeUrl

@@ -12,7 +12,7 @@ import {
   type Role4Way,
   type SnapshotV1,
 } from '../types';
-import { buildShortScorecardUrl } from './drafts';
+import { buildShortScorecardUrl, stripOutreachMarkdown } from './drafts';
 
 export interface DigestEntryItem {
   entry: FeedEntryRow;
@@ -347,7 +347,7 @@ export function explainNoDraftReason(
 }
 
 const DRAFT_INLINE_TOKEN_RE =
-  /(your permanent cryptographically attested cLEANsheet scorecard \(https?:\/\/[^\s)]+\)|your permanent cLEANsheet scorecard \(https?:\/\/[^\s)]+\)|your cLEANsheet scorecard \(https?:\/\/[^\s)]+\)|Good Examples to Follow showcase \((?:which we add all Verified Gold repos to:\s*)?https?:\/\/[^\s)]+\)|\(citation instructions:\s*https?:\/\/[^\s)]+\)|A question for you \(read the rest for context\):|`[^`\n]+`|https?:\/\/[^\s<>()]+|\bcLEANsheet\b)/g;
+  /(your permanent cryptographically attested cLEANsheet scorecard \(https?:\/\/[^\s)]+\)|permanent cryptographically attested scorecard \(https?:\/\/[^\s)]+\)|your permanent cLEANsheet scorecard \(https?:\/\/[^\s)]+\)|permanent cLEANsheet scorecard \(https?:\/\/[^\s)]+\)|your cLEANsheet scorecard \(https?:\/\/[^\s)]+\)|Good Examples to Follow showcase \((?:which we add all Verified Gold repos to:\s*)?https?:\/\/[^\s)]+\)|\(citation instructions:\s*https?:\/\/[^\s)]+\)|A question for you \(read the rest for context\):|\*\*[^*\n]+\*\*|`[^`\n]+`|https?:\/\/[^\s<>()]+|\bcLEANsheet\b)/g;
 
 function formatDraftInlineHtml(
   text: string,
@@ -368,11 +368,13 @@ function formatDraftInlineHtml(
 
     if (
       token.startsWith('your permanent cryptographically attested cLEANsheet scorecard (') ||
+      token.startsWith('permanent cryptographically attested scorecard (') ||
       token.startsWith('your permanent cLEANsheet scorecard (') ||
+      token.startsWith('permanent cLEANsheet scorecard (') ||
       token.startsWith('your cLEANsheet scorecard (')
     ) {
       const urlMatch = token.match(/^(.+?)\s+\((https?:\/\/[^\s)]+)\)$/);
-      const label = urlMatch?.[1] ?? 'your permanent cLEANsheet scorecard';
+      const label = urlMatch?.[1] ?? 'permanent cLEANsheet scorecard';
       const href = urlMatch?.[2] ?? scorecardHref;
       out += `<a href="${safeHref(href)}" style="color:#1d4ed8;text-decoration:underline;">${escapeHtml(label)}</a>`;
     } else if (token.startsWith('Good Examples to Follow showcase (')) {
@@ -387,6 +389,9 @@ function formatDraftInlineHtml(
       out += `(<a href="${safeHref(citationHref)}" style="color:#1d4ed8;text-decoration:underline;">citation instructions</a>)`;
     } else if (token === 'A question for you (read the rest for context):') {
       out += `<strong>${escapeHtml(token)}</strong>`;
+    } else if (token.startsWith('**') && token.endsWith('**')) {
+      const inner = token.slice(2, -2);
+      out += `<strong>${escapeHtml(inner)}</strong>`;
     } else if (token.startsWith('`') && token.endsWith('`')) {
       const inner = token.slice(1, -1);
       out += `<code style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;background:#f1f5f9;padding:1px 4px;border-radius:3px;">${escapeHtml(inner)}</code>`;
@@ -668,7 +673,7 @@ export function renderOperatorDigestEmail(options: {
           textLines.push(`  ${draftHeader}:`);
           textLines.push(`    Subject: ${triage.draft_email_subject ?? ''}`);
           textLines.push(
-            triage.draft_email_body
+            stripOutreachMarkdown(triage.draft_email_body)
               .split('\n')
               .map((l) => `    ${l}`)
               .join('\n'),
