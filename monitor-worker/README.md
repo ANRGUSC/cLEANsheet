@@ -13,8 +13,9 @@ Isolated Cloudflare Worker for polite daily monitoring of arXiv preprints with L
 
 ## One-Time Cloudflare Provisioning
 
-1. **Onboard `scotthmoeller.com` for Cloudflare Email Service:**
-   - In the Cloudflare Dashboard → **Compute → Email Service → Email Sending**, onboard `scotthmoeller.com` (auto-provisions `cf-bounce` MX, SPF, DKIM, and DMARC records).
+1. **Onboard `scotthmoeller.com` for Cloudflare Email Sending & Inbound Email Routing:**
+   - Enable **Email Sending** on `scotthmoeller.com` (auto-provisions `cf-bounce` MX, SPF, DKIM, and DMARC records).
+   - Enable **Email Routing** on `scotthmoeller.com` (`wrangler email routing enable scotthmoeller.com`), register and verify operator forwarding destinations (`scott.h.moeller@gmail.com` and `bkrishna@usc.edu`), and route `cleansheet@scotthmoeller.com` to the `cleansheet-monitor` Worker (`email()` handler dual-forwards replies to all addresses in `INBOUND_FORWARD_TO`).
 2. **Create D1 database & apply migrations:**
    ```bash
    cd monitor-worker
@@ -33,12 +34,17 @@ Isolated Cloudflare Worker for polite daily monitoring of arXiv preprints with L
    wrangler secret put GITHUB_APP_INSTALLATION_ID
    wrangler secret put GITHUB_APP_PRIVATE_KEY < path/to/cleansheet-verifier.private-key.pem
    wrangler secret put ADMIN_TOKEN
+   wrangler secret put UNSUBSCRIBE_SECRET
    # Optional override (defaults in wrangler.toml to scott.h.moeller@gmail.com,bkrishna@usc.edu):
    # wrangler secret put OPERATOR_EMAIL
    # Optional non-blocking 4-way role tagger (defaults to 'unclassified' if omitted):
    wrangler secret put ROLE_TAGGER_API_KEY
    ```
-5. **Deploy:**
+5. **Verified Gold Auto-Outreach Guardrails (`monitor-worker/wrangler.toml`):**
+   - `AUTO_OUTREACH_GOLD_ENABLED = "true"` (kill switch; strictly gated to `dynamic_status === 'verified_gold' && static_tier === 'Gold' && checked_theorems > 0`), `AUTO_OUTREACH_MIN_ATTRIBUTION = "0.50"`, `AUTO_OUTREACH_MAX_DAILY = "5"`, `AUTO_OUTREACH_PACE_SECONDS = "120"` (durable `step.sleep` between consecutive sends).
+   - Author email discovery order: arXiv LaTeX (`/e-print`) → arXiv HTML5 (`/html`) → arXiv PDF (`/pdf`) → GitHub public profile → GitHub commit author; unmatched entries stay in the operator digest for manual review.
+   - Enforces permanent once-ever author email deduplication (`outreach_sent_recipients`) and opt-out suppressions (`outreach_suppressions` via signed `GET`/`POST /unsubscribe`).
+6. **Deploy:**
    ```bash
    wrangler deploy
    ```
