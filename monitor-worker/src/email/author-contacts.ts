@@ -429,7 +429,7 @@ export function extractAuthorEmailsFromTexFiles(
     if (beginDocIdx >= 0) {
       const preamble = beforeBib.slice(Math.max(0, beginDocIdx - 6000), beginDocIdx);
       const bodyAfterBegin = beforeBib.slice(beginDocIdx, beginDocIdx + 12_000);
-      const sectionIdx = bodyAfterBegin.search(/\\(?:section|chapter)\*?\s*[\[{]/i);
+      const sectionIdx = bodyAfterBegin.search(/\\(?:section|chapter)\*?\s*[[{]/i);
       const bodyWindow =
         sectionIdx > 0
           ? bodyAfterBegin.slice(0, Math.min(bodyAfterBegin.length, sectionIdx + 1000))
