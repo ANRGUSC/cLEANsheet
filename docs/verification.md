@@ -37,4 +37,10 @@ See the [GitHub CLI verification flags](https://cli.github.com/manual/gh_attesta
 
 ## Local verification
 
-Run `npm ci --ignore-scripts`, `npm run check` and `npm run test:e2e` with Chromium installed. Run `python3 test/cleanroom_exports.py -v` for policy checks. For offline integration tests, set `CLEANSHEET_TEST_IMAGE` and `CLEANSHEET_TEST_ELAN` as shown in [the CI job](../.github/workflows/offline-verifier.yml). It installs Lean 4.14.0 and 4.35.0 before isolating the build and checker containers.
+Run `npm ci --ignore-scripts`, `npm run check` and `npm run test:e2e` with Chromium installed.
+
+Run `bash test/run_cleanroom_exports.sh` from the repository root for the same checks as [the offline CI job](../.github/workflows/offline-verifier.yml). Use Bash, Git, Python 3 and a running Docker engine configured for Linux containers. It builds `cleansheet-ci:local` and installs Lean 4.14.0 and 4.35.0 in the reusable `cleansheet-ci-toolchains` volume. Initial setup needs network access. The builds and proof checks run offline as UID 65534. A Docker error or skipped test fails this command.
+
+To reuse an existing Linux toolchain store for the Docker architecture, set `CLEANSHEET_TEST_ELAN` to its absolute path or volume name. The tests mount it read-only. On Docker Desktop, ensure the checkout and temporary directory are shared with Docker. If `docker info` fails, check the active context and restart the engine before retrying.
+
+For the four policy and attribution checks alone, run `python3 test/cleanroom_exports.py -v PolicyAndAttribution`. This command needs no Docker engine.

@@ -29,7 +29,7 @@ jobs:
         run: npm run check
 
       - name: Test verifier policy and dependency attribution
-        run: python3 test/cleanroom_exports.py -v
+        run: python3 test/cleanroom_exports.py -v PolicyAndAttribution
 
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium

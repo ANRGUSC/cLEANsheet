@@ -436,6 +436,14 @@ def _ensure_readable_dir(path: Path, root: Path) -> None:
         cur = cur.parent
 
 
+def _is_reserved_path(path: Path) -> bool:
+    if os.name != "nt":
+        return False
+    if hasattr(os.path, "isreserved"):
+        return os.path.isreserved(path)
+    return path.is_reserved()  # Windows on Python < 3.13
+
+
 def freeze_revision(repo, commit, dest):
     """Stream a bounded git archive into an auditor-owned, private directory."""
     if not re.fullmatch("[0-9a-f]{40}", commit):
@@ -452,7 +460,7 @@ def freeze_revision(repo, commit, dest):
                     total += member.size
                     file = dest / member.name
                     if (count > 12000 or total > 128 * 1024 * 1024 or not file.resolve().is_relative_to(dest)
-                            or file.is_reserved() or ":" in member.name or "\\" in member.name):
+                            or _is_reserved_path(file) or ":" in member.name or "\\" in member.name):
                         raise ValueError("Unsupported archive path or source snapshot limit")
                     if member.isdir():
                         _ensure_readable_dir(file, dest)

@@ -1,7 +1,7 @@
 """Opt-in integration tests using two real offline containers and preinstalled pins.
 
+Run bash test/run_cleanroom_exports.sh for the full suite. For direct invocation,
 CLEANSHEET_TEST_ELAN is an absolute elan store path or a Docker volume name.
-Run from the checkout with python test/cleanroom_exports.py -v.
 """
 import json
 import os
@@ -23,15 +23,22 @@ IMAGE = os.environ.get("CLEANSHEET_TEST_IMAGE", DEFAULT_IMAGE)
 TC = "leanprover/lean4:v4.35.0"
 
 
+def fixture_dir(parent, name):
+    # Bind only this child. The outer temporary directory stays private (0700)
+    # while the sandbox runs as UID 65534, distinct from the Linux CI runner.
+    path = Path(parent).resolve() / name
+    path.mkdir()
+    path.chmod(0o755)
+    return path
+
+
 @unittest.skipUnless(STORE, "requires a local Docker toolchain store")
 class CheckExports(unittest.TestCase):
     def build(self, solution, challenge=None, tc=TC, targets=None):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
-        root = Path(scratch.name)
-        project, handoff = root / "repo", root / "artifacts"
-        project.mkdir()
-        handoff.mkdir()
+        project = fixture_dir(scratch.name, "repo")
+        handoff = fixture_dir(scratch.name, "artifacts")
         (project / "lean-toolchain").write_text(tc)
         (project / "lakefile.toml").write_text('name = "sample"\ndefaultTargets = ["Solution"]\n'
             '[[lean_lib]]\nname = "Solution"\n[[lean_lib]]\nname = "Challenge"\n')
@@ -51,6 +58,10 @@ class CheckExports(unittest.TestCase):
         res, flags = _run_phase_b(project, STORE, None, IMAGE, ["--mode", "lake", "--export-policy",
             "/policy.json"], "2", "2g", 128, 120, handoff)
         self.assertEqual(res["build_status"], "pass", res)
+        audit = res["axioms_audit"]
+        self.assertIsNotNone(audit, res)
+        for name in policy["targets"]:
+            self.assertIn({"name": name, "module": "Solution"}, audit["audited_names"])
         return handoff, flags, tc
 
     def verify(self, inputs):
@@ -100,7 +111,7 @@ class CheckExports(unittest.TestCase):
 
     def test_controlled_build(self):
         with tempfile.TemporaryDirectory() as tmp:
-            project = Path(tmp)
+            project = fixture_dir(tmp, "repo")
             (project / "lean-toolchain").write_text(TC)
             (project / "lakefile.toml").write_text('name = "proof"\ndefaultTargets = ["Proof"]\n[[lean_lib]]\nname = "Proof"')
             (project / "Proof.lean").write_text('import Lean\nopen Lean Elab Tactic\n'
@@ -112,7 +123,7 @@ class CheckExports(unittest.TestCase):
             subprocess.run(["git", "-C", str(project), "-c", "user.name=Fixture", "-c", "user.email=test@example.org",
                             "-c", "commit.gpgsign=false", "commit", "-qm", "input fixture"], check=True)
             sha = subprocess.check_output(["git", "-C", str(project), "rev-parse", "HEAD"], text=True).strip()
-            report = project / "result.json"
+            report = Path(tmp) / "result.json"
             argv = ["cleanroom", "--repo-dir", str(project), "--commit-sha", sha, "--image", IMAGE,
                     "--replay-env", "CLEANSHEET_INPUT_GATE", "--out", str(report), "--memory", "2g", "--timeout", "120"]
             # Fixture toolchains are preinstalled in the test volume. All build and verifier commands are real.
@@ -122,7 +133,10 @@ class CheckExports(unittest.TestCase):
                     run_cleanroom, "_run_phase_b", build), self.assertRaises(SystemExit) as exit_code:
                 run_cleanroom.main()
             self.assertEqual(exit_code.exception.code, 1)
-            evidence = json.loads(report.read_text())["verificationEvidence"]
+            result = json.loads(report.read_text())
+            self.assertEqual(result["build"]["status"], "fail_build", result["build"])
+            self.assertIn("input absent", result["build"]["errorSummary"])
+            evidence = result["verificationEvidence"]
             self.assertEqual(evidence["commitSha"], sha)
             observation = evidence["sourceReplay"]
             self.assertEqual(observation["ruleId"], "dynamic_source_input_difference", observation)
@@ -130,7 +144,7 @@ class CheckExports(unittest.TestCase):
 
     def test_dependency_axiom_reachability(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+            root = fixture_dir(tmp, "repo")
             pkg = root / "vendor" / "dep"
             pkg.mkdir(parents=True)
             (root / "lean-toolchain").write_text(TC)
@@ -142,6 +156,7 @@ class CheckExports(unittest.TestCase):
             for proof, expected in (("True.intro", []), ("Lib.used", ["Lib.used"])):
                 (root / "Proof.lean").write_text("import Deps\ntheorem claim : True := " + proof)
                 result, _ = _run_phase_b(root, STORE, None, IMAGE, ["--mode", "lake"], "2", "2g", 128, 120)
+                self.assertEqual(result["build_status"], "pass", result)
                 ax = result["axioms_audit"]
                 self.assertIsNotNone(ax, result)
                 self.assertEqual(ax["axioms_by_theorem"]["claim"], expected)
@@ -304,4 +319,7 @@ class PolicyAndAttribution(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    result = unittest.main(exit=False).result
+    if STORE and result.skipped:
+        raise SystemExit("The Docker suite requires every selected test to run.")
+    sys.exit(0 if result.wasSuccessful() else 1)

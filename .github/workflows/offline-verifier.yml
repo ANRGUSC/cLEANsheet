@@ -6,19 +6,9 @@ jobs:
   offline-verifier:
     runs-on: ubuntu-latest
     timeout-minutes: 35
-    env:
-      CLEANSHEET_TEST_IMAGE: cleansheet-ci:local
-      CLEANSHEET_TEST_ELAN: cleansheet-ci-toolchains
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Build verifier and install both fixture toolchains before isolation
-        run: |
-          docker build -t "$CLEANSHEET_TEST_IMAGE" v2/sandbox
-          docker volume create "$CLEANSHEET_TEST_ELAN"
-          docker run --rm --entrypoint bash -v "$CLEANSHEET_TEST_ELAN:/opt/elan" "$CLEANSHEET_TEST_IMAGE" -ec '
-            for pin in v4.14.0 v4.35.0; do elan toolchain install "leanprover/lean4:$pin"; done
-            chmod -R a+rX /opt/elan'
-      - name: Exercise offline build, audit, replay, rejection and unsupported toolchains
-        run: python3 test/cleanroom_exports.py -v
+      - name: Prepare both Lean pins and test offline builds, audits and replay
+        run: bash test/run_cleanroom_exports.sh
