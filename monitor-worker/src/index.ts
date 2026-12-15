@@ -4,6 +4,10 @@ import {
   runImpactCheckJob,
 } from './audit/impact';
 import {
+  reauditHistoricalEntries,
+  type ReauditParams,
+} from './audit/reaudit';
+import {
   seedHistoricalEntries,
   type SeedTargetInput,
 } from './audit/seed';
@@ -53,6 +57,12 @@ export {
   type PipelineRunSummary,
 } from './workflow';
 export { seedHistoricalEntries, seedHistoricalEntry, type SeedTargetInput, type SeedEntryOutcome } from './audit/seed';
+export {
+  reauditHistoricalEntries,
+  type ReauditParams,
+  type ReauditItemOutcome,
+  type ReauditSummary,
+} from './audit/reaudit';
 export {
   computeImpactDelta,
   isMaterialImpactUpgrade,
@@ -499,11 +509,19 @@ export async function handleMonitorRequest(
       if (!env.MONITOR_DB) {
         return jsonResponse({ error: 'MONITOR_DB binding not configured.' }, 503);
       }
-      let body: { entries?: SeedTargetInput[]; forceUpdate?: boolean } = {};
+      let body: {
+        entries?: SeedTargetInput[];
+        forceUpdate?: boolean;
+        refreshTriageForOutreach?: boolean;
+      } = {};
       try {
         const text = await request.text();
         if (text.trim()) {
-          body = JSON.parse(text) as { entries?: SeedTargetInput[]; forceUpdate?: boolean };
+          body = JSON.parse(text) as {
+            entries?: SeedTargetInput[];
+            forceUpdate?: boolean;
+            refreshTriageForOutreach?: boolean;
+          };
         }
       } catch {
         return jsonResponse({ error: 'Invalid JSON request body.' }, 400);
@@ -515,6 +533,7 @@ export async function handleMonitorRequest(
         fetchImpl: deps.fetchImpl,
         now: deps.now ? deps.now() : undefined,
         forceUpdate: Boolean(body.forceUpdate),
+        refreshTriageForOutreach: Boolean(body.refreshTriageForOutreach),
       });
       return jsonResponse({
         status: 'completed',
@@ -524,6 +543,26 @@ export async function handleMonitorRequest(
         errorCount: results.filter((r) => r.status === 'error').length,
         results,
       });
+    }
+
+    if (request.method === 'POST' && url.pathname === '/admin/reaudit') {
+      if (!env.MONITOR_DB) {
+        return jsonResponse({ error: 'MONITOR_DB binding not configured.' }, 503);
+      }
+      let body: ReauditParams = {};
+      try {
+        const text = await request.text();
+        if (text.trim()) {
+          body = JSON.parse(text) as ReauditParams;
+        }
+      } catch {
+        return jsonResponse({ error: 'Invalid JSON request body.' }, 400);
+      }
+      const summary = await reauditHistoricalEntries(env, body, {
+        fetchImpl: deps.fetchImpl,
+        now: deps.now ? deps.now() : undefined,
+      });
+      return jsonResponse(summary);
     }
 
     if (request.method === 'POST' && url.pathname === '/admin/send-gold-outreach') {

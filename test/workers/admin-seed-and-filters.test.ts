@@ -531,4 +531,326 @@ describe('Phase 4 real-workerd coverage: T17 /admin/seed, T18 /admin/check-impac
     expect(emails.sent[1]!.subject).toContain('Heartbeat');
     expect(emails.sent[1]!.text).not.toContain('Author Improvements Detected');
   });
+
+  it('T19: re-audits a historical Silver entry via POST /admin/reaudit -> Verified Gold -> preview & send via POST /admin/send-gold-outreach without re-opening sent rows', async () => {
+    vi.setSystemTime(new Date('2026-12-16T00:00:00Z'));
+
+    const reauditSha = 'a1'.repeat(20);
+    const entryId = '47e95ea4c9502ae9d65a4f5dbfbcc5106af9858a290193bd778a77ab24555395';
+    const r2Key = `snapshots/2612.14888/v1/${reauditSha.slice(0, 12)}-92e89a1e.v1.json`;
+
+    // Seed an older Silver D1 row + R2 snapshot (as stored before the Cat 2 & umlaut attribution fix)
+    const cachedAtt: DynamicAttestationV2 = {
+      source: 'worker-verified-cache',
+      schemaVersion: 'cleansheet-dynamic.v2',
+      verifierVersion: '2.2.0',
+      commitSha: reauditSha,
+      subdir: 'lean',
+      buildStatus: 'pass',
+      buildPassed: true,
+      axiomClean: true,
+      checkedTheorems: 167,
+      unexpectedAxioms: [],
+      executedAt: '2026-12-11T03:15:00Z',
+      runnerEnvironment: 'github-hosted',
+      verifiedWorkflowRef: 'ANRGUSC/cLEANsheet/.github/workflows/verify.yml@refs/heads/main',
+      checkRunUrl: 'https://github.com/ANRGUSC/cLEANsheet/actions/runs/48999999',
+    };
+    await env.SNAPSHOT_BUCKET!.put(
+      r2Key,
+      JSON.stringify({
+        schemaVersion: 'cleansheet-snapshot.v1',
+        capturedAt: '2026-12-11T03:02:33Z',
+        dynamicAttestation: cachedAtt,
+      }),
+    );
+
+    await env.MONITOR_DB!.prepare(
+      `INSERT INTO feed_entries (
+        id, arxiv_id, arxiv_version, is_retroactive_addition,
+        submitted_at, updated_at, discovered_at, primary_category, categories_json,
+        title, authors_json, repo_owner, repo_name, commit_sha, subdir,
+        lean_toolchain, owned_loc, owned_lean_files, paradigm,
+        static_tier, static_summary_json, dynamic_status,
+        dynamic_verifier_version, checked_theorems, axiom_clean, attestation_url,
+        permalink_url, snapshot_r2_key, role_4way, role_confidence, role_model, visibility
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        entryId,
+        '2612.14888',
+        1,
+        0,
+        '2026-12-10T00:00:00Z',
+        '2026-12-10T00:00:00Z',
+        '2026-12-11T03:02:33Z',
+        'math.OC',
+        '["math.OC"]',
+        'A Continuous Reformulation for MBNLPs Satisfying Constraint Qualifications',
+        '["Andreas Horl\\\\\\"ander","Martin Schmidt"]',
+        'AndreasHorlaender',
+        'Cont-Reform-with-CQ',
+        reauditSha,
+        'lean',
+        'leanprover/lean4:v4.34.0',
+        200,
+        2,
+        'P1',
+        'Silver',
+        '{"tier":"Silver"}',
+        'build_passed_static_silver',
+        '2.2.0',
+        167,
+        1,
+        cachedAtt.checkRunUrl,
+        'https://anrgusc.github.io/cLEANsheet/?repo=AndreasHorlaender%2FCont-Reform-with-CQ',
+        r2Key,
+        'unclassified',
+        null,
+        null,
+        'public',
+      )
+      .run();
+
+    await env.MONITOR_DB!.prepare(
+      `INSERT INTO operator_triage (
+        entry_id, first_digest_run_id, digest_emailed_at,
+        attribution_score, attribution_signals,
+        draft_outreach_kind, draft_email_subject, draft_email_body,
+        operator_status, debug_notes
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        entryId,
+        'run-old',
+        '2026-12-11T03:23:27Z',
+        0.45,
+        '{"authorLastNameMatch":false}',
+        'celebrate_build_passed_silver',
+        'Old Silver Subject',
+        'Old Silver Body',
+        'pending',
+        null,
+      )
+      .run();
+
+    // Also seed a misattributed cited repo (`ckkogler`) to verify `hideMisattributed: true`
+    const misId = '1646879202aad1ab69618b86c63aca24222aa0e8c2487059732b58ccff3fc925';
+    const misSha = 'b3'.repeat(20);
+    await env.MONITOR_DB!.prepare(
+      `INSERT INTO feed_entries (
+        id, arxiv_id, arxiv_version, is_retroactive_addition,
+        submitted_at, updated_at, discovered_at, primary_category, categories_json,
+        title, authors_json, repo_owner, repo_name, commit_sha, subdir,
+        lean_toolchain, owned_loc, owned_lean_files, paradigm,
+        static_tier, static_summary_json, dynamic_status,
+        dynamic_verifier_version, checked_theorems, axiom_clean, attestation_url,
+        permalink_url, snapshot_r2_key, role_4way, role_confidence, role_model, visibility
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        misId,
+        '2612.03757',
+        2,
+        0,
+        '2026-12-03T00:00:00Z',
+        '2026-12-08T00:00:00Z',
+        '2026-12-09T03:03:49Z',
+        'math.DS',
+        '["math.DS"]',
+        'Affine recursions in random environments and the Hausdorff dimension of fractal interpolation surfaces',
+        '["Robert Ma{\\\\l}ysz"]',
+        'ckkogler',
+        'exact-overlaps-one-dim-lean',
+        misSha,
+        '',
+        'leanprover/lean4:v4.35.0',
+        100,
+        1,
+        'P4',
+        'Silver',
+        '{"tier":"Silver"}',
+        'static_only_over_cap',
+        null,
+        null,
+        null,
+        null,
+        'https://anrgusc.github.io/cLEANsheet/?repo=ckkogler%2Fexact-overlaps-one-dim-lean',
+        `snapshots/2612.03757/v2/${misSha.slice(0, 12)}-cdb4ee2a.v1.json`,
+        'pure_math_or_tcs',
+        0.9,
+        'gemini',
+        'public',
+      )
+      .run();
+    await env.MONITOR_DB!.prepare(
+      `INSERT INTO operator_triage (
+        entry_id, first_digest_run_id, digest_emailed_at,
+        attribution_score, attribution_signals,
+        draft_outreach_kind, draft_email_subject, draft_email_body,
+        operator_status, debug_notes
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        misId,
+        'run-old',
+        '2026-12-09T03:10:47Z',
+        0.45,
+        '{}',
+        'review_manually',
+        null,
+        null,
+        'pending',
+        null,
+      )
+      .run();
+
+    installMockExternalWorld({
+      oaiRecordsBySet: {},
+      arxivSourcesById: {
+        '2612.14888': {
+          html: '<html><body><a href="mailto:horlaender@uni-trier.de">Andreas Horlaender</a></body></html>',
+        },
+      },
+      repos: [
+        {
+          owner: 'AndreasHorlaender',
+          repo: 'Cont-Reform-with-CQ',
+          commitSha: reauditSha,
+          description: 'Continuous reformulation for MBNLPs satisfying constraint qualifications in Lean 4',
+          files: {
+            'README.md': '# Continuous Reformulation for MBNLPs Satisfying Constraint Qualifications\n',
+            'lean/lean-toolchain': 'leanprover/lean4:v4.34.0\n',
+            'lean/lakefile.toml':
+              'name = "cq"\ndefaultTargets = ["CQ", "Audit"]\n[[lean_lib]]\nname = "CQ"\n[[lean_lib]]\nname = "Audit"\n',
+            'lean/lake-manifest.json': JSON.stringify({
+              packages: [{ type: 'git', name: 'mathlib', rev: 'e'.repeat(40) }],
+            }),
+            'lean/CQ/Main.lean': 'import Mathlib\ntheorem kkt : True := trivial\n',
+            'lean/Audit.lean':
+              'import CQ.Main\nimport Lean.Util.CollectAxioms\nopen Lean in\nrun_cmd do\n  let _ ← collectAxioms `kkt\n  pure ()\n',
+          },
+        },
+        {
+          owner: 'ckkogler',
+          repo: 'exact-overlaps-one-dim-lean',
+          commitSha: misSha,
+          description: 'Exact overlaps conjecture in 1D',
+          files: {
+            'README.md':
+              '# Exact overlaps conjecture\nFormalizes https://arxiv.org/abs/2610.10511 by Kittle and Kogler on Hausdorff dimension of affine random walks.\n',
+            'lean-toolchain': 'leanprover/lean4:v4.35.0\n',
+            'lakefile.toml': 'name = "eo"\n[[lean_lib]]\nname = "EO"\n',
+            'lake-manifest.json': JSON.stringify({
+              packages: [{ type: 'git', name: 'mathlib', rev: 'e'.repeat(40) }],
+            }),
+            'EO/Main.lean': 'theorem t : True := trivial\n#print axioms t\n',
+          },
+        },
+      ],
+    });
+
+    // 1. Re-audit both entries via POST /admin/reaudit (using short ID prefixes)
+    const reauditRes = await SELF.fetch('https://monitor.test.local/admin/reaudit', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${TEST_ADMIN_TOKEN}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        entryIds: [entryId.slice(0, 10), misId.slice(0, 10)],
+        hideMisattributed: true,
+      }),
+    });
+    expect(reauditRes.status).toBe(200);
+    const reauditJson = (await reauditRes.json()) as {
+      updatedCount: number;
+      upgradedToGoldCount: number;
+      upgradedToVerifiedGoldCount: number;
+      hiddenCount: number;
+      results: Array<{
+        entryId: string;
+        staticTier: string;
+        dynamicStatus: string;
+        attributionScore: number;
+        draftOutreachKind: string | null;
+        readyForGoldOutreach: boolean;
+        visibility: string;
+      }>;
+    };
+    expect(reauditJson.updatedCount).toBe(2);
+    expect(reauditJson.upgradedToGoldCount).toBe(2);
+    expect(reauditJson.upgradedToVerifiedGoldCount).toBe(1);
+    expect(reauditJson.hiddenCount).toBe(1);
+
+    const upgraded = reauditJson.results.find((r) => r.entryId === entryId)!;
+    expect(upgraded.staticTier).toBe('Gold');
+    expect(upgraded.dynamicStatus).toBe('verified_gold');
+    expect(upgraded.attributionScore).toBeGreaterThanOrEqual(0.7);
+    expect(upgraded.draftOutreachKind).toBe('celebrate_verified_gold');
+    expect(upgraded.readyForGoldOutreach).toBe(true);
+    expect(upgraded.visibility).toBe('public');
+
+    const hidden = reauditJson.results.find((r) => r.entryId === misId)!;
+    expect(hidden.visibility).toBe('hidden');
+    expect(hidden.attributionScore).toBeLessThan(0.25);
+    expect(hidden.readyForGoldOutreach).toBe(false);
+
+    // 2. Public /feed.json?status=verified_gold now includes AndreasHorlaender and excludes hidden ckkogler
+    const feedRes = await SELF.fetch('https://monitor.test.local/feed.json?status=verified_gold');
+    const feedJson = (await feedRes.json()) as { entries: Array<{ id: string }> };
+    expect(feedJson.entries.map((e) => e.id)).toEqual([entryId]);
+
+    // 3. Dry-run preview via POST /admin/send-gold-outreach discovers horlaender@uni-trier.de without sending
+    const previewRes = await SELF.fetch('https://monitor.test.local/admin/send-gold-outreach', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${TEST_ADMIN_TOKEN}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ entryId: entryId.slice(0, 10), dryRun: true }),
+    });
+    expect(previewRes.status).toBe(200);
+    const previewJson = (await previewRes.json()) as {
+      wouldSendCount: number;
+      sentCount: number;
+      results: Array<{ status: string; recipients: string[] }>;
+    };
+    expect(previewJson.wouldSendCount).toBe(1);
+    expect(previewJson.sentCount).toBe(0);
+    expect(previewJson.results[0]?.recipients).toEqual(['horlaender@uni-trier.de']);
+    expect(emails.sent).toHaveLength(0);
+
+    // 4. Live send via POST /admin/send-gold-outreach sends once!
+    const sendRes = await SELF.fetch('https://monitor.test.local/admin/send-gold-outreach', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${TEST_ADMIN_TOKEN}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ entryId: entryId.slice(0, 10), dryRun: false }),
+    });
+    expect(sendRes.status).toBe(200);
+    const sendJson = (await sendRes.json()) as { sentCount: number };
+    expect(sendJson.sentCount).toBe(1);
+    expect(emails.sent).toHaveLength(1);
+    expect(emails.sent[0]!.to).toBe('horlaender@uni-trier.de');
+    expect(emails.sent[0]!.text).toContain('cLEANsheet Verified Gold');
+
+    // 5. Re-running POST /admin/reaudit afterward MUST NOT re-open the already-sent entry!
+    const reauditAgain = await SELF.fetch('https://monitor.test.local/admin/reaudit', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${TEST_ADMIN_TOKEN}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ entryId: entryId.slice(0, 10) }),
+    });
+    expect(reauditAgain.status).toBe(200);
+    const againJson = (await reauditAgain.json()) as {
+      results: Array<{ operatorStatus: string; readyForGoldOutreach: boolean }>;
+    };
+    expect(againJson.results[0]?.operatorStatus).toBe('sent');
+    expect(againJson.results[0]?.readyForGoldOutreach).toBe(false);
+  });
 });

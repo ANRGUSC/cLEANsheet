@@ -1,6 +1,8 @@
 import { resolveReadOnlyGitHubToken } from '../../../cloudflare-worker/src/github-app';
 import { MONITOR_USER_AGENT, type ArxivOaiRecord } from '../arxiv/oai';
+import { buildOutreachDraft } from '../email/drafts';
 import {
+  computeRepoAttribution,
   detectLeanSubdir,
   type DiscoveredLeanRepo,
   type GitHubRepoMeta,
@@ -10,6 +12,7 @@ import {
   DEFAULT_CLEANSHEET_WEB_URL,
   type DynamicMonitorStatus,
   type MonitorEnv,
+  type OperatorTriageRow,
   type Role4Way,
 } from '../types';
 import {
@@ -163,6 +166,8 @@ export async function seedHistoricalEntry(
     fetchImpl?: typeof fetch;
     now?: Date;
     forceUpdate?: boolean;
+    /** When true with `forceUpdate`, recomputes attribution + outreach draft and preserves `pending` status for unsent rows. */
+    refreshTriageForOutreach?: boolean;
   } = {},
 ): Promise<SeedEntryOutcome> {
   const fetchFn = options.fetchImpl ?? fetch;
@@ -456,14 +461,73 @@ export async function seedHistoricalEntry(
       )
       .run();
 
-    await env.MONITOR_DB.prepare(
-      `UPDATE operator_triage
-       SET digest_emailed_at = COALESCE(digest_emailed_at, ?),
-           operator_status = 'sent'
-       WHERE entry_id = ?`,
-    )
-      .bind(nowIso, entryId)
-      .run();
+    if (options.refreshTriageForOutreach) {
+      const existingTriage = await env.MONITOR_DB.prepare(
+        'SELECT * FROM operator_triage WHERE entry_id = ?',
+      )
+        .bind(entryId)
+        .first<OperatorTriageRow>();
+      const computedAttr = computeRepoAttribution(record, meta, readmeText);
+      const alreadySent = Boolean(
+        existingTriage?.auto_outreach_sent_at || existingTriage?.operator_status === 'sent',
+      );
+      const nextStatus = alreadySent
+        ? 'sent'
+        : existingTriage?.operator_status === 'dismissed'
+          ? 'dismissed'
+          : 'pending';
+      const draft = !alreadySent
+        ? buildOutreachDraft(staticAudit.feedEntry, att, staticAudit.snapshot.staticReport, {
+            shortLinkBaseUrl: env.SHORT_LINK_BASE_URL,
+          })
+        : null;
+      if (draft) {
+        await env.MONITOR_DB.prepare(
+          `UPDATE operator_triage
+           SET attribution_score = ?,
+               attribution_signals = ?,
+               draft_outreach_kind = ?,
+               draft_email_subject = ?,
+               draft_email_body = ?,
+               operator_status = ?
+           WHERE entry_id = ?`,
+        )
+          .bind(
+            computedAttr.score,
+            JSON.stringify(computedAttr.signals),
+            draft.kind,
+            draft.subject,
+            draft.body,
+            nextStatus,
+            entryId,
+          )
+          .run();
+      } else {
+        await env.MONITOR_DB.prepare(
+          `UPDATE operator_triage
+           SET attribution_score = ?,
+               attribution_signals = ?,
+               operator_status = ?
+           WHERE entry_id = ?`,
+        )
+          .bind(
+            computedAttr.score,
+            JSON.stringify(computedAttr.signals),
+            nextStatus,
+            entryId,
+          )
+          .run();
+      }
+    } else {
+      await env.MONITOR_DB.prepare(
+        `UPDATE operator_triage
+         SET digest_emailed_at = COALESCE(digest_emailed_at, ?),
+             operator_status = 'sent'
+         WHERE entry_id = ?`,
+      )
+        .bind(nowIso, entryId)
+        .run();
+    }
   }
 
   await persistRoleTag(
@@ -509,6 +573,7 @@ export async function seedHistoricalEntries(
     fetchImpl?: typeof fetch;
     now?: Date;
     forceUpdate?: boolean;
+    refreshTriageForOutreach?: boolean;
   } = {},
 ): Promise<SeedEntryOutcome[]> {
   const outcomes: SeedEntryOutcome[] = [];
