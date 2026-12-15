@@ -79,12 +79,12 @@ describe('UI components & XSS safety (happy-dom)', () => {
     expect(disputeLink?.getAttribute('href')).toContain('labels=bug%2Cfalse-positive');
     expect(disputeLink?.getAttribute('href')).toContain('report_type=False+positive');
 
-    // Stale-HEAD button triggers callback (T11: upgraded to "Re-run on Latest Version")
+    // Stale-HEAD button triggers callback (T11: upgraded to "Switch to main")
     const latestBtn = Array.from(scorecardEl.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Re-run on Latest Version'),
+      b.textContent?.includes('Switch to main'),
     );
     expect(latestBtn).toBeDefined();
-    expect(scorecardEl.textContent).toContain('Newer commits exist on main');
+    expect(scorecardEl.textContent).toContain('This commit differs from the tip of main');
     latestBtn!.click();
     expect(onLatest).toHaveBeenCalledWith('main');
 
@@ -171,7 +171,7 @@ describe('UI components & XSS safety (happy-dom)', () => {
         'lean-toolchain': 'leanprover/lean4:v4.14.0\n',
         'lakefile.toml': 'name = "clean"\n[[lean_lib]]\nname = "Main"\n',
         'Main.lean': 'theorem ok : True := trivial\n#print axioms ok\n',
-        '.github/workflows/ci.yml': 'steps:\n  - run: lake build\n',
+        '.github/workflows/ci.yml': 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: lake build\n',
         'README.md': '# Clean\n| Paper | Lean |\n| :--- | :--- |\n| Thm 1 | `ok` |\n',
         LICENSE: 'BSD-3-Clause\n',
       },
@@ -281,6 +281,7 @@ describe('UI components & XSS safety (happy-dom)', () => {
         schemaVersion: 'cleansheet-dynamic.v2',
         verifierVersion: '2.1.0',
         commitSha: SHA_A,
+        subdir: 'lean',
         buildStatus: 'pass',
         buildPassed: true,
         axiomClean: true,
@@ -359,7 +360,7 @@ describe('UI components & XSS safety (happy-dom)', () => {
         'lean-toolchain': 'leanprover/lean4:v4.14.0\n',
         'lakefile.toml': 'name = "clean"\n[[lean_lib]]\nname = "Main"\n',
         'Main.lean': 'theorem ok : True := trivial\n#print axioms ok\n',
-        '.github/workflows/ci.yml': 'steps:\n  - run: lake build\n',
+        '.github/workflows/ci.yml': 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: lake build\n',
         'README.md': '# Clean\n| Paper | Lean |\n| :--- | :--- |\n| Thm 1 | `ok` |\n',
         LICENSE: 'BSD-3-Clause\n',
       },
@@ -480,7 +481,7 @@ describe('UI components & XSS safety (happy-dom)', () => {
         'lean-toolchain': 'leanprover/lean4:v4.26.0\n',
         'lakefile.lean': 'import Lake\nopen Lake DSL\npackage PATP where\n  srcDir := "Lean"\nlean_lib PATP where\n  roots := #[`PATP]\n',
         'Lean/PATP.lean': 'theorem ok : True := trivial\n#print axioms ok\n',
-        '.github/workflows/ci.yml': 'steps:\n  - run: lake build\n',
+        '.github/workflows/ci.yml': 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: lake build\n',
         'README.md': '# PATP\n| Paper | Lean |\n| :--- | :--- |\n| Thm 1 | `ok` |\n',
         LICENSE: 'MIT\n',
       },
@@ -614,7 +615,7 @@ describe('UI components & XSS safety (happy-dom)', () => {
     expect(goldRows).toHaveLength(3);
     expect(goldRows.every((r) => !r.open)).toBe(true);
     expect(goldEl.querySelector('#dynamic-result-summary')?.textContent).toContain(
-      'Verified Gold (Sigstore OIDC)',
+      'Verified Gold (Worker-trusted run)',
     );
 
     // Case 4: Verified Gold with kernel-Expr totalizationHazards -> renders collapsed informational 4th row without blocking Verified Gold
@@ -644,7 +645,7 @@ describe('UI components & XSS safety (happy-dom)', () => {
     });
     const hazardEl = renderDynamicPanel(goldWithHazards, baseState, noopCb);
     expect(hazardEl.querySelector('#dynamic-result-summary')?.textContent).toContain(
-      'Verified Gold (Sigstore OIDC)',
+      'Verified Gold (Worker-trusted run)',
     );
     const hazardRow = hazardEl.querySelector<HTMLDetailsElement>(
       '[data-dynamic-check="totalization-hazards"]',
@@ -683,7 +684,7 @@ describe('UI components & XSS safety (happy-dom)', () => {
     });
     const constrEl = renderDynamicPanel(constructiveGold, baseState, noopCb);
     expect(constrEl.querySelector('#dynamic-result-summary')?.textContent).toContain(
-      'Verified Gold (Sigstore OIDC)',
+      'Verified Gold (Worker-trusted run)',
     );
     const constrAxiomRow = constrEl.querySelector<HTMLDetailsElement>(
       '[data-dynamic-check="axiom-audit"]',
@@ -729,7 +730,7 @@ describe('UI components & XSS safety (happy-dom)', () => {
     });
     const ncEl = renderDynamicPanel(classicalNcGold, baseState, noopCb);
     expect(ncEl.querySelector('#dynamic-result-summary')?.textContent).toContain(
-      'Verified Gold (Sigstore OIDC)',
+      'Verified Gold (Worker-trusted run)',
     );
     const ncAxiomRow = ncEl.querySelector<HTMLDetailsElement>('[data-dynamic-check="axiom-audit"]');
     expect(ncAxiomRow?.textContent).toContain(
@@ -1083,7 +1084,7 @@ describe('UI components & XSS safety (happy-dom)', () => {
         'lean-toolchain': 'leanprover/lean4:v4.20.0\n',
         'lakefile.lean': 'import Lake\nopen Lake DSL\npackage Demo\nlean_lib Demo\n',
         'Main.lean': 'theorem ok : True := trivial\nexample : ∃ n : Nat, n = 0 := ⟨0, rfl⟩\n#print axioms ok\n',
-        '.github/workflows/ci.yml': 'steps:\n  - run: lake build\n',
+        '.github/workflows/ci.yml': 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: lake build\n',
         'README.md': '# Demo\n| Paper | Lean |\n| :--- | :--- |\n| Thm 1 | `ok` |\nAI disclosure: none.\n',
         LICENSE: 'MIT\n',
       },
@@ -1179,7 +1180,7 @@ describe('UI components & XSS safety (happy-dom)', () => {
         'lean-toolchain': 'leanprover/lean4:v4.36.0\n',
         'lakefile.toml': 'name = "legacy"\ndefaultTargets = ["Main"]\n[[lean_lib]]\nname = "Main"\n',
         'lake-manifest.json': JSON.stringify({ packages: [] }),
-        '.github/workflows/ci.yml': 'steps:\n  - run: lake build\n',
+        '.github/workflows/ci.yml': 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: lake build\n',
         'Main.lean': 'theorem ok : True := trivial\n',
         'formalization.yaml': 'status:\n  axioms: [propext, Extra.assumption]\n',
       },

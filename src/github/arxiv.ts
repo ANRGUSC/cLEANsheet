@@ -1,4 +1,4 @@
-import { unzipSync } from 'fflate';
+import { readZip } from './bounded-archive';
 import { normalizePosixPath } from '../core/scope';
 import { extractTexFromArxivPayload } from './tar-tex';
 
@@ -79,7 +79,7 @@ export function extractCompanionTexUpload(
   const low = filename.toLowerCase();
 
   if (low.endsWith('.zip')) {
-    const entries = unzipSync(bytes);
+    const entries = readZip(bytes, name => /\.tex$/i.test(name) && !name.includes('__MACOSX/'), 2 << 20, 8 << 20);
     const decoder = new TextDecoder('utf-8', { fatal: false });
     const out: Record<string, string> = {};
     for (const [name, data] of Object.entries(entries)) {
@@ -92,6 +92,7 @@ export function extractCompanionTexUpload(
   }
 
   if (low.endsWith('.tex')) {
+    if (bytes.length > 2 * 1024 * 1024) throw new Error('Manuscript exceeds 2 MiB.');
     return { [normalizePosixPath(filename)]: new TextDecoder('utf-8', { fatal: false }).decode(bytes) };
   }
 

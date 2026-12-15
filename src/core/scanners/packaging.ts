@@ -1,3 +1,4 @@
+import { parse as parseYaml } from 'yaml';
 import { parse as parseToml } from 'smol-toml';
 import { buildLineIndex, offsetToLine, stripLeanComments } from '../lexer/lean';
 import { dirnamePosix, normalizePosixPath } from '../scope';
@@ -51,6 +52,44 @@ const ELAN_CI_RE =
   /\belan(?:-init\.sh|\.lean-lang\.org|\s+toolchain|\s+default)\b|leanprover\/lean4\/releases\/download\//i;
 const LEAN_SCRIPT_VERIFY_RE =
   /\blake\s+(?:env\s+lean|check|exe)\b|\bverify[_-]ci\b|\bLEAN_BINARY\b|\breproduce[_a-z0-9-]*\.py\b/i;
+
+type Step = { run?: string; uses?: string; if?: boolean | string; 'working-directory'?: string;
+  with?: { 'lake-package-directory'?: string; build?: boolean } };
+type Job = Step & { steps?: Step[]; defaults?: { run?: Step } };
+
+function configuredCommands(text: string, packageDir: string): string {
+  try {
+    const yaml = parseYaml(text, { maxAliasCount: 20 }) as Job & { jobs?: Record<string, Job> };
+    const commands: string[] = [];
+    for (const job of Object.values(yaml.jobs ?? {})) {
+      if (job.if === false || job.if === 'false') continue;
+      for (const step of job.steps ?? []) {
+        if (step.if === false || step.if === 'false') continue;
+        const cwd = step.uses ? step.with?.['lake-package-directory']
+          : step['working-directory'] ?? job.defaults?.run?.['working-directory'] ??
+            yaml.defaults?.run?.['working-directory'];
+        // A real workflow with no working directory runs at repository root.
+        if (normalizePosixPath(cwd ?? '') !== packageDir) continue;
+        if (step.uses && /^leanprover\/lean-action@/i.test(step.uses) &&
+            String(step.with?.build) !== 'false') commands.push(step.uses);
+        if (typeof step.run !== 'string') continue;
+        for (const line of step.run.split(/\r?\n/)) {
+          const executable = line.replace(/(^|\s)#.*$/, '').replace(/"[^"]*"|'[^']*'/g, '');
+          for (const cmd of executable.split(/&&|\|\||[;|]/)) {
+            const command = cmd.trim().replace(/^(?:(?:\w+=\S+|env|exec|time|command)\s+)+/, '');
+            if (/^(?:echo|printf|true|false|cat|:|#|$)(?:\s|$)/.test(command)) continue;
+            if (/^lake\b/.test(command) || /^(?:[\w./-]+\/)?(?:lean4?checker|comparator|nanoda|SafeVerify|axle|leanblueprint|elan|curl|wget|python3?|bash|sh|lean|verify_ci)\b/i.test(command)) {
+              commands.push(command);
+            }
+          }
+        }
+      }
+    }
+    return commands.join('\n');
+  } catch {
+    return ''; // Malformed workflows provide no CI evidence.
+  }
+}
 
 /**
  * Resolves a relative dependency path against `baseDir` inside the repository.
@@ -329,7 +368,7 @@ export function scanPackaging(
   );
   const leanToolchainValid = Boolean(
     leanToolchainRaw &&
-      (TOOLCHAIN_RE.test(leanToolchainRaw) || TOOLCHAIN_BARE_V4_RE.test(leanToolchainRaw)),
+      TOOLCHAIN_RE.test(leanToolchainRaw),
   );
 
   // 2. lakefile.toml / lakefile.lean
@@ -435,7 +474,7 @@ export function scanPackaging(
   const ciSignalSet = new Set<string>();
   let hasElanVerifiedCi = false;
   for (const wfPath of workspace.ciWorkflowPaths) {
-    const wfRaw = snapshot.files[wfPath] ?? '';
+    const wfRaw = configuredCommands(snapshot.files[wfPath] ?? '', dirnamePosix(workspace.lakefilePath ?? ''));
     const wfTxt = wfRaw.toLowerCase();
     let wfStrongAudit = false;
     for (const kw of CI_AUDIT_KEYWORDS) {

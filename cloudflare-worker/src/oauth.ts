@@ -30,6 +30,7 @@ interface OAuthStatePayload {
   nonce: string;
   returnOrigin: string;
   returnUrl: string;
+  attempt?: string;
   mode: 'popup' | 'redirect';
   exp: number;
 }
@@ -188,6 +189,7 @@ function renderOAuthCallbackHtml(options: {
   ok: boolean;
   returnOrigin: string;
   returnUrl: string;
+  attempt?: string;
   mode: 'popup' | 'redirect';
   sessionToken?: string;
   login?: string;
@@ -198,6 +200,7 @@ function renderOAuthCallbackHtml(options: {
   const payload = options.ok
     ? {
         type: 'cleansheet:oauth',
+        attempt: options.attempt,
         ok: true,
         sessionToken: options.sessionToken,
         login: options.login,
@@ -205,6 +208,7 @@ function renderOAuthCallbackHtml(options: {
       }
     : {
         type: 'cleansheet:oauth',
+        attempt: options.attempt,
         ok: false,
         code: options.errorCode ?? 'OAUTH_FAILED',
         error: options.errorMessage ?? 'GitHub sign-in failed.',
@@ -215,12 +219,13 @@ function renderOAuthCallbackHtml(options: {
   const hashFragment = options.ok
     ? `#cs_auth=${encodeURIComponent(
         JSON.stringify({
+          attempt: options.attempt,
           sessionToken: options.sessionToken,
           login: options.login,
           expiresAt: options.expiresAt,
         }),
       )}`
-    : `#cs_auth_error=${encodeURIComponent(options.errorMessage ?? 'GitHub sign-in failed.')}`;
+    : `#cs_auth_error=${encodeURIComponent(options.errorMessage ?? 'GitHub sign-in failed.')}${options.attempt ? '&attempt=' + options.attempt : ''}`;
 
   const cleanReturnBase = options.returnUrl.split('#')[0] ?? options.returnUrl;
   const redirectTarget = `${cleanReturnBase}${hashFragment}`;
@@ -346,6 +351,7 @@ export async function handleGitHubOAuthStart(
   crypto.getRandomValues(nonceBytes);
   const statePayload: OAuthStatePayload = {
     nonce: bytesToBase64Url(nonceBytes),
+    attempt: reqUrl.searchParams.get('attempt')?.match(/^[a-f0-9-]{36}$/i)?.[0],
     returnOrigin: validated.returnOrigin,
     returnUrl: validated.returnUrl,
     mode,
@@ -406,6 +412,7 @@ export async function handleGitHubOAuthCallback(
       ok: false,
       returnOrigin: statePayload.returnOrigin,
       returnUrl: statePayload.returnUrl,
+      attempt: statePayload.attempt,
       mode: statePayload.mode,
       errorCode: 'OAUTH_DENIED',
       errorMessage: `GitHub sign-in was cancelled or denied (${desc}).`,
@@ -418,6 +425,7 @@ export async function handleGitHubOAuthCallback(
       ok: false,
       returnOrigin: statePayload.returnOrigin,
       returnUrl: statePayload.returnUrl,
+      attempt: statePayload.attempt,
       mode: statePayload.mode,
       errorCode: 'MISSING_CODE',
       errorMessage: 'GitHub callback did not include an authorization code.',
@@ -445,6 +453,7 @@ export async function handleGitHubOAuthCallback(
       ok: false,
       returnOrigin: statePayload.returnOrigin,
       returnUrl: statePayload.returnUrl,
+      attempt: statePayload.attempt,
       mode: statePayload.mode,
       errorCode: 'TOKEN_EXCHANGE_FAILED',
       errorMessage: `GitHub token exchange failed (HTTP ${tokenRes.status}).`,
@@ -461,6 +470,7 @@ export async function handleGitHubOAuthCallback(
       ok: false,
       returnOrigin: statePayload.returnOrigin,
       returnUrl: statePayload.returnUrl,
+      attempt: statePayload.attempt,
       mode: statePayload.mode,
       errorCode: 'TOKEN_EXCHANGE_FAILED',
       errorMessage:
@@ -481,6 +491,7 @@ export async function handleGitHubOAuthCallback(
       ok: false,
       returnOrigin: statePayload.returnOrigin,
       returnUrl: statePayload.returnUrl,
+      attempt: statePayload.attempt,
       mode: statePayload.mode,
       errorCode: 'USER_LOOKUP_FAILED',
       errorMessage: `Could not verify your GitHub profile (HTTP ${userRes.status}).`,
@@ -493,6 +504,7 @@ export async function handleGitHubOAuthCallback(
       ok: false,
       returnOrigin: statePayload.returnOrigin,
       returnUrl: statePayload.returnUrl,
+      attempt: statePayload.attempt,
       mode: statePayload.mode,
       errorCode: 'USER_LOOKUP_FAILED',
       errorMessage: 'GitHub profile response was missing user ID or creation date.',
@@ -507,6 +519,7 @@ export async function handleGitHubOAuthCallback(
       ok: false,
       returnOrigin: statePayload.returnOrigin,
       returnUrl: statePayload.returnUrl,
+      attempt: statePayload.attempt,
       mode: statePayload.mode,
       errorCode: 'ACCOUNT_TOO_NEW',
       errorMessage: `GitHub accounts must be at least ${minAgeDays} days old to use the shared runner pool (account @${user.login} is ${Math.floor(Math.max(0, ageDays))} days old). Use Your Own GitHub Fork instead.`,
@@ -518,6 +531,7 @@ export async function handleGitHubOAuthCallback(
     ok: true,
     returnOrigin: statePayload.returnOrigin,
     returnUrl: statePayload.returnUrl,
+    attempt: statePayload.attempt,
     mode: statePayload.mode,
     sessionToken: session.token,
     login: user.login,

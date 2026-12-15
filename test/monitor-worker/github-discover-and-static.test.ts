@@ -94,7 +94,7 @@ describe('P1-M2: GitHub repo discovery, blocklist, subdir & attribution guards',
         'example : ∃ x : Nat, x = 0 := ⟨0, rfl⟩',
         '#print axioms lyapunov_stable',
       ].join('\n'),
-      '.github/workflows/ci.yml': 'steps:\n  - run: lake build\n',
+      '.github/workflows/ci.yml': 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: lake build\n',
     };
 
     const fakeFetch: typeof fetch = async (input) => {

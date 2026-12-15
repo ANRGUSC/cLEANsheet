@@ -227,89 +227,39 @@ async function fetchSubtreeFallback(
   subdir: string | undefined,
   headers: Record<string, string>,
   signal?: AbortSignal,
-): Promise<GitTreeEntry[]> {
-  const collected: GitTreeEntry[] = [];
-
-  // Always fetch root non-recursively to discover root lean-toolchain, lakefile, README, .github
-  const rootTree = await fetchJson<{ tree: GitTreeEntry[] }>(
-    fetchFn,
-    `${GITHUB_API}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${commitSha}`,
-    headers,
-    signal,
-  );
-  collected.push(...rootTree.tree.filter((e) => e.type === 'blob'));
-
-  // Inspect .github/workflows if present at root
-  const ghDir = rootTree.tree.find((e) => e.type === 'tree' && e.path === '.github');
-  if (ghDir) {
-    const ghTree = await fetchJson<{ tree: GitTreeEntry[] }>(
-      fetchFn,
-      `${GITHUB_API}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${ghDir.sha}?recursive=1`,
-      headers,
-      signal,
-    );
-    for (const e of ghTree.tree) {
-      if (e.type === 'blob') {
-        collected.push({ ...e, path: `.github/${e.path}` });
-      }
-    }
-  }
-
-  // If subdir is specified, walk down to it non-recursively, then fetch that subtree recursively
-  if (subdir) {
-    const parts = normalizePosixPath(subdir).split('/').filter(Boolean);
-    let curTree = rootTree.tree;
-    let targetSha: string | undefined;
-    let builtPrefix = '';
-
-    for (let i = 0; i < parts.length; i++) {
-      const seg = parts[i]!;
-      const nextNode = curTree.find((e) => e.type === 'tree' && e.path === seg);
-      if (!nextNode) {
-        targetSha = undefined;
-        break;
-      }
-      builtPrefix = builtPrefix ? `${builtPrefix}/${seg}` : seg;
-      if (i === parts.length - 1) {
-        targetSha = nextNode.sha;
-      } else {
-        const sub = await fetchJson<{ tree: GitTreeEntry[] }>(
-          fetchFn,
-          `${GITHUB_API}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${nextNode.sha}`,
-          headers,
-          signal,
-        );
-        // Also collect ancestor build/README files along the path
-        for (const e of sub.tree) {
-          if (e.type === 'blob') {
-            collected.push({ ...e, path: `${builtPrefix}/${e.path}` });
-          }
-        }
-        curTree = sub.tree;
-      }
-    }
-
-    if (targetSha) {
-      const subRec = await fetchJson<{ tree: GitTreeEntry[] }>(
-        fetchFn,
-        `${GITHUB_API}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${targetSha}?recursive=1`,
-        headers,
-        signal,
+): Promise<{ entries: GitTreeEntry[]; incomplete: boolean }> {
+  const entries: GitTreeEntry[] = [];
+  const scope = subdir ? normalizePosixPath(subdir) : '';
+  const queue = [{ sha: commitSha, prefix: '' }];
+  const base = `${GITHUB_API}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/`;
+  // Bound both API requests and retained paths. A truncated subtree can
+  // never contribute a complete score, even if all visible blobs load.
+  let incomplete = false;
+  for (let index = 0; index < queue.length; index++) {
+    const { sha, prefix } = queue[index]!;
+    try {
+      const result = await fetchJson<{ tree: GitTreeEntry[]; truncated?: boolean }>(
+        fetchFn, base + sha, headers, signal,
       );
-      for (const e of subRec.tree) {
-        if (e.type === 'blob') {
-          collected.push({ ...e, path: `${builtPrefix}/${e.path}` });
+      if (result.truncated) incomplete = true;
+      for (const item of result.tree) {
+        const path = prefix + item.path;
+        if (item.type === 'blob') {
+          if (entries.length >= 100_000) return { entries, incomplete: true };
+          entries.push({ ...item, path });
+        } else if (item.type === 'tree' && (!scope || path === '.github' || path.startsWith('.github/') ||
+            path === scope || scope.startsWith(path + '/') || path.startsWith(scope + '/'))) {
+          if (queue.length >= 48) incomplete = true;
+          else queue.push({ sha: item.sha, prefix: path + '/' });
         }
       }
+    } catch (error) {
+      if (signal?.aborted || !prefix) throw error;
+      incomplete = true;
+      break;
     }
   }
-
-  // Deduplicate by path
-  const byPath = new Map<string, GitTreeEntry>();
-  for (const e of collected) {
-    byPath.set(e.path, e);
-  }
-  return Array.from(byPath.values());
+  return { entries, incomplete };
 }
 
 async function fetchFilesViaGraphql(
@@ -424,6 +374,7 @@ export async function fetchGithubRepoSnapshot(
   let commitSha = '';
   let defaultBranchHeadSha: string | undefined;
   let entries: GitTreeEntry[] = [];
+  let incompleteTree = false;
 
   const reportProgress = (
     phase: FetchProgress['phase'],
@@ -442,11 +393,13 @@ export async function fetchGithubRepoSnapshot(
       const res = await fetchFn(url, { signal });
       if (!res.ok) return false;
       const data = (await res.json()) as WorkerGhTreePayload;
+      if (SHA40_RE.test(refToLoad) && data.commitSha.toLowerCase() !== refToLoad.toLowerCase()) return false;
       defaultBranch = data.defaultBranch;
       licenseSpdx = data.licenseSpdx;
       commitSha = data.commitSha;
       defaultBranchHeadSha = data.defaultBranchHeadSha;
       entries = data.entries;
+      incompleteTree = Boolean(data.truncated);
       isPrivate = false;
       return true;
     } catch {
@@ -519,7 +472,7 @@ export async function fetchGithubRepoSnapshot(
 
     reportProgress('tree', 2, 3, 'Listing repository file tree…');
     const treeKey = makeTreeCacheKey(owner, repo, commitSha);
-    const cachedTreeJson = await cache.get(treeKey);
+    const cachedTreeJson = isPrivate ? undefined : await cache.get(treeKey);
     if (cachedTreeJson) {
       entries = JSON.parse(cachedTreeJson) as GitTreeEntry[];
     } else {
@@ -530,7 +483,7 @@ export async function fetchGithubRepoSnapshot(
         signal,
       );
       if (treeRes.truncated) {
-        entries = await fetchSubtreeFallback(
+        const fallback = await fetchSubtreeFallback(
           fetchFn,
           owner,
           repo,
@@ -539,9 +492,11 @@ export async function fetchGithubRepoSnapshot(
           headers,
           signal,
         );
+        entries = fallback.entries;
+        incompleteTree = fallback.incomplete;
       } else {
         entries = treeRes.tree;
-        await cache.set(treeKey, JSON.stringify(entries));
+        if (!isPrivate) await cache.set(treeKey, JSON.stringify(entries));
       }
     }
   } catch (err) {
@@ -584,9 +539,12 @@ export async function fetchGithubRepoSnapshot(
     }),
   );
 
+  if (incompleteTree) failedFetches.push({
+    path: '*', reason: 'Incomplete Git tree. Select a narrower package or use a local checkout.',
+  });
   const uncachedPaths: string[] = [];
   for (const path of plan.pathsToFetch) {
-    const cached = await cache.get(makeBlobCacheKey(owner, repo, commitSha, path));
+    const cached = isPrivate ? undefined : await cache.get(makeBlobCacheKey(owner, repo, commitSha, path));
     if (cached !== undefined) {
       files[path] = cached;
     } else {
@@ -639,7 +597,7 @@ export async function fetchGithubRepoSnapshot(
           const res = await fetchRawWithRetry(fetchFn, rawUrl, signal);
           if (res.ok) {
             files[path] = res.text;
-            await cache.set(makeBlobCacheKey(owner, repo, commitSha, path), res.text);
+            if (!isPrivate) await cache.set(makeBlobCacheKey(owner, repo, commitSha, path), res.text);
           } else {
             failedFetches.push({ path, reason: res.reason });
           }

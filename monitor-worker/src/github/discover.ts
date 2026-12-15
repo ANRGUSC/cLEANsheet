@@ -417,7 +417,7 @@ export async function discoverAndVerifyGithubTarget(
     isFork: Boolean(metaJson.fork),
   };
 
-  // Resolve pinned 40-char commit SHA (prefer requested ref if valid, otherwise default branch)
+  // Resolve pinned 40-char commit SHA without substituting HEAD for a failed citation
   const refToResolve = target.requestedRef || defaultBranch;
   const commitRes = await fetchFn(
     `https://api.github.com/repos/${encodeURIComponent(canonicalOwner)}/${encodeURIComponent(canonicalRepo)}/commits/${encodeURIComponent(refToResolve)}`,
@@ -427,18 +427,10 @@ export async function discoverAndVerifyGithubTarget(
   if (commitRes.ok) {
     const commitJson = (await commitRes.json()) as { sha?: string };
     resolvedSha = commitJson.sha ?? '';
-  } else if (refToResolve !== defaultBranch) {
-    const fallbackRes = await fetchFn(
-      `https://api.github.com/repos/${encodeURIComponent(canonicalOwner)}/${encodeURIComponent(canonicalRepo)}/commits/${encodeURIComponent(defaultBranch)}`,
-      { headers },
-    );
-    if (fallbackRes.ok) {
-      const commitJson = (await fallbackRes.json()) as { sha?: string };
-      resolvedSha = commitJson.sha ?? '';
-    }
   }
 
-  if (!SHA40_RE.test(resolvedSha)) {
+  if (!SHA40_RE.test(resolvedSha) ||
+      (/^[0-9a-f]{7,40}$/i.test(refToResolve) && !resolvedSha.toLowerCase().startsWith(refToResolve.toLowerCase()))) {
     return {
       ok: false,
       code: 'GITHUB_API_ERROR',
@@ -460,8 +452,12 @@ export async function discoverAndVerifyGithubTarget(
   }
 
   const treeJson = (await treeRes.json()) as {
+    truncated?: boolean;
     tree?: Array<{ path?: string; type?: string; size?: number }>;
   };
+  if (treeJson.truncated || !Array.isArray(treeJson.tree)) {
+    return { ok: false, code: 'GITHUB_API_ERROR', reason: 'Incomplete Git tree. Manual review required.' };
+  }
   const blobs: GitHubTreeBlob[] = (treeJson.tree ?? [])
     .filter((entry) => entry.type === 'blob' && typeof entry.path === 'string' && entry.path.length > 0)
     .map((entry) => ({
@@ -471,7 +467,7 @@ export async function discoverAndVerifyGithubTarget(
   const allPaths = blobs.map((b) => b.path);
 
   const detectedSubdir = detectLeanSubdir(allPaths, target.subdir);
-  if (detectedSubdir === null) {
+  if (detectedSubdir === null || (target.subdir && !target.rawUrl.includes('/blob/') && detectedSubdir !== target.subdir)) {
     return {
       ok: false,
       code: 'NO_LEAN_PROJECT',

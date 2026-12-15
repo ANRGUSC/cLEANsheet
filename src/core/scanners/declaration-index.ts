@@ -1,9 +1,12 @@
+import { declarationPattern } from '../lexer/lean';
+const declaration = declarationPattern('theorem|lemma|def|abbrev|structure|inductive|class|instance', 'u');
 // Small source index for navigating static evidence. Lean elaboration is required
 // to resolve arbitrary aliases, notation and transitive dependencies.
 export interface DeclarationLocation { name: string; path: string; line: number; exportedTheorem: boolean }
 export type DeclarationIndex = Map<string, DeclarationLocation | null>;
 
-export function indexDeclarations(lines: string[], path: string, index: DeclarationIndex): void {
+export function indexDeclarations(lines: string[], path: string, index: DeclarationIndex,
+  theorems?: Array<{ name: string; path: string }>): void {
   const scopes: Array<{ kind: 'namespace' | 'section'; name: string; visibility?: string }> = [];
   const firstNonEmpty = lines.find(line => line.trim().length > 0);
   const modular = Boolean(firstNonEmpty && /^\s*module\s*$/.test(firstNonEmpty));
@@ -36,7 +39,7 @@ export function indexDeclarations(lines: string[], path: string, index: Declarat
       }
       continue;
     }
-    const decl = /^\s*(?:@\[[^\]]*\]\s*)*(?:(?:public|private|protected|noncomputable|partial|unsafe|meta|scoped|local)\s+)*(?:theorem|lemma|def|abbrev|structure|inductive|class|instance)\s+([\p{L}_][\p{L}\p{N}_.']*)/u.exec(line);
+    const decl = declaration.exec(line);
     if (!decl) continue;
     const name = decl[1]!;
     const nsParts = scopes.filter((s) => s.kind === 'namespace' && s.name).map((s) => s.name);
@@ -46,6 +49,9 @@ export function indexDeclarations(lines: string[], path: string, index: Declarat
       scopes.filter(scope => scope.visibility).at(-1)?.visibility;
     const exportedTheorem = /\b(?:theorem|lemma)\s*$/.test(header) &&
       (visibility === 'public' || (!modular && visibility !== 'private'));
+    if (theorems && theorems.length < 512 && /\b(?:theorem|lemma)\s*$/.test(header)) {
+      theorems.push({ name: full, path });
+    }
     const location = { name: full, path, line: i + 1, exportedTheorem };
     const fullParts = full.split('.');
     const keys = new Set<string>([full, name]);

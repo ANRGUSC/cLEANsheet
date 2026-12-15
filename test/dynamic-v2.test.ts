@@ -12,7 +12,7 @@ import {
   isCryptographicallyVerifiedAttestation,
   isTrustedRunnerProvenance,
   parseDynamicReportV2,
-  verifyGitHubAttestationBundle,
+  inspectGitHubAttestationBundle,
   type DynamicVerificationReportV2,
   type RepoSnapshot,
 } from '../src/core';
@@ -57,7 +57,7 @@ function makeGoldSnapshot(overrides: Partial<RepoSnapshot> = {}): RepoSnapshot {
         'example : ∃ n : Nat, n = 0 := ⟨0, rfl⟩',
         '#print axioms ok',
       ].join('\n'),
-      '.github/workflows/ci.yml': 'steps:\n  - run: lake build\n',
+      '.github/workflows/ci.yml': 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: lake build\n',
       'README.md':
         '# Clean Paper\n| Result | Lean |\n| :--- | :--- |\n| Thm 1 | `ok` |\nScope: exact model. Assisted by Claude.\n',
       LICENSE: 'BSD-3-Clause\n',
@@ -158,7 +158,7 @@ describe('v2 Dynamic Clean-Room Core (pre-gate, Sigstore provenance, attestation
     expect(sorryGate.reasons.some((r) => r.includes('soundness bypass'))).toBe(true);
   });
 
-  it('verifies Sigstore OIDC DSSE provenance and blocks spoofed workflows or self-hosted runners', () => {
+  it('inspects Sigstore DSSE metadata and blocks spoofed workflows or self-hosted runners', () => {
     const validBundle = encodeDsseBundle({
       subject: [{ name: 'cleansheet-dynamic.v2.json', digest: { sha256: 'f'.repeat(64) } }],
       predicateType: 'https://slsa.dev/provenance/v1',
@@ -175,8 +175,8 @@ describe('v2 Dynamic Clean-Room Core (pre-gate, Sigstore provenance, attestation
         },
       },
     });
-    const validCheck = verifyGitHubAttestationBundle(validBundle, SHA_1);
-    expect(validCheck.trusted).toBe(true);
+    const validCheck = inspectGitHubAttestationBundle(validBundle, SHA_1);
+    expect(validCheck.metadataMatches).toBe(true);
     expect(validCheck.runnerEnvironment).toBe('github-hosted');
     expect(validCheck.workflowRef).toBe('ANRGUSC/cLEANsheet/.github/workflows/verify.yml@v2');
 
@@ -194,7 +194,7 @@ describe('v2 Dynamic Clean-Room Core (pre-gate, Sigstore provenance, attestation
         },
       },
     });
-    expect(verifyGitHubAttestationBundle(spoofedWorkflow, SHA_1).trusted).toBe(false);
+    expect(inspectGitHubAttestationBundle(spoofedWorkflow, SHA_1).metadataMatches).toBe(false);
 
     // Self-hosted runner -> REJECTED (prevents compromised runner tampering)
     const selfHosted = encodeDsseBundle({
@@ -210,10 +210,10 @@ describe('v2 Dynamic Clean-Room Core (pre-gate, Sigstore provenance, attestation
         },
       },
     });
-    expect(verifyGitHubAttestationBundle(selfHosted, SHA_1).trusted).toBe(false);
+    expect(inspectGitHubAttestationBundle(selfHosted, SHA_1).metadataMatches).toBe(false);
 
     // Mismatched SHA -> REJECTED
-    expect(verifyGitHubAttestationBundle(validBundle, SHA_2).trusted).toBe(false);
+    expect(inspectGitHubAttestationBundle(validBundle, SHA_2).metadataMatches).toBe(false);
   });
 
   it('upgrades Static Gold to Verified Gold ONLY on verified provenance, labeling uploads Self-Reported', () => {
@@ -395,7 +395,7 @@ describe('v2 CLI local snapshot loader & combined report builder', () => {
       path.join(dir, '.lake', 'packages', 'mathlib', 'Noise.lean'),
       'theorem noise : False := by sorry\n',
     );
-    writeFileSync(path.join(dir, '.github', 'workflows', 'ci.yml'), 'steps:\n  - run: lake build\n');
+    writeFileSync(path.join(dir, '.github', 'workflows', 'ci.yml'), 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: lake build\n');
     writeFileSync(path.join(dir, 'LICENSE'), 'BSD-3-Clause\n');
     writeFileSync(
       path.join(dir, 'README.md'),
@@ -585,7 +585,7 @@ describe('Frontend v2 Dynamic Bridge (src/github/dynamic-bridge.ts)', () => {
     expect(quotaFallback.fallback).toBe('reviewer-fork');
   });
 
-  it('verifies GitHub Sigstore attestations and dispatches Reviewer Fork Runner workflow', async () => {
+  it('does not promote decoded metadata without a matching subject and dispatches Reviewer Fork Runner workflow', async () => {
     const validBundle = encodeDsseBundle({
       predicate: {
         buildDefinition: {
@@ -614,8 +614,8 @@ describe('Frontend v2 Dynamic Bridge (src/github/dynamic-bridge.ts)', () => {
         return new Response('{}', { status: 404 });
       },
     });
-    expect(sigRes.attestation?.source).toBe('github-sigstore-attestation');
-    expect(sigRes.attestation?.runnerEnvironment).toBe('github-hosted');
+    expect(sigRes.attestation).toBeUndefined();
+    expect(sigRes.provenanceNote).toContain('none matched');
 
     // Reviewer Fork dispatch
     let capturedUrl = '';

@@ -1,3 +1,4 @@
+import { declarationPattern } from '../lexer/lean';
 import {
   buildLineIndex,
   countMatches,
@@ -32,10 +33,8 @@ const COMPARATOR_CHALLENGES_DIR_RE = /(?:^|\/)comparator\/challenges\//i;
 const IMPORT_MOD_RE = /^[ \t]*(?:(?:public|private|meta)[ \t]+)*import[ \t]+([A-Za-z0-9_'.]+)/gm;
 const COMPACT_SPEC_FILE_RE =
   /^(?:spec|specification|maintheorems|statements|challenge|theoremstatements|interface)\.lean$/i;
-const THEOREM_NAME_RE =
-  /^[ \t]*(?:(?:public|private|protected|meta)[ \t]+)*(?:theorem|lemma)[ \t]+([A-Za-z0-9_'.]+)/gm;
-const DECL_NAME_RE =
-  /^[ \t]*(?:(?:public|private|protected|noncomputable|meta)[ \t]+)*(?:theorem|lemma|def|abbrev)[ \t]+([A-Za-z0-9_'.]+)/gm;
+const THEOREM_NAME_RE = declarationPattern('theorem|lemma');
+const DECL_NAME_RE = declarationPattern('theorem|lemma|def|abbrev');
 
 function extractNames(cleaned: string, re: RegExp): Set<string> {
   const names = new Set<string>();
@@ -178,6 +177,7 @@ export function scanLeanCorpus(
 
   let mathlibImportFiles = 0;
   let theoremCount = 0;
+  const theoremLocations: Array<{ name: string; path: string }> = [];
   let defCount = 0;
   let nonVacuityWitnessCount = 0;
   let witnessCandidate: SemanticsSignals['witnessCandidate'];
@@ -210,7 +210,7 @@ export function scanLeanCorpus(
     }
     const originalLines = code.split(/\r?\n/);
     const cleanedLines = cleaned.split(/\r?\n/);
-    indexDeclarations(cleanedLines, path, declarations);
+    indexDeclarations(cleanedLines, path, declarations, theoremLocations);
     const lineStarts = buildLineIndex(cleaned);
 
     const fileNonEmptyLoc = originalLines.filter((ln) => ln.trim().length > 0).length;
@@ -747,6 +747,7 @@ export function scanLeanCorpus(
       blueprintAttrCount,
       hasBlueprintDir: workspace.hasBlueprintDir,
       authoringParadigm,
+      theoremLocations,
       sampleTheoremNames,
       totalizationHazards: {
         totalHits: totalizationTotalHits,

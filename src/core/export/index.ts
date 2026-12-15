@@ -1,4 +1,4 @@
-import { isTrustedRunnerProvenance } from '../dynamic';
+import { coverageSummary, describeVerification, isTrustedRunnerProvenance, theoremCoverage } from '../dynamic';
 import { TOOL_META } from '../metadata';
 import type { HygieneTier, RepoSnapshot, ScorecardReportV1 } from '../types';
 
@@ -7,13 +7,13 @@ export { buildIssueReportUrl, type IssueLinkOptions } from './issue-link';
 
 /**
  * Builds a canonical commit-pinned GitHub Pages permalink for public GitHub repos.
- * Returns `undefined` for local `.zip` archives.
+ * Returns `undefined` for private repositories and local archives.
  */
 export function buildPermalink(
   snapshot: RepoSnapshot,
   baseUrl: string = TOOL_META.pagesUrl,
 ): string | undefined {
-  if (snapshot.sourceKind === 'local-zip' || !snapshot.owner || !snapshot.repo) {
+  if (snapshot.sourceKind !== 'github-public' || !snapshot.owner || !snapshot.repo) {
     return undefined;
   }
   const params = new URLSearchParams();
@@ -108,7 +108,7 @@ export function formatReportMarkdown(report: ScorecardReportV1): string {
   }
   if (report.dynamicAttestation) {
     const att = report.dynamicAttestation;
-    const trustedRunner = isTrustedRunnerProvenance(att, report.target.commitSha);
+    const trustedRunner = isTrustedRunnerProvenance(att, report.target);
     const provenanceLabel = trustedRunner
       ? `Verified runner \`${att.verifiedWorkflowRef ?? 'ANRGUSC/cLEANsheet'}\` (${att.runnerEnvironment ?? 'github-hosted'})`
       : 'Self-Reported Dynamic Result (unattested / local run)';
@@ -135,6 +135,19 @@ export function formatReportMarkdown(report: ScorecardReportV1): string {
     lines.push(
       `- **Offline build and transitive axiom audit:** ${buildLabel} · ${axiomLabel} · ${provenanceLabel}`,
     );
+    lines.push('- ' + describeVerification(att) + ' · verifier ' + (att.verifierVersion ?? 'unknown'),
+      '- ' + coverageSummary(report, att),
+      `- Requested package ${report.target.subdir || '/'} · built package ${att.effectiveSubdir || att.subdir || '/'}`);
+    if (att.reportSha256) lines.push('- Report SHA-256 ' + att.reportSha256);
+    if (att.checkRunUrl) lines.push('- Verification run ' + att.checkRunUrl);
+    if (att.auditedNames?.length) {
+      lines.push('', '| Name | Static source | Audited module | Replay |', '|---|---|---|---|');
+      for (const row of theoremCoverage(report, att)) {
+        const fields = [row.name, row.source, row.module, row.replay].map(v => (v ?? '—').replace(/[|\r\n]/g, ' '));
+        lines.push('| ' + fields.join(' | ') + ' |');
+      }
+      lines.push('', 'Lists show up to 512 source and audited names each.', '');
+    }
     const e = att.verificationEvidence;
     if (e) {
       lines.push(`- **Source construction** ${e.sourceReplay.status} ${e.sourceReplay.outcomes.map(r => (r.value ?? 'unset') + ' → ' + r.status).join(', ')}`,

@@ -8,7 +8,8 @@ import {
   buildDynamicBadgeEndpointJson,
   parseDynamicReportV2,
   TOOL_META,
-  type DynamicAttestationSource,
+  replaySummary,
+  acceptedReplay,
   type DynamicRunnerEnvironment,
   type DynamicVerificationReportV2,
   type ScorecardReportV1,
@@ -39,6 +40,7 @@ export interface CliVerifyOptions {
   force: boolean;
   runComparator: boolean;
   requireComparator: boolean;
+  requireExportReplay: boolean;
   nanoda: boolean;
   theorems: string[];
   challengeExport: string;
@@ -70,6 +72,7 @@ export function parseCliArgs(argv: string[]): CliVerifyOptions {
     force: false,
     runComparator: false,
     requireComparator: false,
+    requireExportReplay: false,
     nanoda: false,
     theorems: [],
     challengeExport: '',
@@ -266,6 +269,10 @@ export function parseCliArgs(argv: string[]): CliVerifyOptions {
         opts.runComparator = true;
         idx += 1;
         break;
+      case '--require-export-replay':
+        opts.requireExportReplay = true;
+        idx += 1;
+        break;
       case '--require-comparator':
         opts.requireComparator = true;
         idx += 1;
@@ -366,6 +373,7 @@ Options:
   --nanoda                 Run bundled Nanoda on the official checker input
   --challenge-export <f>   Use an independently supplied challenge export (works without comparator.json if --theorem is given; requires match)
   --run-comparator         Compare named targets best-effort using pinned Lake exports (unavailable on older toolchains does not fail)
+  --require-export-replay  Require accepted replay covering every selected declaration
   --require-comparator     Compare named targets and fail unless independent statement comparison confirms a match
   --force                  Bypass v1 static pre-gate (e.g. >15k LoC local verification)
   --out <file>             Write output JSON to file (defaults to stdout)
@@ -468,6 +476,7 @@ export function runCli(argv: string[]): number {
   if (opts.challengeExport) pyArgs.push('--challenge-export', opts.challengeExport);
   for (const theorem of opts.theorems) pyArgs.push('--theorem', theorem);
   if (opts.runComparator) pyArgs.push('--run-comparator');
+  if (opts.requireExportReplay) pyArgs.push('--require-export-replay');
   if (opts.requireComparator) pyArgs.push('--require-comparator');
 
   const tmpOut = opts.outPath || '';
@@ -504,6 +513,7 @@ export function runCli(argv: string[]): number {
     ...parsedDynamic,
     target: {
       ...parsedDynamic.target,
+      effectiveSubdir: effectiveSubdir || '',
       ...(opts.subdir ? { subdir: opts.subdir } : {}),
     },
   };
@@ -522,9 +532,9 @@ export function runCli(argv: string[]): number {
     console.log(JSON.stringify(combinedDynamic, null, 2));
   }
 
-  const source: DynamicAttestationSource =
-    opts.runnerEnv === 'github-hosted' ? 'github-sigstore-attestation' : 'uploaded-file';
-  const att = parseDynamicReportV2(combinedDynamic, source);
+  // Signing happens in a later workflow step. Environment flags alone confer no trust.
+  const att = parseDynamicReportV2(combinedDynamic, 'uploaded-file');
+  console.error(`Requested ${opts.subdir || '/'} · built ${effectiveSubdir || '/'} · static ${staticReport.summary.theoremCount} · built theorems ${att.builtTheorems ?? 'unknown'} · ${replaySummary(att)}`);
   const combinedStaticReport = applyDynamicAttestation(staticReport, att);
 
   if (opts.staticOutPath) {
@@ -541,6 +551,7 @@ export function runCli(argv: string[]): number {
     `[cLEANsheet v2] Dynamic verdict: build=${combinedDynamic.build.status} axiomsClean=${combinedDynamic.axioms.clean} checkedTheorems=${combinedDynamic.axioms.checkedTheorems} badge="${combinedStaticReport.summary.badgeLabel}"`,
   );
 
+  if (opts.requireExportReplay && !acceptedReplay(att.verificationEvidence)) return 1;
   return proc.status === 0 && combinedDynamic.build.passed && combinedDynamic.axioms.clean ? 0 : 1;
 }
 

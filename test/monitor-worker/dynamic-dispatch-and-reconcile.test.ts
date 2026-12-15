@@ -61,7 +61,7 @@ function makeReport(lineCount: number, extraMain = '', gold = false) {
   };
   if (gold) {
     allPaths.push('.github/workflows/ci.yml', 'LICENSE');
-    files['.github/workflows/ci.yml'] = 'steps:\n  - run: lake build\n';
+    files['.github/workflows/ci.yml'] = 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: lake build\n';
     files['LICENSE'] = 'MIT\n';
   }
   const snap: RepoSnapshot = {
@@ -153,6 +153,8 @@ describe('P1-M4: clean-room dispatch & shared VERIFY_CACHE reconciliation', () =
       source: 'worker-verified-cache',
       schemaVersion: 'cleansheet-dynamic.v2',
       verifierVersion: '2.1.0',
+      runnerEnvironment: 'github-hosted',
+      verifiedWorkflowRef: 'ANRGUSC/cLEANsheet/.github/workflows/verify.yml@v2',
       commitSha: SHA_1,
       buildStatus: 'pass',
       buildPassed: true,
@@ -199,6 +201,7 @@ describe('P1-M4: clean-room dispatch & shared VERIFY_CACHE reconciliation', () =
     ).toBe('axiom_failed');
     expect(deriveDynamicMonitorStatus(attestation, 'Silver')).toBe('build_passed_static_silver');
     expect(deriveDynamicMonitorStatus(attestation, 'Gold')).toBe('verified_gold');
+    expect(deriveDynamicMonitorStatus({ ...attestation, source: 'uploaded-file' }, 'Gold')).toBe('runner_failed');
 
     // Verify reconciliation updates D1 and merges dynamicAttestation into R2 snapshot
     const updates: Array<{ sql: string; args: unknown[] }> = [];

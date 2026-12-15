@@ -32,7 +32,7 @@ describe('Archetypal Lean 4 repository golden fixtures', () => {
         'lake-manifest.json': JSON.stringify({
           packages: [{ type: 'git', name: 'mathlib', rev: SHA_B }],
         }),
-        '.github/workflows/ci.yml': 'run: lake build && lake comparator\n',
+        '.github/workflows/ci.yml': 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: lake build && lake comparator\n',
         'Opt/Challenge.lean': 'import Mathlib\ntheorem main_bound : True := by trivial\n',
         'Opt/Solution.lean':
           'import Mathlib\nlocal notation "‖" x "‖₂" => x\nexample : ∃ x : Nat, x = 0 := ⟨0, rfl⟩\ntheorem main_bound_proof : True := trivial\n',
@@ -48,7 +48,7 @@ describe('Archetypal Lean 4 repository golden fixtures', () => {
     expect(report.summary.authoringParadigm).toBe('P4');
     expect(report.categories[3]!.status).toBe('Pass');
     expect(report.categories[3]!.metrics['nonVacuityWitnessCount']).toBe(1);
-    expect(report.summary.goldEvidence).toContain('CI: lake build');
+    expect(report.summary.goldEvidence).toContain('CI: lake build (configured)');
     expect(report.summary.goldEvidence).toContain('Paradigm P4: pinned spec / comparator');
     expect(buildShieldsBadgeMarkdown(report)).toContain('cLEANsheet_Static-Gold-D4AF37');
     expect(formatReportMarkdown(report)).toContain('## cLEANsheet Static Gold');
@@ -95,7 +95,7 @@ describe('Archetypal Lean 4 repository golden fixtures', () => {
             },
           ],
         }),
-        '.github/workflows/ci.yml': 'run: lake build\n',
+        '.github/workflows/ci.yml': 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: lake build\n',
         'Ctrl/Main.lean': 'import Mathlib\ntheorem stable : True := trivial\n#print axioms stable\n',
       }),
       FIXED_TIME,
@@ -142,7 +142,7 @@ describe('Archetypal Lean 4 repository golden fixtures', () => {
         'lean-toolchain': 'leanprover/lean4:v4.14.0\n',
         'lakefile.toml': 'name = "oracle"\n[[lean_lib]]\nname = "Oracle"\n',
         'lake-manifest.json': JSON.stringify({ packages: [] }),
-        '.github/workflows/ci.yml': 'run: lake build\n',
+        '.github/workflows/ci.yml': 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: lake build\n',
         'Oracle/Axioms.lean': 'axiom numeric_oracle : True\n',
         'Oracle/Main.lean': 'theorem thm : True := trivial\n#print axioms thm\n',
         'README.md':
@@ -164,7 +164,7 @@ describe('Archetypal Lean 4 repository golden fixtures', () => {
         'lean-toolchain': 'leanprover/lean4:v4.14.0\n',
         'lakefile.toml': 'name = "mylib"\n[[lean_lib]]\nname = "MyLib"\n',
         'lake-manifest.json': JSON.stringify({ packages: [] }),
-        '.github/workflows/ci.yml': 'run: lake build\n',
+        '.github/workflows/ci.yml': 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: lake build\n',
         'MyLib/Main.lean': 'theorem ok : True := trivial\n#print axioms ok\n',
         'test/LinterTest.lean': 'theorem test_sorry : True := by sorry\n',
       }),
@@ -220,7 +220,7 @@ describe('Archetypal Lean 4 repository golden fixtures', () => {
       snap({
         'lean-toolchain': 'leanprover/lean4:v4.14.0\n',
         'lakefile.toml': 'name = "dblog"\n[[lean_lib]]\nname = "DBLog"\n',
-        '.github/workflows/ci.yml': 'run: lake build\n',
+        '.github/workflows/ci.yml': 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: lake build\n',
         'DBLog/Model.lean': [
           'structure State where',
           '  step : Nat',
@@ -249,7 +249,7 @@ describe('Archetypal Lean 4 repository golden fixtures', () => {
         {
           'lean-toolchain': 'leanprover/lean4:v4.14.0\n',
           'lakefile.toml': 'name = "ok"\n[[lean_lib]]\nname = "Ok"\n',
-          '.github/workflows/ci.yml': 'run: lake build\n',
+          '.github/workflows/ci.yml': 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: lake build\n',
           'Ok/Main.lean': 'theorem t : True := trivial\n#print axioms t\n',
         },
         { failedFetches: [{ path: 'Ok/Other.lean', reason: 'HTTP 429' }] },
@@ -265,7 +265,7 @@ describe('Archetypal Lean 4 repository golden fixtures', () => {
         {
           'lean-toolchain': 'leanprover/lean4:v4.14.0\n',
           'lakefile.toml': 'name = "ok"\n[[lean_lib]]\nname = "Ok"\n',
-          '.github/workflows/ci.yml': 'run: lake build\n',
+          '.github/workflows/ci.yml': 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: lake build\n',
           'Ok/Main.lean': 'theorem t : True := trivial\n#print axioms t\n',
         },
         {
@@ -339,10 +339,12 @@ describe('Archetypal Lean 4 repository golden fixtures', () => {
         'lean/Solution.lean':
           'import Proofs\ntheorem thm1 : Thm1 := thm1_proof\ntheorem thm2 : Thm2 := thm2_proof\n',
         '.github/workflows/verify-lean.yml': [
-          'steps:',
-          '  - run: curl -sSf https://elan.lean-lang.org/elan-init.sh | sh',
-          '  - name: Run offline paranoid verification (Comparator / lean4checker)',
-          '    run: python3 tools/verify_ci.py --offline',
+          'on: push\njobs:\n  verify:\n    runs-on: ubuntu-latest',
+          '    defaults: { run: { working-directory: lean } }',
+          '    steps:',
+          '      - run: curl -sSf https://elan.lean-lang.org/elan-init.sh | sh',
+          '      - name: Run offline paranoid verification (Comparator / lean4checker)',
+          '        run: python3 tools/verify_ci.py --offline && lean4checker',
         ].join('\n'),
         'paper/main.tex':
           '\\begin{theorem}One\\end{theorem}\n\\begin{theorem}Two\\end{theorem}\n',
@@ -377,7 +379,7 @@ describe('Archetypal Lean 4 repository golden fixtures', () => {
       'lean-toolchain': 'leanprover/lean4:v4.14.0\n',
       'lakefile.toml': 'name = "p"\n[[lean_lib]]\nname = "Challenge"\n[[lean_lib]]\nname = "Solution"\n[[lean_lib]]\nname = "Proofs"\n',
       'lake-manifest.json': JSON.stringify({ packages: [] }),
-      '.github/workflows/ci.yml': 'run: lake build && comparator\n',
+      '.github/workflows/ci.yml': 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: lake build && comparator\n',
       'Challenge.lean': 'theorem thm1 : True := by sorry\ntheorem thm2 : True := by sorry\n',
     };
 
@@ -491,9 +493,10 @@ describe('Archetypal Lean 4 repository golden fixtures', () => {
         'formal/lean-toolchain': 'leanprover/lean4:v4.19.0\n',
         'formal/Admission.lean': 'theorem fenced : True := trivial\n#print axioms fenced\n',
         '.github/workflows/reviewer.yml': [
-          'steps:',
-          '  - run: curl -L https://github.com/leanprover/lean4/releases/download/v4.19.0/lean-4.19.0-linux.tar.zst -o lean.tar.zst',
-          '  - run: python scripts/reproduce_core_claim.py',
+          'on: push\njobs:\n  verify:\n    runs-on: ubuntu-latest',
+          '    steps:',
+          '      - run: curl -L https://github.com/leanprover/lean4/releases/download/v4.19.0/lean-4.19.0-linux.tar.zst -o lean.tar.zst',
+          '      - run: python scripts/reproduce_core_claim.py',
         ].join('\n'),
       }),
       FIXED_TIME,

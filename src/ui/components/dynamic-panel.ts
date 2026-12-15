@@ -2,6 +2,9 @@ import { rejectedCheck } from '../../core/dynamic/evidence';
 import {
   buildIssueReportUrl,
   evaluateStaticPreGate,
+  coverageSummary,
+  theoremCoverage,
+  describeVerification,
   formatAxiomProfile,
   isCryptographicallyVerifiedAttestation,
   isTrustedRunnerProvenance,
@@ -222,7 +225,7 @@ export function renderWorkspaceTabs(
   } else if (att) {
     const failed = !att.buildPassed || !att.axiomClean || rejectedCheck(att.verificationEvidence);
     const trustedPass =
-      !failed && isCryptographicallyVerifiedAttestation(att, report.target.commitSha);
+      !failed && isCryptographicallyVerifiedAttestation(att, report.target);
     if (failed) {
       kernelPillEl = h(
         'span',
@@ -265,7 +268,7 @@ export function renderWorkspaceTabs(
     guideText = 'Step 2 kernel build passed — resolve remaining Step 1 items to earn Verified Gold.';
   } else if (att) {
     guideText =
-      'Complete both steps for Verified Gold — run Step 2 via Shared Cloud or Fork for Sigstore attestation.';
+      'Use Shared Cloud for a verified scorecard. Verify fork artifacts separately with the GitHub CLI.';
   } else if (report.summary.tier === 'Gold') {
     guideText =
       '1 of 2 steps complete — run Step 2 (offline build + axiom audit) to earn Verified Gold.';
@@ -356,7 +359,7 @@ export function renderWorkspaceTabs(
         'div',
         {
           className: `stepper-goal${isVerified ? ' is-achieved' : ''}`,
-          title: 'Awarded when both Step 1 (Static Gold) and Step 2 (Sigstore-attested Kernel Verification) pass',
+          title: 'Awarded when both Step 1 (Static Gold) and Step 2 (trusted build and axiom audit) pass',
         },
         h('span', { className: 'stepper-goal-star', ariaHidden: 'true' }, isVerified ? '★' : '☆'),
         h('span', { className: 'stepper-goal-label' }, 'Verified Gold'),
@@ -391,7 +394,7 @@ export function renderStaticHandoffCard(
         h(
           'span',
           { className: 'handoff-sub' },
-          `${thms} theorems compiled offline with zero non-standard axioms · Sigstore OIDC attested.`,
+          `${thms} theorems compiled offline with zero non-standard axioms · ${att ? describeVerification(att) : ''}`,
         ),
       ),
       h(
@@ -448,7 +451,7 @@ export function renderStaticHandoffCard(
   if (att) {
     const failed = !att.buildPassed || !att.axiomClean || rejectedCheck(att.verificationEvidence);
     const cryptoVerified =
-      !failed && isCryptographicallyVerifiedAttestation(att, report.target.commitSha);
+      !failed && isCryptographicallyVerifiedAttestation(att, report.target);
     return h(
       'section',
       {
@@ -558,7 +561,7 @@ export function renderStaticHandoffCard(
         'span',
         { className: 'handoff-sub' },
         preGate.exceedsCompactCeiling
-          ? 'Static Gold does not compile your repository. For repos over 15k LoC, complete Stage 2 via Your Own GitHub Fork to earn Verified Gold.'
+          ? 'For repos over 15k LoC, run Stage 2 on your own fork and verify its signed artifact with the GitHub CLI.'
           : 'Static Gold checks source hygiene only. Complete Stage 2 (~2–5 min) to prove offline lake build + zero hidden axioms and earn our highest Verified Gold badge.',
       ),
     ),
@@ -680,7 +683,7 @@ function buildDynamicHeadline(
   if (trustedProvenance && report.summary.tier !== 'Gold') {
     return `Clean-room build and axiom audit passed (${att.checkedTheorems} theorems), but Verified Gold also requires Stage 1 Static Gold.`;
   }
-  return `Build and axiom audit passed (${att.checkedTheorems} theorems) from a self-reported result — run via Shared Cloud or Your Own Fork for Sigstore-attested Verified Gold.`;
+  return `Build and axiom audit passed (${att.checkedTheorems} theorems) from a self-reported result — use Shared Cloud for Verified Gold.`;
 }
 
 function renderDynamicCheckRow(row: DynamicCheckRow): HTMLElement {
@@ -712,8 +715,8 @@ function renderAttestationSummary(
   cb: DynamicPanelCallbacks,
 ): HTMLElement {
   const shaMatches = att.commitSha.toLowerCase() === report.target.commitSha.toLowerCase();
-  const trustedProvenance = isTrustedRunnerProvenance(att, report.target.commitSha);
-  const cryptoVerified = isCryptographicallyVerifiedAttestation(att, report.target.commitSha);
+  const trustedProvenance = isTrustedRunnerProvenance(att, report.target);
+  const cryptoVerified = isCryptographicallyVerifiedAttestation(att, report.target);
   const upgradedGold = report.summary.verificationScope === 'dynamic-verified';
   const nonStdAxioms = hasNonStandardAxiomFindings(att);
   const primaryLib = inferPrimaryLibName(report, att);
@@ -724,7 +727,7 @@ function renderAttestationSummary(
     badgeText = 'Verification failed';
     badgeClass = 'status-fail';
   } else if (upgradedGold) {
-    badgeText = 'Verified Gold (Sigstore OIDC)';
+    badgeText = `Verified Gold (${describeVerification(att)})`;
     badgeClass = 'status-pass';
   } else if (att.buildStatus === 'fail_no_default_target') {
     badgeText = 'Missing Default Target';
@@ -962,12 +965,23 @@ function renderAttestationSummary(
   const provSummary = !shaMatches
     ? `SHA mismatch (${att.commitSha.slice(0, 7)} ≠ ${report.target.commitSha.slice(0, 7)})`
     : trustedProvenance
-      ? `GitHub-hosted · ${att.source === 'github-sigstore-attestation' ? 'Sigstore OIDC' : 'ANRG verify.yml'}`
+      ? `GitHub-hosted · ${describeVerification(att)}`
       : att.source === 'uploaded-file'
         ? 'Self-Reported (local upload)'
         : `Self-Reported (${att.runnerEnvironment ?? 'unverified'})`;
 
+  const coverage = theoremCoverage(report, att);
   const provBody: Array<HTMLElement | string | null> = [
+    h('p', null, `Verifier ${att.verifierVersion ?? 'unknown'} · requested ${report.target.subdir || '/'} · built ${att.effectiveSubdir || att.subdir || '/'}`),
+    att.reportSha256 ? h('code', null, 'Report SHA-256 ' + att.reportSha256) : null,
+    att.toolingCommit ? h('code', null, 'Tooling ' + att.toolingCommit) : null,
+    att.sandboxImage ? h('code', null, 'Sandbox ' + att.sandboxImage) : null,
+    coverage.length ? h('details', null, h('summary', null, 'Compare theorem names by module'),
+      h('p', null, 'Up to 512 locations per list. Missing names may reflect aliases, generated declarations or truncated lists.'),
+      h('table', null,
+        h('thead', null, h('tr', null, ...['Name', 'Static source', 'Audited module', 'Export replay'].map(label => h('th', null, label)))),
+        h('tbody', null, ...coverage.map(row => h('tr', null,
+          ...[row.name, row.source, row.module, row.replay].map(value => h('td', null, value || '—'))))))) : null,
     h(
       'div',
       { className: 'dynamic-prov-meta' },
@@ -987,8 +1001,8 @@ function renderAttestationSummary(
   } else if (!trustedProvenance) {
     provBody.push(
       renderFixBox(
-        'Use Shared Cloud or Your Own GitHub Fork for Verified Gold',
-        'Uploaded local JSON files and unattested check runs are honestly labeled Self-Reported. Run via ANRG Shared Cloud or Your Own GitHub Fork to mint a Sigstore-attested Verified Gold badge.',
+        'Verify the runner and report',
+        'Uploaded local JSON files and unattested check runs are honestly labeled Self-Reported. Use Shared Cloud for a verified scorecard. Fork reports can be verified separately with gh attestation verify.',
       ),
     );
   }
@@ -1226,6 +1240,7 @@ function renderAttestationSummary(
         { className: 'dynamic-result-head-left' },
         h('h2', { className: 'dynamic-result-title' }, 'Clean-Room Kernel Verification Result'),
         h('span', { className: `status-pill ${badgeClass}` }, badgeText),
+        h('span', { className: 'handoff-sub' }, coverageSummary(report, att)),
       ),
       h(
         'div',
@@ -1498,6 +1513,7 @@ function renderStatusCallout(
 }
 
 function renderCloudMethodBlock(
+  { target }: ScorecardReportV1,
   state: DynamicPanelState,
   cb: DynamicPanelCallbacks,
   cloudBlocked: boolean,
@@ -1510,6 +1526,8 @@ function renderCloudMethodBlock(
       className: `runner-method-box${isPrimary ? ' is-primary' : ''}${cloudBlocked ? ' is-disabled' : ''}`,
       id: 'shared-cloud-section',
     },
+    h('code', { className: 'verification-target' },
+      `${target.owner}/${target.repo}@${target.commitSha} · ${target.subdir || '/'}`),
     h(
       'div',
       { className: 'runner-method-head' },
@@ -1939,7 +1957,7 @@ function renderRunnerCard(
   const renderMethod = (method: DynamicRunnerMethod, isPrimary: boolean): HTMLElement | null => {
     if (method === 'cloud') {
       return isGithubPublic
-        ? renderCloudMethodBlock(state, cb, cloudBlocked, cloudStatusText, isPrimary)
+        ? renderCloudMethodBlock(report, state, cb, cloudBlocked, cloudStatusText, isPrimary)
         : null;
     }
     if (method === 'fork') {

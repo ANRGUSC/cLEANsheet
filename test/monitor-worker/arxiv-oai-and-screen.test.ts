@@ -237,7 +237,7 @@ describe('P1-M1: deterministic Lean 4 metadata screener & URL extractor', () => 
     expect(res.githubTargets[0]?.repo).toBe('my-proof');
   });
 
-  it('collapses multiple historical commit-pinned blob URLs for the same repo to a single unpinned HEAD target', () => {
+  it('keeps cited revisions distinct from HEAD', () => {
     const tex = [
       'See https://github.com/serhatemrecoban/PerfectFunctionalRepresentationsLean/blob/9e659bd111111111111111111111111111111111/PFR/Main.lean',
       'and https://github.com/serhatemrecoban/PerfectFunctionalRepresentationsLean/blob/ceef879222222222222222222222222222222222/docs/ReuseAudit.md.',
@@ -251,9 +251,23 @@ describe('P1-M1: deterministic Lean 4 metadata screener & URL extractor', () => 
       {
         owner: 'serhatemrecoban',
         repo: 'PerfectFunctionalRepresentationsLean',
-        requestedRef: undefined,
+        requestedRef: '9e659bd111111111111111111111111111111111',
         subdir: '',
-        rawUrl: 'https://github.com/serhatemrecoban/PerfectFunctionalRepresentationsLean',
+        rawUrl: 'https://github.com/serhatemrecoban/PerfectFunctionalRepresentationsLean/blob/9e659bd111111111111111111111111111111111/PFR/Main.lean',
+      },
+      {
+        owner: 'serhatemrecoban',
+        repo: 'PerfectFunctionalRepresentationsLean',
+        requestedRef: 'ceef879222222222222222222222222222222222',
+        subdir: '',
+        rawUrl: 'https://github.com/serhatemrecoban/PerfectFunctionalRepresentationsLean/blob/ceef879222222222222222222222222222222222/docs/ReuseAudit.md',
+      },
+      {
+        owner: 'serhatemrecoban',
+        repo: 'LeanInfoTheory',
+        requestedRef: 'd12af2d',
+        subdir: '',
+        rawUrl: 'https://github.com/serhatemrecoban/LeanInfoTheory/blob/d12af2d/Info/Entropy.lean',
       },
       {
         owner: 'serhatemrecoban',

@@ -286,6 +286,31 @@ export async function hasPriorAutoOutreachForPaperOrRepo(
   return Boolean(row);
 }
 
+// D1 executes the entire conflict check, rolling cap and group claim in
+// one SQLite statement. No partial membership or check-then-send window.
+export async function claimOutreach(db: MonitorD1Database, entry: FeedEntryRow,
+  recipients: string[], nowIso: string, limit: number): Promise<boolean> {
+  const hashes = JSON.stringify(await Promise.all(recipients.map(hashSuppressionTarget)));
+  const cutoff = new Date(Date.parse(nowIso) - 86400000).toISOString().replace('.000Z', 'Z');
+  const result = await db.prepare(`INSERT OR IGNORE INTO outreach_claims
+    (entry_id, paper, repo, recipient_hashes, claimed_at, state)
+    SELECT ?1, ?2, ?3, ?4, ?5, 'reserved'
+    WHERE NOT EXISTS (
+      SELECT 1 FROM outreach_claims c, json_each(c.recipient_hashes) r
+      WHERE r.value IN (SELECT value FROM json_each(?4)))
+    AND NOT EXISTS (SELECT 1 FROM outreach_sent_recipients
+      WHERE email_hash IN (SELECT value FROM json_each(?4)))
+    AND NOT EXISTS (SELECT 1 FROM outreach_suppressions
+      WHERE target_hash IN (SELECT value FROM json_each(?4)) OR target_hash = ?8)
+    AND (SELECT count(*) FROM (
+      SELECT entry_id FROM outreach_claims WHERE claimed_at >= ?6
+      UNION SELECT entry_id FROM operator_triage WHERE auto_outreach_sent_at >= ?6
+    )) < ?7`)
+    .bind(entry.id, entry.arxiv_id.toLowerCase(), `${entry.repo_owner}/${entry.repo_name}`.toLowerCase(),
+      hashes, nowIso, cutoff, limit, await hashSuppressionTarget(`${entry.repo_owner}/${entry.repo_name}`)).run();
+  return result.success && result.meta?.changes === 1;
+}
+
 export async function recordSentRecipients(
   db: MonitorD1Database | undefined,
   entry: Pick<FeedEntryRow, 'id' | 'arxiv_id' | 'repo_owner' | 'repo_name'>,
@@ -354,7 +379,7 @@ export async function persistAutoOutreachOutcome(
              auto_outreach_recipients = COALESCE(?, auto_outreach_recipients),
              auto_outreach_email_source = COALESCE(?, auto_outreach_email_source),
              auto_outreach_error = ?
-         WHERE entry_id = ?`,
+         WHERE entry_id = ? AND auto_outreach_sent_at IS NULL`,
       )
       .bind(
         outcome.status,
@@ -750,34 +775,39 @@ export async function evaluateAndSendGoldAutoOutreach(
       : {}),
   };
 
+  const db = env.MONITOR_DB;
+  const outcome: AutoOutreachOutcome = {
+    entryId: entry.id, status: 'skipped_already_contacted', sent: false,
+    recipients: allowedRecipients, emailSource: discovered.source, sentAt: null, subject: rendered.subject,
+  };
+  if (!db || !(await claimOutreach(db, entry, allowedRecipients, nowIso, maxDaily))) {
+    return { ...outcome, reason: 'No exclusive delivery reservation. Check prior claims, suppressions and the daily cap.' };
+  }
+
   try {
     await env.EMAIL.send(payload);
-    const outcome: AutoOutreachOutcome = {
-      entryId: entry.id,
-      status: 'sent',
-      sent: true,
-      recipients: allowedRecipients,
-      emailSource: discovered.source,
-      sentAt: nowIso,
-      subject: rendered.subject,
-    };
-    await persistAutoOutreachOutcome(env.MONITOR_DB, outcome);
-    await recordSentRecipients(env.MONITOR_DB, entry, allowedRecipients, nowIso);
-    return outcome;
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    const outcome: AutoOutreachOutcome = {
-      entryId: entry.id,
-      status: 'failed',
-      sent: false,
-      recipients: allowedRecipients,
-      emailSource: discovered.source,
-      sentAt: null,
-      reason: `Cloudflare Email send failed: ${msg.slice(0, 240)}`,
-    };
-    await persistAutoOutreachOutcome(env.MONITOR_DB, outcome);
-    return outcome;
+    outcome.sent = true;
+    outcome.sentAt = nowIso;
+    outcome.status = 'sent';
+  } catch {
+    outcome.status = 'unconfirmed';
+    outcome.reason = 'Delivery was not confirmed. Reconcile with the email provider before retrying.';
   }
+  try {
+    const state = outcome.sent ? 'accepted' : 'unconfirmed';
+    await db.prepare('UPDATE outreach_claims SET state = ? WHERE entry_id = ?').bind(state, entry.id).run();
+    if (outcome.sent) await recordSentRecipients(db, entry, allowedRecipients, nowIso);
+    await persistAutoOutreachOutcome(db, outcome);
+  } catch {
+    if (outcome.sent) {
+      outcome.status = 'record_error';
+      outcome.reason = 'Provider accepted the message. Reconcile the database record without resending.';
+      await db.prepare("UPDATE outreach_claims SET state = 'record_error' WHERE entry_id = ?")
+        .bind(entry.id).run().catch(() => undefined);
+    }
+    // Even if D1 is unavailable, the original claim still prevents a retry.
+  }
+  return outcome;
 }
 
 export interface GoldBacklogOutreachParams {

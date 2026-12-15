@@ -3,6 +3,7 @@ export interface VerificationEvidence {
   commitSha: string;
   cacheIdentity: string;
   targets: string[];
+  coveredTheorems?: string[];
   sha256?: string;
   targetOrigin?: string;
   proofReplay: CheckOutcome;
@@ -48,11 +49,14 @@ export function parseEvidence(value: unknown, commit: string): VerificationEvide
   const artifact = record(obj.artifact);
   const sha256 = str(artifact.sha256 ?? obj.sha256);
   const targets = strings(obj.targets);
+  const coveredTheorems = strings(artifact.coveredTheorems ?? obj.coveredTheorems);
   const packet = record(obj.readingPacket);
   const entries = Array.isArray(obj.packet) ? obj.packet.map(x => [record(x).name, x] as const)
     : Object.entries(record(packet.declarations));
   const proofReplay = outcome(obj.proofReplay);
-  if (proofReplay.status === 'accepted' && (!sha256 || !/^[a-f0-9]{64}$/.test(sha256) || !targets.length)) {
+  if (proofReplay.status === 'accepted' && (!sha256 || !/^[a-f0-9]{64}$/.test(sha256) || !targets.length ||
+      !Array.isArray(obj.targets) || obj.targets.length !== targets.length ||
+      new Set(targets).size !== targets.length || !targets.every(t => t && coveredTheorems.includes(t)))) {
     proofReplay.status = 'inconclusive';
   }
   const secondChecker = outcome(obj.secondChecker);
@@ -77,7 +81,7 @@ export function parseEvidence(value: unknown, commit: string): VerificationEvide
   const runs = Array.isArray(replay.outcomes) ? replay.outcomes.slice(0, 2).map(r => ({
     value: str(record(r).value) ?? null, status: str(record(r).status) ?? 'inconclusive' })) : [];
   return { commitSha: commit, axiomPolicy: outcome(obj.axiomPolicy),
-    sourceReplay: { status: str(replay.status) ?? 'unverified', variable: str(replay.variable), outcomes: runs }, cacheIdentity: obj.cacheIdentity, sha256, targets, proofReplay,
+    sourceReplay: { status: str(replay.status) ?? 'unverified', variable: str(replay.variable), outcomes: runs }, cacheIdentity: obj.cacheIdentity, sha256, targets, coveredTheorems, proofReplay,
     targetOrigin: str(obj.targetOrigin), assumptions, constructionUses, secondChecker,
     statementComparison: outcome(obj.statementComparison),
     packet: entries.slice(0, 64).flatMap(([name, raw]) => {
@@ -91,4 +95,9 @@ export function parseEvidence(value: unknown, commit: string): VerificationEvide
 export function rejectedCheck(e?: VerificationEvidence): boolean {
   return !!e && (e.sourceReplay.status === 'different_outcomes' ||
     [e.proofReplay, e.axiomPolicy, e.secondChecker, e.statementComparison].some(c => c.status === 'rejected'));
+}
+
+export function acceptedReplay(e?: VerificationEvidence): boolean {
+  return Boolean(e && e.proofReplay.status === 'accepted' && e.targets.length &&
+    e.targets.every(name => e.coveredTheorems?.includes(name)) && !rejectedCheck(e));
 }

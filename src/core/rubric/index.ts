@@ -390,7 +390,9 @@ export function evaluateRubric(
     cat3Findings.push({
       ruleId: 'unpinned_lean_toolchain',
       severity: 'warn',
-      message: `Unrecognized or unpinned \`lean-toolchain\` value: "${packaging.leanToolchainRaw ?? ''}".`,
+      message: /^v4\./.test(packaging.leanToolchainRaw ?? '')
+        ? `Use the full toolchain name leanprover/lean4:${packaging.leanToolchainRaw} to enable shared verification.`
+        : `Unrecognized or unpinned \`lean-toolchain\` value: "${packaging.leanToolchainRaw ?? ''}".`,
     });
   }
 
@@ -755,8 +757,8 @@ export function evaluateRubric(
         ' (permits tagged megatheorems); package axiom report supplied',
     );
   }
-  if (packaging.hasCiBuild) goldEvidence.push('CI: lake build');
-  if (packaging.hasCiAuditCheck) goldEvidence.push('CI: kernel/axiom checker');
+  if (packaging.hasCiBuild) goldEvidence.push('CI: lake build (configured)');
+  if (packaging.hasCiAuditCheck) goldEvidence.push('CI: kernel/axiom checker (configured)');
   if (soundness.hasAuditScript) goldEvidence.push('Script: #print axioms / collectAxioms');
   if (semantics.authoringParadigm === 'P4') {
     goldEvidence.push('Paradigm P4: pinned spec / comparator');
@@ -812,7 +814,7 @@ export function evaluateRubric(
   const hasVerifiedDynamic =
     tier === 'Gold' &&
     !incompleteScan &&
-    isCryptographicallyVerifiedAttestation(snapshot.dynamicAttestation, snapshot.commitSha);
+    isCryptographicallyVerifiedAttestation(snapshot.dynamicAttestation, snapshot);
 
   const verificationScope = hasVerifiedDynamic ? 'dynamic-verified' : 'static';
   const badgeLabel = hasVerifiedDynamic

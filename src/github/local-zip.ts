@@ -1,4 +1,4 @@
-import { unzipSync } from 'fflate';
+import { readZip } from './bounded-archive';
 import {
   classifyExcludedPath,
   isCompanionDocFilename,
@@ -8,8 +8,6 @@ import {
 } from '../core/scope';
 import type { RepoSnapshot } from '../core/types';
 
-const MAX_ZIP_ENTRIES = 8_000;
-const MAX_SINGLE_TEXT_BYTES = 4 * 1024 * 1024;
 
 const RELEVANT_BASENAMES = new Set([
   'lean-toolchain',
@@ -65,7 +63,11 @@ export function loadLocalZipSnapshot(
   archiveName: string,
   options: { subdir?: string; companionTexPath?: string } = {},
 ): RepoSnapshot {
-  const entries = unzipSync(zipBytes);
+  const entries = readZip(zipBytes, name => {
+    const path = normalizePosixPath(name);
+    return !path.startsWith('__MACOSX/') && (shouldDecodeFile(path) ||
+      shouldDecodeFile(path.slice(path.indexOf('/') + 1)));
+  });
   const rawNames = Object.keys(entries).filter((raw) => {
     if (raw.endsWith('/')) return false;
     const norm = normalizePosixPath(raw);
@@ -75,35 +77,24 @@ export function loadLocalZipSnapshot(
     return true;
   });
 
-  if (rawNames.length > MAX_ZIP_ENTRIES) {
-    throw new Error(
-      `Archive contains ${rawNames.length} files (limit: ${MAX_ZIP_ENTRIES}). Remove build artifacts like .lake/ before uploading.`,
-    );
-  }
-
   const normMap = rawNames.map((raw) => ({ raw, norm: normalizePosixPath(raw) }));
   const { prefix } = stripCommonWrapperDir(normMap.map((e) => e.norm));
 
   const decoder = new TextDecoder('utf-8', { fatal: false });
   const allPaths: string[] = [];
   const files: Record<string, string> = {};
-  const failedFetches: Array<{ path: string; reason: string }> = [];
+  const seen = new Set<string>();
 
   for (const { raw, norm } of normMap) {
     const cleanPath = prefix ? norm.slice(prefix.length) : norm;
     if (!cleanPath) continue;
+    if (seen.has(cleanPath)) throw new Error('Duplicate normalized path: ' + cleanPath);
+    seen.add(cleanPath);
     allPaths.push(cleanPath);
 
     if (shouldDecodeFile(cleanPath)) {
       const data = entries[raw]!;
-      if (data.byteLength > MAX_SINGLE_TEXT_BYTES) {
-        failedFetches.push({
-          path: cleanPath,
-          reason: `Skipped oversized file (${(data.byteLength / (1024 * 1024)).toFixed(1)} MB)`,
-        });
-      } else {
-        files[cleanPath] = decoder.decode(data);
-      }
+      files[cleanPath] = decoder.decode(data);
     }
   }
 
@@ -118,6 +109,5 @@ export function loadLocalZipSnapshot(
     companionTexPath: options.companionTexPath?.trim() || undefined,
     allPaths,
     files,
-    failedFetches: failedFetches.length > 0 ? failedFetches : undefined,
   };
 }

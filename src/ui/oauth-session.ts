@@ -4,9 +4,11 @@ import type { FormValues } from './components/input-form';
 
 export const OAUTH_SESSION_STORAGE_KEY = 'cleansheet.oauthSession.v1';
 export const OAUTH_PENDING_TARGET_STORAGE_KEY = 'cleansheet.oauthPendingTarget.v1';
-export const OAUTH_PENDING_TARGET_TTL_MS = 15 * 60 * 1000;
+export const OAUTH_PENDING_TARGET_TTL_MS = 10 * 60 * 1000;
 
 export interface StorageLike {
+  readonly length?: number;
+  key?(index: number): string | null;
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
   removeItem(key: string): void;
@@ -50,10 +52,10 @@ export function parseStoredOAuthSession(
     if (!parsed || typeof parsed.sessionToken !== 'string' || typeof parsed.login !== 'string') {
       return { expired: false };
     }
-    if (!parsed.sessionToken || !parsed.login) {
+    if (!parsed.sessionToken.startsWith('cs1.') || !parsed.login) {
       return { expired: false };
     }
-    if (parsed.expiresAt && Date.parse(parsed.expiresAt) <= nowMs) {
+    if (!parsed.expiresAt || !Number.isFinite(Date.parse(parsed.expiresAt)) || Date.parse(parsed.expiresAt) <= nowMs) {
       return { expired: true };
     }
     return {
@@ -82,17 +84,14 @@ export function loadStoredOAuthSession(
   try {
     const localRaw = localStore?.getItem(OAUTH_SESSION_STORAGE_KEY) ?? null;
     if (localRaw) {
-      const { session, expired } = parseStoredOAuthSession(localRaw, nowMs);
-      if (session) return session;
-      if (expired) {
-        try {
-          localStore?.removeItem(OAUTH_SESSION_STORAGE_KEY);
-          sessionStore?.removeItem(OAUTH_SESSION_STORAGE_KEY);
-        } catch {
-          // Ignore storage restrictions
-        }
-        return undefined;
-      }
+      const { session } = parseStoredOAuthSession(localRaw, nowMs);
+      if (session) discardTabSession(sessionStore);
+      else saveStoredOAuthSession(undefined, localStore, sessionStore);
+      return session;
+    }
+    if (localStore?.getItem(SIGNED_OUT)) {
+      discardTabSession(sessionStore);
+      return undefined;
     }
   } catch {
     // Fall through to legacy sessionStorage check
@@ -109,7 +108,8 @@ export function loadStoredOAuthSession(
     if (session) {
       // Migrate legacy sessionStorage token to localStorage so sibling tabs see it too
       try {
-        localStore?.setItem(OAUTH_SESSION_STORAGE_KEY, JSON.stringify(session));
+        if (!localStore) return session;
+        localStore.setItem(OAUTH_SESSION_STORAGE_KEY, JSON.stringify(session));
         sessionStore?.removeItem(OAUTH_SESSION_STORAGE_KEY);
       } catch {
         // Keep legacy copy if localStorage is unavailable
@@ -123,6 +123,16 @@ export function loadStoredOAuthSession(
   return undefined;
 }
 
+const SIGNED_OUT = OAUTH_SESSION_STORAGE_KEY + '.signedOut';
+
+export function discardTabSession(store = defaultSessionStorage()): void {
+  try {
+    store?.removeItem(OAUTH_SESSION_STORAGE_KEY);
+  } catch {
+    // Tab storage may be blocked independently.
+  }
+}
+
 export function saveStoredOAuthSession(
   session: GitHubOAuthSession | undefined,
   localStore: StorageLike | undefined = defaultLocalStorage(),
@@ -131,6 +141,7 @@ export function saveStoredOAuthSession(
   if (!session) {
     try {
       localStore?.removeItem(OAUTH_SESSION_STORAGE_KEY);
+      localStore?.setItem(SIGNED_OUT, '1');
     } catch {
       // Ignore storage restrictions
     }
@@ -146,6 +157,7 @@ export function saveStoredOAuthSession(
   try {
     if (localStore) {
       localStore.setItem(OAUTH_SESSION_STORAGE_KEY, serialized);
+      localStore.removeItem(SIGNED_OUT);
       try {
         sessionStore?.removeItem(OAUTH_SESSION_STORAGE_KEY);
       } catch {
@@ -169,7 +181,8 @@ export function extractOAuthReturnTarget(
   formValues: Pick<FormValues, 'repoInput' | 'ref' | 'subdir' | 'companionTexPath' | 'arxivId'>,
   currentSearch: string,
 ): OAuthReturnTarget {
-  if (report && report.target.sourceKind !== 'local-zip' && report.target.owner && report.target.repo) {
+  if (report && report.target.sourceKind !== 'github-public') return {};
+  if (report && report.target.owner && report.target.repo) {
     return {
       repo: `${report.target.owner}/${report.target.repo}`,
       ref: report.target.commitSha || report.target.requestedRef || undefined,
@@ -243,6 +256,7 @@ export function savePendingOAuthTarget(
   target: OAuthReturnTarget,
   store: StorageLike | undefined = defaultLocalStorage(),
   nowMs: number = Date.now(),
+  attempt = '',
 ): void {
   if (!store || !target.repo) return;
   try {
@@ -254,7 +268,18 @@ export function savePendingOAuthTarget(
       arxiv: target.arxiv,
       savedAtMs: nowMs,
     };
-    store.setItem(OAUTH_PENDING_TARGET_STORAGE_KEY, JSON.stringify(record));
+    const prefix = OAUTH_PENDING_TARGET_STORAGE_KEY;
+    for (let i = (store.length ?? 0) - 1; i >= 0; i--) {
+      const key = store.key?.(i);
+      if (!key?.startsWith(prefix)) continue;
+      try {
+        const previous = JSON.parse(store.getItem(key) ?? 'null');
+        if (!previous?.savedAtMs || nowMs - previous.savedAtMs > OAUTH_PENDING_TARGET_TTL_MS) store.removeItem(key);
+      } catch {
+        store.removeItem(key);
+      }
+    }
+    store.setItem(prefix + attempt, JSON.stringify(record));
   } catch {
     // Ignore storage restrictions
   }
@@ -263,12 +288,13 @@ export function savePendingOAuthTarget(
 export function consumePendingOAuthTarget(
   store: StorageLike | undefined = defaultLocalStorage(),
   nowMs: number = Date.now(),
+  attempt = '',
 ): OAuthReturnTarget | undefined {
   if (!store) return undefined;
   let raw: string | null = null;
   try {
-    raw = store.getItem(OAUTH_PENDING_TARGET_STORAGE_KEY);
-    store.removeItem(OAUTH_PENDING_TARGET_STORAGE_KEY);
+    raw = store.getItem(OAUTH_PENDING_TARGET_STORAGE_KEY + attempt);
+    store.removeItem(OAUTH_PENDING_TARGET_STORAGE_KEY + attempt);
   } catch {
     return undefined;
   }
@@ -291,39 +317,43 @@ export function consumePendingOAuthTarget(
   }
 }
 
-/**
- * Restores a saved pending OAuth target into the post-callback query string if the
- * redirect returned without `repo` or dropped the pinned `ref` for the same repository.
- * Explicit `repo` + `ref` parameters already present in `currentSearch` always win.
- */
-export function mergeOAuthRedirectSearch(
-  currentSearch: string,
-  pending: OAuthReturnTarget | undefined,
-): string {
-  if (!pending?.repo) return currentSearch;
+// A popup may return without an opener. The signed state carries only the
+// correlation id, never a storage key shared by unrelated sign-ins.
+export function rememberAttempt(target: OAuthReturnTarget): string {
+  const attempt = crypto.randomUUID();
+  const now = Date.now();
+  savePendingOAuthTarget(target, defaultSessionStorage(), now, attempt);
+  savePendingOAuthTarget(target, defaultLocalStorage(), now, attempt);
+  return attempt;
+}
 
+export function finishAttempt(attempt?: string): OAuthReturnTarget | undefined {
+  if (!attempt || !/^[a-f0-9-]{36}$/i.test(attempt)) return;
+  const now = Date.now();
+  const tab = consumePendingOAuthTarget(defaultSessionStorage(), now, attempt);
+  const shared = consumePendingOAuthTarget(defaultLocalStorage(), now, attempt);
+  return tab ?? shared;
+}
+
+const fields = ['repo', 'ref', 'subdir', 'tex', 'arxiv'] as const;
+
+export function conflictingTarget(search: string, pending: OAuthReturnTarget): boolean {
+  const params = new URLSearchParams(search);
+  return fields.some(field => {
+    const current = params.get(field)?.trim();
+    if (!current) return false;
+    return field === 'repo'
+      ? current.toLowerCase() !== pending.repo?.toLowerCase()
+      : current !== pending[field];
+  });
+}
+
+export function mergeOAuthRedirectSearch(currentSearch: string, pending?: OAuthReturnTarget): string {
+  if (!pending?.repo || conflictingTarget(currentSearch, pending)) return currentSearch;
   const params = new URLSearchParams(currentSearch);
-  const currentRepo = params.get('repo')?.trim();
-  const currentRef = params.get('ref')?.trim();
-
-  if (!currentRepo) {
-    params.set('repo', pending.repo);
-    if (pending.ref) params.set('ref', pending.ref);
-    if (pending.subdir) params.set('subdir', pending.subdir);
-    if (pending.tex) params.set('tex', pending.tex);
-    if (pending.arxiv) params.set('arxiv', pending.arxiv);
-    const qs = params.toString();
-    return qs ? `?${qs}` : '';
+  for (const field of fields) {
+    const value = pending[field];
+    if (value && !params.get(field)?.trim()) params.set(field, value);
   }
-
-  if (currentRepo.toLowerCase() === pending.repo.toLowerCase() && !currentRef && pending.ref) {
-    params.set('ref', pending.ref);
-    if (!params.get('subdir')?.trim() && pending.subdir) params.set('subdir', pending.subdir);
-    if (!params.get('tex')?.trim() && pending.tex) params.set('tex', pending.tex);
-    if (!params.get('arxiv')?.trim() && pending.arxiv) params.set('arxiv', pending.arxiv);
-    const qs = params.toString();
-    return qs ? `?${qs}` : '';
-  }
-
-  return currentSearch;
+  return '?' + params.toString();
 }

@@ -41,8 +41,13 @@ jobs:
         with:
           path: dist
 
+  offline-verifier:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/offline-verifier.yml
+
   deploy:
-    needs: build
+    needs: [build, offline-verifier]
     runs-on: ubuntu-latest
     environment:
       name: github-pages

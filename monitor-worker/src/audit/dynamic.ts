@@ -1,5 +1,7 @@
 import {
   buildDynamicCacheKey,
+  matchesAuditTarget,
+  isCryptographicallyVerifiedAttestation,
   COMPACT_AUDIT_CEILING_LOC,
   evaluateStaticPreGate,
   rejectedCheck,
@@ -60,6 +62,7 @@ export function deriveDynamicMonitorStatus(
       : 'axiom_failed';
   }
   if (att.buildPassed && att.axiomClean && checkedTheorems > 0) {
+    if (!isCryptographicallyVerifiedAttestation(att, att.commitSha)) return 'runner_failed';
     return staticTier === 'Gold' ? 'verified_gold' : 'build_passed_static_silver';
   }
   if (att.buildPassed && (!att.axiomClean || checkedTheorems <= 0)) {
@@ -68,7 +71,7 @@ export function deriveDynamicMonitorStatus(
   return 'build_failed';
 }
 
-const LEGACY_PASSING_VERIFIER_VERSIONS: readonly string[] = ['2.0.0', '2.1.0'];
+const LEGACY_PASSING_VERIFIER_VERSIONS: readonly string[] = ['2.2.0', '2.1.0', '2.0.0'];
 
 export async function lookupSharedVerifyCache(
   kv: WorkerKvStore | undefined,
@@ -83,7 +86,7 @@ export async function lookupSharedVerifyCache(
   if (raw) {
     try {
       const parsed = JSON.parse(raw) as CachedVerifyRecord;
-      if (parsed && parsed.status === 'cached' && parsed.attestation) {
+      if (parsed && parsed.status === 'cached' && parsed.attestation && matchesAuditTarget(parsed.attestation, {owner, repo, commitSha, subdir})) {
         return parsed;
       }
     } catch {
@@ -102,7 +105,7 @@ export async function lookupSharedVerifyCache(
       if (
         parsed &&
         parsed.status === 'cached' &&
-        parsed.attestation?.buildPassed &&
+        parsed.attestation?.buildPassed && matchesAuditTarget(parsed.attestation, {owner, repo, commitSha, subdir}) &&
         parsed.attestation?.axiomClean &&
         (parsed.attestation?.checkedTheorems ?? 0) > 0
       ) {

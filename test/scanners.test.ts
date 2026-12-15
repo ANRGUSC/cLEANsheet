@@ -27,7 +27,7 @@ describe('Scope resolution and deterministic scanners', () => {
         }),
         'README.md': '# Root Monorepo\n',
         'LICENSE': 'BSD 3-Clause',
-        '.github/workflows/ci.yml': 'run: lake build && lean4checker\n',
+        '.github/workflows/ci.yml': 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: lake build && lean4checker\n',
         'papers/a/README.md':
           '# Paper A\n| Theorem | Lean |\n|---|---|\n| Theorem 1 | `PaperA/Main.lean` |\nAI-assisted with Claude. Scope: finite horizon only.\n',
         'papers/a/PaperA/Main.lean':
@@ -129,7 +129,7 @@ describe('Scope resolution and deterministic scanners', () => {
       'paper/main.tex': '\\begin{theorem}Main\\end{theorem}\n',
       'references/1008.0200v1/ref.tex': '\\begin{theorem}Cited\\end{theorem}\n',
       '.github/workflows/ci.yml':
-        'steps:\n  - uses: actions/checkout@v4\n  - uses: leanprover/lean-action@v1\n',
+        'on: push\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: leanprover/lean-action@v1\n        with:\n          lake-package-directory: lean\n',
       'README.md': '# Paper\nTrust boundary: kernel checked.\n',
     });
 
@@ -157,7 +157,7 @@ describe('Scope resolution and deterministic scanners', () => {
       'lean-toolchain': 'leanprover/lean4:v4.14.0\n',
       'lakefile.toml': 'name = "m"\n[[lean_lib]]\nname = "M"\n',
       'M/Main.lean': 'theorem t : True := trivial\n',
-      '.github/workflows/ci.yml': 'run: lake --no-cache build M\n',
+      '.github/workflows/ci.yml': 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: lake --no-cache build M\n',
     });
     const sigFlagged = extractAllSignals(snapFlagged, resolveScopedWorkspace(snapFlagged));
     expect(sigFlagged.packaging.hasCiBuild).toBe(true);
@@ -167,15 +167,16 @@ describe('Scope resolution and deterministic scanners', () => {
       'lakefile.toml': 'name = "m"\n[[lean_lib]]\nname = "M"\n',
       'M/Main.lean': 'theorem t : True := trivial\n',
       '.github/workflows/verify-lean.yml': [
-        'steps:',
-        '  - run: curl -sSf https://elan.lean-lang.org/elan-init.sh | sh',
-        '  - name: Run offline paranoid verification (Comparator / lean4checker)',
-        '    run: python3 tools/verify_ci.py --offline',
+        'on: push\njobs:\n  verify:\n    runs-on: ubuntu-latest',
+        '    steps:',
+        '      - run: curl -sSf https://elan.lean-lang.org/elan-init.sh | sh',
+        '      - name: Run offline paranoid verification (Comparator / lean4checker)',
+        '        run: python3 tools/verify_ci.py --offline',
       ].join('\n'),
     });
     const sigElan = extractAllSignals(snapElan, resolveScopedWorkspace(snapElan));
     expect(sigElan.packaging.hasCiBuild).toBe(true);
-    expect(sigElan.packaging.hasCiAuditCheck).toBe(true);
+    expect(sigElan.packaging.hasCiAuditCheck).toBe(false); // Broad checker names appear only in a step title.
   });
 
   it('classifies tools/ and nested scripts/ or Tests/ as non-library paths and recognizes dual LICENSE-* files', () => {
@@ -331,7 +332,7 @@ describe('Scope resolution and deterministic scanners', () => {
           },
         ],
       }),
-      '.github/workflows/ci.yml': 'run: lake build\n',
+      '.github/workflows/ci.yml': 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: lake build\n',
       'Opt/Spec.lean': [
         'import Mathlib',
         'def normalizedLoss (x y : ℝ) (p : ENNReal) : ℝ := Real.log (x / y) + p.toReal',
@@ -361,7 +362,7 @@ describe('Scope resolution and deterministic scanners', () => {
       'lakefile.toml':
         'name = "CompactSVGD"\ndefaultTargets = ["CompactSVGD"]\n[[lean_lib]]\nname = "CompactSVGD"\n[[lean_lib]]\nname = "CompactSVGDChallenge"\n',
       'lake-manifest.json': JSON.stringify({ packages: [] }),
-      '.github/workflows/ci.yml': 'run: lake build\n',
+      '.github/workflows/ci.yml': 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: lake build\n',
       'comparator.json': JSON.stringify({
         challenge_module: 'CompactSVGDChallenge.Paper',
         solution_module: 'CompactSVGD.Paper',

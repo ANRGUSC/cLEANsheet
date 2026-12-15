@@ -1,3 +1,21 @@
+import { DispatchPool, type PoolBinding } from '../cloudflare-worker/src/dispatch-pool';
+
+function testPool(): PoolBinding {
+  const storage = new Map();
+  let tail = Promise.resolve();
+  const pool = new DispatchPool({ storage: { transaction(fn) {
+    const result = tail.then(() => fn({
+      async get(key) { return storage.get(key); },
+      async put(key, value) { storage.set(key, value); },
+    }));
+    tail = result.then(() => undefined);
+    return result;
+  } } });
+  return { idFromName: name => name, get: () => ({
+    fetch: (input, init) => pool.fetch(new Request(input, init)),
+  }) };
+}
+
 import { createVerify, generateKeyPairSync } from 'node:crypto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { gzipSync, strToU8 } from 'fflate';
@@ -206,6 +224,7 @@ describe('v2 Gated Clean-Room Verification Worker (/verify, /verify/status, /ver
   it('rejects unauthenticated requests and GitHub OAuth accounts < 30 days old', async () => {
     const kv = makeMemoryKv();
     const env: WorkerEnv = {
+      DISPATCH_POOL: testPool(),
       GITHUB_DISPATCH_TOKEN: 'ghp_dispatch',
       REVIEWER_PASSCODES: 'NEURIPS-2026',
     };
@@ -248,6 +267,7 @@ describe('v2 Gated Clean-Room Verification Worker (/verify, /verify/status, /ver
     const kv = makeMemoryKv();
     const dispatched: Array<{ url: string; body: string }> = [];
     const env: WorkerEnv = {
+      DISPATCH_POOL: testPool(),
       GITHUB_DISPATCH_TOKEN: 'ghp_dispatch',
       REVIEWER_PASSCODES: 'ICML-2026',
       VERIFY_CALLBACK_SECRET: 'cb-secret-123',
@@ -405,6 +425,7 @@ describe('v2 Gated Clean-Room Verification Worker (/verify, /verify/status, /ver
     let tokenExchanges = 0;
     const authHeadersSeen: string[] = [];
     const env: WorkerEnv = {
+      DISPATCH_POOL: testPool(),
       GITHUB_APP_ID: '98765',
       GITHUB_APP_INSTALLATION_ID: '555444',
       GITHUB_APP_PRIVATE_KEY: pkcs1Pem.replace(/\n/g, '\\n'),
@@ -487,6 +508,7 @@ describe('v2 Gated Clean-Room Verification Worker (/verify, /verify/status, /ver
     const kv = makeMemoryKv();
     const dispatched: Array<{ url: string; body: string }> = [];
     const env: WorkerEnv = {
+      DISPATCH_POOL: testPool(),
       ALLOWED_ORIGINS: 'https://anrgusc.github.io',
       GITHUB_OAUTH_CLIENT_ID: 'Iv1.testclient123',
       GITHUB_OAUTH_CLIENT_SECRET: 'test-oauth-secret-xyz',
@@ -594,6 +616,7 @@ describe('v2 Gated Clean-Room Verification Worker (/verify, /verify/status, /ver
     const kv = makeMemoryKv();
     const dispatched: Array<{ url: string; body: string }> = [];
     const env: WorkerEnv = {
+      DISPATCH_POOL: testPool(),
       GITHUB_DISPATCH_TOKEN: 'ghp_dispatch',
       REVIEWER_PASSCODES: 'ICML-2026',
       VERIFY_CALLBACK_SECRET: 'cb-secret-123',
@@ -749,6 +772,7 @@ describe('v2 Gated Clean-Room Verification Worker (/verify, /verify/status, /ver
   it('keeps legacy 2.0.0 passing Verified Gold cache warm while missing stale 2.0.0 failures for re-verification', async () => {
     const kv = makeMemoryKv();
     const env: WorkerEnv = {
+      DISPATCH_POOL: testPool(),
       ALLOWED_ORIGINS: 'https://anrgusc.github.io',
       GITHUB_DISPATCH_TOKEN: 'ghp_dispatch',
     };
@@ -828,6 +852,7 @@ describe('v2 Gated Clean-Room Verification Worker (/verify, /verify/status, /ver
     const fetchedRawPaths: string[] = [];
     const SHA_P4 = 'f'.repeat(40);
     const env: WorkerEnv = {
+      DISPATCH_POOL: testPool(),
       GITHUB_DISPATCH_TOKEN: 'ghp_dispatch',
       REVIEWER_PASSCODES: 'ICML-2026',
       MAX_USER_DAILY_BUILDS: '5',
@@ -920,4 +945,16 @@ describe('v2 Gated Clean-Room Verification Worker (/verify, /verify/status, /ver
     expect(res.status).toBe(202);
     expect(dispatched).toHaveLength(1);
   });
+});
+
+it('reserves a single dispatch and daily slot under concurrent requests', async () => {
+  const { poolRequest } = await import('../cloudflare-worker/src/dispatch-pool');
+  const binding = testPool();
+  const op = { action: 'reserve' as const, actor: 'alice', day: '2026-12-15', target: 'one',
+    now: 0, ttl: 1000, globalLimit: 2, userLimit: 1 };
+  const results = await Promise.all(Array.from({ length: 10 }, (_, i) => poolRequest(binding, { ...op, id: String(i) })));
+  expect(results.filter(r => r.status === 'ok')).toHaveLength(1);
+  expect((await poolRequest(binding, { ...op, id: 'extra', target: 'two' })).status).toBe('user');
+  await poolRequest(binding, { action: 'release', id: '0' });
+  expect((await poolRequest(binding, { ...op, id: 'retry' })).status).toBe('ok');
 });

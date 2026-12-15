@@ -1,7 +1,8 @@
 import {
   parseDynamicReportV2,
-  TOOL_META,
-  verifyGitHubAttestationBundle,
+  matchesAuditTarget,
+  acceptedReplay,
+  inspectGitHubAttestationBundle,
   type DynamicAttestationV2,
 } from '../core';
 
@@ -54,6 +55,7 @@ export interface WorkerDispatchOutcome {
 export async function fetchWorkerDynamicStatus(options: {
   workerUrl?: string;
   runComparator?: boolean;
+  requireExportReplay?: boolean;
   owner: string;
   repo: string;
   commitSha: string;
@@ -69,6 +71,7 @@ export async function fetchWorkerDynamicStatus(options: {
   const fetchFn = options.fetchImpl ?? fetch;
   const params = new URLSearchParams();
   if (options.subdir) params.set('subdir', options.subdir);
+  if (options.requireExportReplay) params.set('requireExportReplay', '1');
   if (options.runComparator) params.set('comparator', '1');
   const qs = params.toString() ? `?${params.toString()}` : '';
   const url = `${baseUrl}/verify/status/${encodeURIComponent(options.owner)}/${encodeURIComponent(options.repo)}/${encodeURIComponent(options.commitSha)}${qs}`;
@@ -96,6 +99,9 @@ export async function fetchWorkerDynamicStatus(options: {
 
     if (body.status === 'cached' && body.attestation) {
       const att = parseDynamicReportV2(body.attestation, 'worker-verified-cache');
+      if (!matchesAuditTarget(att, options) || (options.requireExportReplay && !acceptedReplay(att.verificationEvidence))) {
+        return { status: 'failed', cached: false, error: 'Target or replay policy mismatch.' };
+      }
       return {
         status: 'cached',
         cached: true,
@@ -157,6 +163,7 @@ export async function dispatchWorkerVerification(options: {
   passcode?: string;
   oauthToken?: string;
   runComparator?: boolean;
+  requireExportReplay?: boolean;
   fetchImpl?: typeof fetch;
 }): Promise<WorkerDispatchOutcome> {
   const baseUrl = options.workerUrl.trim().replace(/\/+$/, '');
@@ -183,7 +190,7 @@ export async function dispatchWorkerVerification(options: {
         commitSha: options.commitSha,
         subdir: options.subdir || '',
         runComparator: Boolean(options.runComparator),
-        requireExportReplay: true,
+        requireExportReplay: Boolean(options.requireExportReplay),
       }),
     });
   } catch (err) {
@@ -208,10 +215,14 @@ export async function dispatchWorkerVerification(options: {
   };
 
   if (res.status === 200 && body.status === 'cached' && body.attestation) {
+    const attestation = parseDynamicReportV2(body.attestation, 'worker-verified-cache');
+    if (!matchesAuditTarget(attestation, options) || (options.requireExportReplay && !acceptedReplay(attestation.verificationEvidence))) {
+      return { kind: 'error', code: 'TARGET_MISMATCH', message: 'Target or replay policy mismatch.' };
+    }
     return {
       kind: 'cached',
       message: 'Loaded cached clean-room verification result for this commit.',
-      attestation: parseDynamicReportV2(body.attestation, 'worker-verified-cache'),
+      attestation,
     };
   }
 
@@ -246,7 +257,7 @@ export async function dispatchWorkerVerification(options: {
 
 /**
  * Checks GitHub Attestations API & Check Runs API for a commit (at most 1–2 REST calls).
- * Verifies Sigstore DSSE provenance (`job_workflow_ref` + `runner_environment === "github-hosted"`).
+ * Inspects DSSE metadata fields (`job_workflow_ref` + `runner_environment === "github-hosted"`).
  * Unattested Check Runs are returned with `source: "github-check-run"` so the UI labels them
  * honestly as `Self-Reported Dynamic Result`.
  */
@@ -292,26 +303,9 @@ export async function fetchGithubDynamicAttestation(options: {
           attestations?: Array<{ bundle?: unknown; repository_id?: number }>;
         };
         for (const item of attBody.attestations ?? []) {
-          const check = verifyGitHubAttestationBundle(item.bundle, options.commitSha);
-          if (check.trusted) {
-            return {
-              attestation: {
-                source: 'github-sigstore-attestation',
-                schemaVersion: 'cleansheet-dynamic.v2',
-                verifierVersion: TOOL_META.verifierVersion,
-                commitSha: options.commitSha,
-                buildStatus: 'pass',
-                buildPassed: true,
-                axiomClean: true,
-                checkedTheorems: 0,
-                unexpectedAxioms: [],
-                verifiedWorkflowRef: check.workflowRef,
-                runnerEnvironment: check.runnerEnvironment,
-                attestationUrl: `https://github.com/${targetAttRepo}/attestations`,
-                trustLevel: 'verified-gold-eligible',
-              },
-              provenanceNote: check.reason,
-            };
+          const check = inspectGitHubAttestationBundle(item.bundle, options.commitSha);
+          if (check.metadataMatches && check.subjectDigests.includes(options.subjectSha256.toLowerCase())) {
+            return { provenanceNote: 'Matching digest and workflow metadata found. Signature verification requires gh attestation verify. The uploaded report remains self-reported.' };
           }
         }
         return {
@@ -357,6 +351,7 @@ export async function fetchGithubDynamicAttestation(options: {
     }
 
     const passed = match.conclusion === 'success';
+    if (options.subjectSha256) return { provenanceNote: 'No verified signature for the uploaded report. Keeping the original result.' };
     return {
       attestation: {
         source: 'github-check-run',
@@ -372,7 +367,7 @@ export async function fetchGithubDynamicAttestation(options: {
         trustLevel: 'self-reported',
       },
       provenanceNote:
-        'Found GitHub Check Run (unattested — upload cleansheet-dynamic.v2.json with Sigstore digest to verify cryptographic provenance).',
+        'Found a Check Run. Verify the downloaded report separately with gh attestation verify.',
     };
   } catch (err) {
     return {
@@ -394,6 +389,7 @@ export async function dispatchReviewerForkVerification(options: {
   pat: string;
   ref?: string;
   runComparator?: boolean;
+  requireExportReplay?: boolean;
   fetchImpl?: typeof fetch;
 }): Promise<{ ok: boolean; message: string; actionsUrl?: string }> {
   const fork = options.forkRepo.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/^\/+|\/+$/g, '');
@@ -457,7 +453,7 @@ export async function dispatchReviewerForkVerification(options: {
 
 /**
  * Computes the SHA-256 hex digest of an uploaded `cleansheet-dynamic.v2.json` file in-browser
- * using Web Crypto API so it can be verified directly against GitHub's Sigstore Attestations API.
+ * using Web Crypto API for a metadata lookup in GitHub's Attestations API.
  */
 export async function computeFileSha256Hex(bytes: ArrayBuffer): Promise<string | undefined> {
   if (typeof crypto === 'undefined' || !crypto.subtle) return undefined;

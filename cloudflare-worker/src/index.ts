@@ -29,6 +29,8 @@ export {
   verifySessionToken,
 } from './oauth';
 
+export { DispatchPool } from './dispatch-pool';
+
 export interface WorkerEnv extends VerifyEnv {
   /** Comma-separated allowed CORS origins (defaults to https://anrgusc.github.io + localhost). */
   ALLOWED_ORIGINS?: string;
@@ -370,6 +372,7 @@ export async function handleWorkerRequest(
       },
       corsOrigin,
       url.searchParams.get('comparator') === '1',
+      url.searchParams.get('requireExportReplay') === '1',
     );
   }
 

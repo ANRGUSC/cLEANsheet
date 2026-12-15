@@ -1,4 +1,4 @@
-import { gunzipSync } from 'fflate';
+import { boundedGunzip } from './bounded-archive';
 
 const MAX_TEX_BYTES_TOTAL = 8 * 1024 * 1024; // 8 MB of extracted .tex text max
 const MAX_SINGLE_TEX_BYTES = 2 * 1024 * 1024; // 2 MB per .tex file
@@ -72,17 +72,18 @@ export function extractTexFromTar(tarBytes: Uint8Array): Record<string, string> 
     const dataStart = offset + 512;
 
     if (!Number.isFinite(size) || size < 0 || dataStart + size > tarBytes.length) {
-      break;
+      throw new Error('Incomplete tar entry: ' + fullName);
     }
 
     const isRegularFile = typeFlag === 0 || typeFlag === 48; // '\0' or '0'
     if (
       isRegularFile &&
       fullName.toLowerCase().endsWith('.tex') &&
-      !fullName.includes('__MACOSX/') &&
-      size <= MAX_SINGLE_TEX_BYTES &&
-      totalTexBytes + size <= MAX_TEX_BYTES_TOTAL
+      !fullName.includes('__MACOSX/')
     ) {
+      if (size > MAX_SINGLE_TEX_BYTES || totalTexBytes + size > MAX_TEX_BYTES_TOTAL) {
+        throw new Error('Manuscript extraction limit exceeded at ' + fullName);
+      }
       texFiles[fullName] = decoder.decode(tarBytes.subarray(dataStart, dataStart + size));
       totalTexBytes += size;
     }
@@ -111,7 +112,7 @@ export function extractTexFromArxivPayload(
     return { kind: 'pdf-only', texFiles: {} };
   }
 
-  const unpacked = isGzipBytes(rawBytes) ? gunzipSync(rawBytes) : rawBytes;
+  const unpacked = isGzipBytes(rawBytes) ? boundedGunzip(rawBytes) : rawBytes;
   if (isPdfBytes(unpacked)) {
     return { kind: 'pdf-only', texFiles: {} };
   }

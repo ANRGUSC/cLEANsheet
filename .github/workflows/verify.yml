@@ -111,6 +111,7 @@ jobs:
             echo "commit_sha must be a pinned 40-char hexadecimal SHA: $RAW_SHA" >&2
             exit 1
           fi
+          if [[ "$RAW_SUBDIR" == *$'\n'* || "$RAW_SUBDIR" == *$'\r'* ]]; then exit 1; fi
           if [[ -n "$RAW_SUBDIR" ]] && [[ "$RAW_SUBDIR" == *".."* || "$RAW_SUBDIR" == /* ]]; then
             echo "Invalid subdir: $RAW_SUBDIR" >&2
             exit 1
@@ -156,10 +157,29 @@ jobs:
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost || true
           df -h /
 
+      - name: Resolve the executing verifier revision (including reusable calls)
+        id: verifier
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const token = await core.getIDToken('cleansheet-tooling')
+            const claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString())
+            const sha = claims.job_workflow_sha || claims.workflow_sha
+            const ref = claims.job_workflow_ref || claims.workflow_ref
+            if (!/^[a-f0-9]{40}$/.test(sha) ||
+                !/^ANRGUSC\/cleansheet\/\.github\/workflows\/verify\.yml@/i.test(ref)) {
+              throw new Error('Cannot identify the official verifier revision')
+            }
+            core.setOutput('sha', sha)
+            core.exportVariable('CLEANSHEET_TOOLING_SHA', sha)
+            core.exportVariable('CLEANSHEET_SIGNER_REF', ref)
+
       - name: Checkout cLEANsheet verifier tooling
         uses: actions/checkout@v4
         with:
           repository: ANRGUSC/cLEANsheet
+          ref: ${{ steps.verifier.outputs.sha }}
+          persist-credentials: false
           path: cleansheet-tooling
 
       - name: Setup Node.js for static pre-gate & CLI
@@ -191,13 +211,10 @@ jobs:
         id: image
         run: |
           set -euo pipefail
-          IMAGE="ghcr.io/anrgusc/cleansheet-sandbox:v2"
-          if docker pull "$IMAGE"; then
-            echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
-          else
-            docker build -t "$IMAGE" cleansheet-tooling/v2/sandbox
-            echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
-          fi
+          test "$(git -C cleansheet-tooling rev-parse HEAD)" = "$CLEANSHEET_TOOLING_SHA"
+          IMAGE="ghcr.io/anrgusc/cleansheet-sandbox:sha-$CLEANSHEET_TOOLING_SHA"
+          docker pull "$IMAGE" || docker build -t "$IMAGE" cleansheet-tooling/v2/sandbox
+          echo "image=$(docker image inspect --format '{{.Id}}' "$IMAGE")" >> "$GITHUB_OUTPUT"
 
       - name: Run two-phase clean-room verification (Phase A cache -> Phase B --network=none)
         id: run_verify
@@ -232,7 +249,7 @@ jobs:
             --memory "$SANDBOX_MEM"
             --pids-limit 512
             --runner-env "${RUNNER_ENV:-github-hosted}"
-            --workflow-ref "${GITHUB_WORKFLOW_REF}"
+            --workflow-ref "$CLEANSHEET_SIGNER_REF"
             --out "$PWD/out/cleansheet-dynamic.v2.json"
             --static-out "$PWD/out/cleansheet-report.v1.json"
             --badge-out "$PWD/out/cleansheet-badge.json"
@@ -306,13 +323,29 @@ jobs:
 
       - name: Attest clean-room dynamic report via GitHub OIDC + Sigstore
         if: hashFiles('out/cleansheet-dynamic.v2.json') != ''
+        id: attest
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: out/cleansheet-dynamic.v2.json
 
-      - name: Publish result to Cloudflare Worker SHA cache (if configured)
-        if: hashFiles('out/cleansheet-dynamic.v2.json') != ''
+      - name: Verify report signature, trusted signer revision and GitHub-hosted runner
+        id: signature
+        if: steps.attest.outcome == 'success'
         env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          REPORT=out/cleansheet-dynamic.v2.json
+          gh attestation verify "$REPORT" --bundle "$BUNDLE" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow ANRGUSC/cLEANsheet/.github/workflows/verify.yml \
+            --signer-digest "$CLEANSHEET_TOOLING_SHA" --deny-self-hosted-runners --format json >/dev/null
+          echo "digest=$(sha256sum "$REPORT" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+
+      - name: Publish result to Cloudflare Worker SHA cache (if configured)
+        if: steps.signature.outcome == 'success'
+        env:
+          VERIFIED_SHA256: ${{ steps.signature.outputs.digest }}
           WORKER_URL: ${{ vars.VITE_WORKER_URL }}
           CALLBACK_SECRET: ${{ secrets.VERIFY_CALLBACK_SECRET }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -328,9 +361,10 @@ jobs:
             --data-binary @-
           import json, os
           with open("out/cleansheet-dynamic.v2.json", "r", encoding="utf-8") as fh:
-              report = json.load(fh)
+              report = fh.read()
           payload = {
-              "report": report,
+              "reportJson": report,
+              "verifiedSha256": os.environ["VERIFIED_SHA256"],
               "checkRunUrl": os.environ.get("RUN_URL", ""),
               "runComparator": os.environ.get("CLEANSHEET_COMPARATOR", "").lower() == "true",
           }
@@ -345,8 +379,8 @@ jobs:
           path: out/*.json
           retention-days: 1
 
-      - name: Notify Worker if runner failed before producing a dynamic report
-        if: failure() && hashFiles('out/cleansheet-dynamic.v2.json') == ''
+      - name: Notify Worker if runner failed before verified publication
+        if: failure() && steps.signature.outcome != 'success'
         env:
           WORKER_URL: ${{ vars.VITE_WORKER_URL }}
           CALLBACK_SECRET: ${{ secrets.VERIFY_CALLBACK_SECRET }}
@@ -369,8 +403,8 @@ jobs:
               "subdir": os.environ.get("SUBDIR", ""),
               "runComparator": os.environ.get("CLEANSHEET_COMPARATOR", "").lower() == "true",
               "phase": "failed",
-              "message": "Clean-room verification workflow failed before producing a report.",
-              "error": "Workflow step failed prior to dynamic report generation; inspect the GitHub Actions log.",
+              "message": "Clean-room verification workflow failed before verified publication.",
+              "error": "Workflow step failed during report generation or signing; inspect the GitHub Actions log.",
               "actionsUrl": os.environ.get("RUN_URL", ""),
           }))
           PY

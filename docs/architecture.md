@@ -82,7 +82,7 @@ cLEANsheet/
 │   │   ├── url-parser.ts            # Parse github.com URLs, tree/<ref>/<subdir>, owner/repo
 │   │   ├── client.ts                # Hybrid REST + raw.githubusercontent.com + GraphQL fallback
 │   │   ├── budget.ts                # Pre-download size/file-count guardrails & subdir suggester
-│   │   ├── cache.ts                 # SHA-keyed blob cache (IndexedDB / sessionStorage)
+│   │   ├── cache.ts                 # Public SHA-keyed blob cache (IndexedDB / memory)
 │   │   ├── arxiv.ts                 # In-repo .tex, local .tar.gz/.tex dropzone, Worker arXiv fetch
 │   │   └── dynamic-bridge.ts        # (v2) Read Sigstore attestations / Check Runs / local JSON
 │   │
@@ -476,21 +476,13 @@ A central architectural requirement in v2 is supporting **one-click dynamic veri
 1. **Zero ANRG Storage/Egress Costs Across All Modes:**
    - Phase A fetches Lean toolchains directly from upstream `github.com/leanprover/lean4` releases and Mathlib `.olean` caches directly from upstream `leanprover-community` (`lake exe cache get`). ANRG never mirrors multi-GB `.olean` archives.
    - The minimal sandbox base container image (Debian slim + `elan` + `python3` + `check_axioms.lean`, no Mathlib baked in) is published as a **public package on `ghcr.io`** (`$0` storage and `$0` bandwidth).
-2. **Anti-Spoofing for Author & Reviewer-Fork Runs (Sigstore OIDC):**
-   - When verification runs outside ANRG's repo (author CI or Reviewer Fork Runner), a naive Check Run name (`cLEANsheet Clean-Room Verify`) could be spoofed by a custom workflow printing `axiomClean: true`.
-   - Calling ANRG's pinned reusable workflow (`ANRGUSC/cLEANsheet/.github/workflows/verify.yml@v2`) with `actions/attest-build-provenance` mints a GitHub-signed Sigstore bundle containing immutable, unforgeable claims:
-     - `repository` and exact 40-char `sha`
-     - `job_workflow_ref` matching ANRG's pinned reusable workflow tag/SHA
-     - `runner_environment === "github-hosted"` (blocks tampering via compromised `"self-hosted"` runners).
-   - The UI awards **`cLEANsheet Verified Gold`** only when attested by the gated clean-room verifier or a verified Sigstore provenance bundle; unverified Check Runs, self-hosted runners, or uploaded local JSONs are clearly labeled **`Self-Reported Dynamic Result`**.
+2. **Workflow verification.** The workflow checks the signed report locally with the GitHub CLI. The Worker authenticates the callback and recomputes the digest over the exact report bytes. Each run records the tooling revision, image ID, policy and execution environment. See [verification and deployment](verification.md).
 
-### 8.3 Bridging v2 Attestations into the v1 Static Frontend
+### 8.3 Bridging v2 attestations into the static frontend
 
-When v1 scans `owner/repo@<sha>`, `src/github/dynamic-bridge.ts` checks (at most 1–2 extra REST API calls):
-1. **GitHub Attestations / Check Runs API:** Checks for a Sigstore build-provenance attestation (`GET /repos/{owner}/{repo}/attestations/{digest}`) or completed `cLEANsheet Clean-Room Verify` Check Run linked to `commitSha`, verifying `job_workflow_ref` and `runner_environment === "github-hosted"` client-side.
-2. **Local File Drop (CLI users):** Users who ran `cleansheet-cli verify` locally can drop `cleansheet-dynamic.v2.json` onto the v1 scorecard page to inspect static + dynamic results side-by-side (labeled as locally run / self-reported).
+The browser looks up the selected public repository, full commit SHA and case-sensitive package. It checks the same target again when applying a report. A request generation protects the page from delayed responses. Check Runs, uploaded files and decoded DSSE fields provide context only. The verification panel distinguishes authenticated historical runs from reports whose signatures the workflow checked.
 
-Only when static tier is `Gold`, `dynamicAttestation.commitSha === target.commitSha`, `buildPassed === true`, `axiomClean === true`, **and** cryptographic provenance confirms ANRG's unmodified reusable workflow ran on a GitHub-hosted runner does the UI upgrade the badge from **`cLEANsheet Static Gold`** to **`cLEANsheet Verified Gold`**.
+OAuth attempts are scoped to a random ID in signed state. The authenticated session is shared across tabs on the same origin. Each tab retains its own scorecard, selected step and pending job. Private repository paths and contents bypass persistent caches and permalink creation.
 
 ---
 

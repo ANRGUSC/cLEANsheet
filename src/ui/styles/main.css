@@ -3203,3 +3203,18 @@ code,
     break-inside: avoid;
   }
 }
+
+.verification-target, .dynamic-prov-meta code, #dynamic-result-summary code {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.verification-target {
+  display: block;
+  margin-block-end: 0.65rem;
+}
+
+#dynamic-result-summary details {
+  max-width: 100%;
+  overflow-x: auto;
+}

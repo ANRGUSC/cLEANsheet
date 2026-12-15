@@ -36,3 +36,6 @@ jobs:
 
       - name: Run Playwright E2E suite
         run: npm run test:e2e
+
+  offline-verifier:
+    uses: ./.github/workflows/offline-verifier.yml

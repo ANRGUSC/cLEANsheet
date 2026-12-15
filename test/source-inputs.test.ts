@@ -10,7 +10,7 @@ function audit(proof: string, extra: Record<string, string> = {}) {
     'lean-toolchain': 'leanprover/lean4:v4.35.0',
     'lakefile.toml': 'name = "proof"\ndefaultTargets = ["Proof"]\n[[lean_lib]]\nname = "Proof"',
     'lake-manifest.json': '{"packages":[]}',
-    '.github/workflows/build.yml': 'runs-on: ubuntu-latest\nsteps:\n  - run: lake build',
+    '.github/workflows/build.yml': 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: lake build',
     'Proof.lean': proof + '\n#print axioms tuesday_example\n',
     ...extra,
   };

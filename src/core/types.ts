@@ -101,8 +101,17 @@ export interface DynamicNoncomputableStatements {
 }
 
 export interface DynamicAttestationV2 {
+  owner?: string;
+  repo?: string;
+  effectiveSubdir?: string;
   verificationEvidence?: VerificationEvidence;
   source: DynamicAttestationSource;
+  reportSha256?: string;
+  toolingCommit?: string;
+  sandboxImage?: string;
+  rubricVersion?: string;
+  builtTheorems?: number;
+  auditedNames?: Array<{ name: string; module: string }>;
   schemaVersion: 'cleansheet-dynamic.v2';
   verifierVersion?: string;
   commitSha: string;
@@ -148,12 +157,15 @@ export interface DynamicVerificationReportV2 {
     repo?: string;
     commitSha: string;
     subdir?: string;
+    effectiveSubdir?: string;
   };
   environment: {
     networkMode: 'none';
     securityFlags: string[];
     leanToolchain?: string;
     sandboxImage?: string;
+    toolingCommit?: string;
+    rubricVersion?: string;
     runnerEnvironment?: DynamicRunnerEnvironment;
     workflowRef?: string;
   };
@@ -383,6 +395,7 @@ export interface SemanticsSignals {
   blueprintAttrCount: number;
   hasBlueprintDir: boolean;
   authoringParadigm: AuthoringParadigm;
+  theoremLocations?: Array<{ name: string; path: string }>;
   sampleTheoremNames: string[];
   totalizationHazards: TotalizationHazardSummary;
 }
@@ -483,7 +496,7 @@ export interface RemediationItem {
 
 export interface ScorecardReportV1 {
   schemaVersion: 'cleansheet-report.v1';
-  rubricVersion: '1.0.0' | '1.1.0';
+  rubricVersion: '1.0.0' | '1.1.0' | '1.2.0';
   toolVersion: string;
   generatedAt: string;
 
@@ -497,6 +510,7 @@ export interface ScorecardReportV1 {
     commitSha: string;
     defaultBranch?: string;
     defaultBranchHeadSha?: string;
+    /** Legacy name. True indicates a different tip without ancestry inference. */
     isBehindDefaultBranchHead: boolean;
     subdir?: string;
     companionTexPath?: string;
@@ -523,6 +537,7 @@ export interface ScorecardReportV1 {
     ownedLoc: number;
     excludedLoc: number;
     theoremCount: number;
+    theoremLocations?: Array<{ name: string; path: string }>;
     defCount: number;
   };
 
