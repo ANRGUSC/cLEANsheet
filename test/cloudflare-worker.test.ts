@@ -501,10 +501,12 @@ describe('v2 Gated Clean-Room Verification Worker (/verify, /verify/status, /ver
     );
     expect(badStart.status).toBe(400);
 
-    // 2. Trusted origin redirects to GitHub OAuth authorize with NO repo scope parameter
+    // 2. Trusted origin redirects to GitHub OAuth authorize with NO repo scope parameter,
+    //    preserving pinned ref=<commitSha> and subdir= through signed state & callback redirect
+    const pinnedReturnTo = `https://anrgusc.github.io/cLEANsheet/?repo=SovereignWallet-Network%2Fmetamui-research-public&ref=${SHA}&subdir=voting%2Flean`;
     const startRes = await handleWorkerRequest(
       new Request(
-        'https://worker.dev/auth/github/start?returnTo=https%3A%2F%2Fanrgusc.github.io%2FcLEANsheet%2F%3Frepo%3Da%2Fb&mode=popup',
+        `https://worker.dev/auth/github/start?returnTo=${encodeURIComponent(pinnedReturnTo)}&mode=popup`,
       ),
       env,
       { kv, now: () => NOW },
@@ -547,6 +549,8 @@ describe('v2 Gated Clean-Room Verification Worker (/verify, /verify/status, /ver
     const html = await cbRes.text();
     expect(html).toContain('Signed in as @octo-reviewer');
     expect(html).not.toContain('gho_secret_never_sent_to_browser');
+    expect(html).toContain(`ref=${SHA}`);
+    expect(html).toContain('subdir=voting%2Flean');
 
     const tokenMatch = html.match(/"sessionToken":"(cs1\.[^"]+)"/);
     expect(tokenMatch?.[1]).toBeTruthy();

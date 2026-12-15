@@ -36,6 +36,17 @@ import { openLimitationsPanel } from './components/limitations';
 import { renderVerdictCard } from './components/scorecard';
 import { renderSubdirPicker, type SubdirPickerState } from './components/subdir-picker';
 import { clearNode, h } from './dom';
+import {
+  buildOAuthReturnUrl,
+  consumePendingOAuthTarget,
+  extractOAuthReturnTarget,
+  loadStoredOAuthSession,
+  mergeOAuthRedirectSearch,
+  OAUTH_SESSION_STORAGE_KEY,
+  parseStoredOAuthSession,
+  savePendingOAuthTarget,
+  saveStoredOAuthSession,
+} from './oauth-session';
 
 const ANRG_LOGO_SRC = `${import.meta.env.BASE_URL}anrg-logo.png`;
 const WORKER_URL = (import.meta.env.VITE_WORKER_URL as string | undefined)?.trim() || undefined;
@@ -51,7 +62,6 @@ const WORKER_ORIGIN = (() => {
   }
 })();
 const PENDING_JOBS_STORAGE_KEY = 'cleansheet.pendingDynamicJobs.v1';
-const OAUTH_SESSION_STORAGE_KEY = 'cleansheet.oauthSession.v1';
 const PENDING_JOB_TTL_MS = 30 * 60 * 1000;
 const POLL_INTERVAL_SEC = 10;
 
@@ -99,38 +109,6 @@ let activeRequestId = 0;
 let pollTickTimer: number | null = null;
 let pollInProgress = false;
 let lastRenderedPhaseIndex: number | null = null;
-
-function loadStoredOAuthSession(): GitHubOAuthSession | undefined {
-  try {
-    const raw = window.sessionStorage.getItem(OAUTH_SESSION_STORAGE_KEY);
-    if (!raw) return undefined;
-    const parsed = JSON.parse(raw) as Partial<GitHubOAuthSession>;
-    if (!parsed.sessionToken || !parsed.login) return undefined;
-    if (parsed.expiresAt && Date.parse(parsed.expiresAt) <= Date.now()) {
-      window.sessionStorage.removeItem(OAUTH_SESSION_STORAGE_KEY);
-      return undefined;
-    }
-    return {
-      sessionToken: parsed.sessionToken,
-      login: parsed.login,
-      expiresAt: parsed.expiresAt,
-    };
-  } catch {
-    return undefined;
-  }
-}
-
-function saveStoredOAuthSession(session: GitHubOAuthSession | undefined): void {
-  try {
-    if (!session) {
-      window.sessionStorage.removeItem(OAUTH_SESSION_STORAGE_KEY);
-    } else {
-      window.sessionStorage.setItem(OAUTH_SESSION_STORAGE_KEY, JSON.stringify(session));
-    }
-  } catch {
-    // Ignore storage restrictions
-  }
-}
 
 const dynamicState: DynamicPanelState = {
   busy: false,
@@ -472,11 +450,13 @@ window.addEventListener('message', (event: MessageEvent<unknown>) => {
     };
     dynamicState.oauthSession = session;
     saveStoredOAuthSession(session);
+    consumePendingOAuthTarget();
     dynamicState.statusMessage = `Signed in as @${session.login} — click "Start Clean-Room Build" to run verification.`;
     dynamicState.statusKind = 'success';
     activeTab = 'kernel';
     renderApp();
   } else {
+    consumePendingOAuthTarget();
     dynamicState.statusMessage = data.error || 'GitHub sign-in did not complete.';
     dynamicState.statusKind = 'warn';
     if (data.code === 'ACCOUNT_TOO_NEW') {
@@ -488,10 +468,33 @@ window.addEventListener('message', (event: MessageEvent<unknown>) => {
   }
 });
 
+// Synchronize GitHub OAuth sign-in / sign-out across tabs (and when COOP severs window.opener)
+window.addEventListener('storage', (event: StorageEvent) => {
+  if (event.key !== OAUTH_SESSION_STORAGE_KEY) return;
+  if (!event.newValue) {
+    if (dynamicState.oauthSession) {
+      dynamicState.oauthSession = undefined;
+      renderApp();
+    }
+    return;
+  }
+  const { session } = parseStoredOAuthSession(event.newValue);
+  if (!session) return;
+  const wasSignedOut = !dynamicState.oauthSession;
+  dynamicState.oauthSession = session;
+  if (wasSignedOut && viewState.kind === 'result') {
+    dynamicState.statusMessage = `Signed in as @${session.login} — click "Start Clean-Room Build" to run verification.`;
+    dynamicState.statusKind = 'success';
+    activeTab = 'kernel';
+  }
+  renderApp();
+});
+
 function consumeOAuthRedirectHash(): void {
   const hash = window.location.hash;
   if (!hash) return;
   if (hash.startsWith('#cs_auth=')) {
+    const pendingTarget = consumePendingOAuthTarget();
     try {
       const encoded = hash.slice('#cs_auth='.length);
       const parsed = JSON.parse(decodeURIComponent(encoded)) as Partial<GitHubOAuthSession>;
@@ -510,8 +513,10 @@ function consumeOAuthRedirectHash(): void {
     } catch {
       // Ignore malformed hash
     }
-    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    const restoredSearch = mergeOAuthRedirectSearch(window.location.search, pendingTarget);
+    window.history.replaceState(null, '', `${window.location.pathname}${restoredSearch}`);
   } else if (hash.startsWith('#cs_auth_error=')) {
+    const pendingTarget = consumePendingOAuthTarget();
     try {
       dynamicState.statusMessage = decodeURIComponent(hash.slice('#cs_auth_error='.length));
       dynamicState.statusKind = 'warn';
@@ -519,14 +524,26 @@ function consumeOAuthRedirectHash(): void {
     } catch {
       // Ignore malformed hash
     }
-    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    const restoredSearch = mergeOAuthRedirectSearch(window.location.search, pendingTarget);
+    window.history.replaceState(null, '', `${window.location.pathname}${restoredSearch}`);
   }
 }
 
 function handleSignInGithub(): void {
   if (!WORKER_URL) return;
   const baseUrl = WORKER_URL.replace(/\/+$/, '');
-  const returnTo = `${window.location.origin}${window.location.pathname}${window.location.search}`;
+  const target = extractOAuthReturnTarget(
+    viewState.kind === 'result' ? viewState.report : undefined,
+    formValues,
+    window.location.search,
+  );
+  const returnTo = buildOAuthReturnUrl(
+    window.location.origin,
+    window.location.pathname,
+    window.location.search,
+    target,
+  );
+  savePendingOAuthTarget(target);
   const popupUrl = `${baseUrl}/auth/github/start?returnTo=${encodeURIComponent(returnTo)}&mode=popup`;
 
   const w = 540;
@@ -536,7 +553,7 @@ function handleSignInGithub(): void {
   const popup = window.open(
     popupUrl,
     'cleansheet_github_oauth',
-    `width=${w},height=${h},left=${left},top=${top},noopener=no,noreferrer=no`,
+    `popup=yes,width=${w},height=${h},left=${left},top=${top}`,
   );
 
   if (!popup) {
