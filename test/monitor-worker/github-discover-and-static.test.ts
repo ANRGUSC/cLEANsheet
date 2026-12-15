@@ -80,6 +80,107 @@ describe('P1-M2: GitHub repo discovery, blocklist, subdir & attribution guards',
     expect(bad.signals.staleBaselinePenalty).toBe(true);
   });
 
+  it('normalizes LaTeX diacritics and German umlaut transliterations for author matching', () => {
+    const umlautRecord: ArxivOaiRecord = {
+      ...SAMPLE_RECORD,
+      arxivId: '2612.14888',
+      title: 'A Continuous Reformulation for MBNLPs Satisfying Constraint Qualifications',
+      authors: ['Andreas Horl\\"ander', 'Martin Schmidt', 'Johannes Th\\"urauf'],
+    };
+    const meta: GitHubRepoMeta = {
+      owner: 'AndreasHorlaender',
+      repo: 'Cont-Reform-with-CQ',
+      defaultBranch: 'main',
+      description: 'Lean 4 formalization of continuous reformulation for MBNLPs satisfying constraint qualifications',
+      createdAt: '2026-12-01T00:00:00Z',
+      pushedAt: '2026-12-10T00:00:00Z',
+      licenseSpdx: null,
+      isPrivate: false,
+      isFork: false,
+    };
+    const res = computeRepoAttribution(umlautRecord, meta, '# Continuous Reformulation for MBNLPs');
+    expect(res.signals.authorLastNameMatch).toBe(true);
+    expect(res.signals.foreignArxivIdPenalty).toBe(false);
+    expect(res.score).toBeGreaterThanOrEqual(0.7);
+    expect(res.passed).toBe(true);
+
+    const polishRecord: ArxivOaiRecord = {
+      ...SAMPLE_RECORD,
+      arxivId: '2612.03757',
+      title: 'Hausdorff dimension of fractal interpolation surfaces',
+      authors: ['Robert Ma{\\l}ysz'],
+    };
+    const polishMeta: GitHubRepoMeta = {
+      owner: 'rmalysz',
+      repo: 'fractal-interpolation-lean',
+      defaultBranch: 'main',
+      description: 'Hausdorff dimension of fractal interpolation surfaces',
+      createdAt: '2026-12-01T00:00:00Z',
+      pushedAt: '2026-12-08T00:00:00Z',
+      licenseSpdx: 'MIT',
+      isPrivate: false,
+      isFork: false,
+    };
+    const polishRes = computeRepoAttribution(polishRecord, polishMeta, '# Fractal Interpolation Surfaces');
+    expect(polishRes.signals.authorLastNameMatch).toBe(true);
+    expect(polishRes.score).toBeGreaterThanOrEqual(0.7);
+  });
+
+  it('penalizes cited repos whose README formalizes a different arXiv ID while preserving genuine repos citing vendored prior work', () => {
+    // Cited repo (`ckkogler/exact-overlaps-one-dim-lean`, arXiv:2610.10511) referenced by unrelated paper `2612.03757`
+    const citingRecord: ArxivOaiRecord = {
+      ...SAMPLE_RECORD,
+      arxivId: '2612.03757',
+      title: 'Affine recursions in random environments and the Hausdorff dimension of fractal interpolation surfaces',
+      authors: ['Robert Ma{\\l}ysz'],
+    };
+    const citedRepoMeta: GitHubRepoMeta = {
+      owner: 'ckkogler',
+      repo: 'exact-overlaps-one-dim-lean',
+      defaultBranch: 'main',
+      description: 'Exact overlaps conjecture in 1D',
+      createdAt: '2026-10-15T00:00:00Z',
+      pushedAt: '2026-12-08T00:00:00Z',
+      licenseSpdx: '0BSD',
+      isPrivate: false,
+      isFork: false,
+    };
+    const citedReadme =
+      '# The exact overlaps conjecture\nThis repository formalizes [*The exact overlaps conjecture*](https://arxiv.org/abs/2610.10511) by Samuel Kittle and Constantin Kogler, identifying the Hausdorff dimension of an affine random walk.';
+    const citedAttr = computeRepoAttribution(citingRecord, citedRepoMeta, citedReadme);
+    expect(citedAttr.signals.arxivIdMatch).toBe(false);
+    expect(citedAttr.signals.authorLastNameMatch).toBe(false);
+    expect(citedAttr.signals.foreignArxivIdPenalty).toBe(true);
+    expect(citedAttr.score).toBeLessThan(0.25);
+    expect(citedAttr.passed).toBe(false);
+
+    // Genuine author repo that cites a vendored library's arXiv ID must NOT be penalized
+    const genuineRecord: ArxivOaiRecord = {
+      ...SAMPLE_RECORD,
+      arxivId: '2612.20162',
+      title: 'The Harder-Narasimhan Filtration of Training Dynamics',
+      authors: ['Akramjit Singh Sandhu'],
+    };
+    const genuineMeta: GitHubRepoMeta = {
+      owner: 'AkramjitS',
+      repo: 'HN_Filtration_of_Learning_Dynamics',
+      defaultBranch: 'main',
+      description: 'Harder-Narasimhan filtration of training dynamics',
+      createdAt: '2026-12-01T00:00:00Z',
+      pushedAt: '2026-12-14T00:00:00Z',
+      licenseSpdx: 'MIT',
+      isPrivate: false,
+      isFork: false,
+    };
+    const genuineReadme =
+      '# Harder-Narasimhan Filtration of Training Dynamics\nBy Akramjit Singh Sandhu. Uses vendored HarderNarasimhan (arXiv:2509.19632).';
+    const genuineAttr = computeRepoAttribution(genuineRecord, genuineMeta, genuineReadme);
+    expect(genuineAttr.signals.authorLastNameMatch).toBe(true);
+    expect(genuineAttr.signals.foreignArxivIdPenalty).toBe(false);
+    expect(genuineAttr.score).toBeGreaterThanOrEqual(0.7);
+    expect(genuineAttr.passed).toBe(true);
+  });
+
   it('verifies a nested Lean repo via GitHub API, runs static audit, and persists D1 + R2 snapshot', async () => {
     const rawFiles: Record<string, string> = {
       'README.md': '# Lyapunov Stability for LIFO Backpressure\narXiv:2611.12345 by Moeller.\n',

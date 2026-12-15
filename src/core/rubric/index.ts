@@ -283,8 +283,16 @@ export function evaluateRubric(
   // --- Category 2: Metaprogramming & Spec Integrity ---
   const cat2Findings: Finding[] = [];
   const libUnsafe = metaprog.unsafeHits.filter((h) => !h.inNonLibraryPath);
-  const nonLibUnsafe = metaprog.unsafeHits.filter((h) => h.inNonLibraryPath);
-  const libEval = metaprog.evalHits.filter((h) => !h.inNonLibraryPath);
+  const nonLibUnsafe = metaprog.unsafeHits.filter(
+    (h) => h.inNonLibraryPath && !h.standaloneCliUnsafeMain,
+  );
+  const cliUnsafeMain = metaprog.unsafeHits.filter(
+    (h) => h.inNonLibraryPath && h.standaloneCliUnsafeMain,
+  );
+  const libEval = metaprog.evalHits.filter((h) => !h.inNonLibraryPath && !h.inAuditScript);
+  const auditScriptEval = metaprog.evalHits.filter(
+    (h) => !h.inNonLibraryPath && h.inAuditScript,
+  );
   const libHighRiskMeta = metaprog.highRiskMetaprogHits.filter((h) => !h.inNonLibraryPath);
 
   for (const h of libUnsafe) {
@@ -309,6 +317,19 @@ export function evaluateRubric(
       ),
     );
   }
+  if (cliUnsafeMain.length > 0) {
+    cat2Findings.push({
+      ruleId: 'cli_unsafe_main_in_non_library',
+      severity: 'info',
+      message: `Detected ${cliUnsafeMain.length} standalone CLI \`unsafe def main\` entrypoint(s) inside unimported non-library tooling (required by Lean 4 for \`enableInitializersExecution\` / \`importModules\`; informational, does not block Gold).`,
+      path: cliUnsafeMain[0]?.path,
+      line: cliUnsafeMain[0]?.line,
+      snippet: cliUnsafeMain[0]?.snippet,
+      githubUrl: cliUnsafeMain[0]
+        ? buildGithubBlobUrl(snapshot, cliUnsafeMain[0].path, cliUnsafeMain[0].line)
+        : undefined,
+    });
+  }
   for (const h of libEval) {
     cat2Findings.push(
       matchToFinding(
@@ -319,6 +340,19 @@ export function evaluateRubric(
         h,
       ),
     );
+  }
+  if (auditScriptEval.length > 0) {
+    cat2Findings.push({
+      ruleId: 'audit_script_eval',
+      severity: 'info',
+      message: `Detected ${auditScriptEval.length} compile-time \`#eval\` / \`run_cmd\` check(s) in standalone unimported audit/verification script(s) (informational; does not block Gold).`,
+      path: auditScriptEval[0]?.path,
+      line: auditScriptEval[0]?.line,
+      snippet: auditScriptEval[0]?.snippet,
+      githubUrl: auditScriptEval[0]
+        ? buildGithubBlobUrl(snapshot, auditScriptEval[0].path, auditScriptEval[0].line)
+        : undefined,
+    });
   }
   for (const hit of metaprog.sourceInputs) {
     cat2Findings.push(matchToFinding(snapshot, hit.affectsGrade ? 'proof_source_input_gate' : 'proof_source_input_read',

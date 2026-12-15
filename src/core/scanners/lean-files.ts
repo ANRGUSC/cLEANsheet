@@ -26,6 +26,13 @@ import type {
 } from '../types';
 
 const DEDICATED_AXIOMS_FILE_RE = /^axioms?\.lean$/i;
+const AUDIT_VERIFICATION_FILE_RE =
+  /^(?:audit|verify|verification|axiom_?audit|axiom_?check|check_?axioms|axiom_?coverage|reachability|names_?check)\.lean$/i;
+const AUDIT_VERIFICATION_DIR_SEGMENTS = new Set(['audit', 'audits', 'verification', 'verify']);
+const CLI_TOOL_DIR_SEGMENTS = new Set(['tool', 'tools', 'cli', 'script', 'scripts']);
+const STANDALONE_UNSAFE_MAIN_RE =
+  /^[ \t]*(?:(?:public|private|protected|meta)[ \t]+)*unsafe[ \t]+def[ \t]+main\b/;
+const COLLECT_AXIOMS_HELPER_RE = /\bCollectAxioms\.collect\b/;
 const CHALLENGE_FILE_RE = /challenge\.lean$/i;
 const SOLUTION_FILE_RE = /solution\.lean$/i;
 const COMPARATOR_CHALLENGES_DIR_RE = /(?:^|\/)comparator\/challenges\//i;
@@ -77,6 +84,87 @@ function resolveModuleInOwned(
   if (ownedPathSet.has(direct)) return direct;
   if (ownedPathSet.has(rel)) return rel;
   return undefined;
+}
+
+function relativeSegments(filePath: string, packageDir: string): string[] {
+  const norm = filePath.replace(/^\/+/, '');
+  const pkgPrefix = packageDir ? `${packageDir.replace(/^\/+|\/+$/g, '')}/` : '';
+  const rel = pkgPrefix && norm.startsWith(pkgPrefix) ? norm.slice(pkgPrefix.length) : norm;
+  return rel.split('/');
+}
+
+function isAuditVerificationPath(filePath: string, packageDir: string): boolean {
+  const base = basenamePosix(filePath);
+  if (AUDIT_VERIFICATION_FILE_RE.test(base)) return true;
+  const dirSegments = relativeSegments(filePath, packageDir).slice(0, -1);
+  return dirSegments.some((seg) => AUDIT_VERIFICATION_DIR_SEGMENTS.has(seg.toLowerCase()));
+}
+
+function isCliToolPath(filePath: string, packageDir: string): boolean {
+  const dirSegments = relativeSegments(filePath, packageDir).slice(0, -1);
+  return dirSegments.some((seg) => CLI_TOOL_DIR_SEGMENTS.has(seg.toLowerCase()));
+}
+
+/**
+ * Returns the subset of `candidatePaths` that are NOT transitively imported by any
+ * owned `.lean` file outside `candidatePaths`.
+ */
+function findIsolatedCandidatePaths(
+  ownedLeanPaths: readonly string[],
+  candidatePaths: ReadonlySet<string>,
+  packageDir: string,
+  getCleaned: (path: string) => string,
+): Set<string> {
+  if (candidatePaths.size === 0) return new Set();
+  const ownedPathSet = new Set(ownedLeanPaths);
+  const rootSet = new Set<string>([packageDir, '']);
+  for (const p of candidatePaths) {
+    rootSet.add(dirnamePosix(p));
+  }
+  const roots = Array.from(rootSet);
+
+  const importedFrom = new Map<string, string[]>();
+  const getImports = (p: string): string[] => {
+    let deps = importedFrom.get(p);
+    if (deps) return deps;
+    deps = [];
+    for (const mod of extractImportedModules(getCleaned(p))) {
+      for (const root of roots) {
+        const resolved = resolveModuleInOwned(root, mod, ownedPathSet);
+        if (resolved && resolved !== p) {
+          deps.push(resolved);
+        }
+      }
+    }
+    importedFrom.set(p, deps);
+    return deps;
+  };
+
+  const reachableFromNonCandidate = new Set<string>();
+  const queue: string[] = [];
+  for (const p of ownedLeanPaths) {
+    if (!candidatePaths.has(p)) {
+      reachableFromNonCandidate.add(p);
+      queue.push(p);
+    }
+  }
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    for (const dep of getImports(cur)) {
+      if (!reachableFromNonCandidate.has(dep)) {
+        reachableFromNonCandidate.add(dep);
+        queue.push(dep);
+      }
+    }
+  }
+
+  const isolated = new Set<string>();
+  for (const p of candidatePaths) {
+    if (!reachableFromNonCandidate.has(p)) {
+      isolated.add(p);
+    }
+  }
+  return isolated;
 }
 
 function onlyTacticRules(lines: string[], first: number): boolean {
@@ -170,6 +258,10 @@ export function scanLeanCorpus(
   const hosts = supportedPlatforms(workspace.readmePaths.map(p => snapshot.files[p] ?? '').join('\n'));
   const highRiskMetaprogHits: CodeMatch[] = [];
   const benignNotationHits: CodeMatch[] = [];
+  const candidateAuditEvalPaths = new Set<string>();
+  const candidateCliUnsafeMainPaths = new Set<string>();
+  const candidateCliUnsafeMainHits: CodeMatch[] = [];
+  let hasCollectAxiomsHelper = false;
 
   let hasDedicatedAxiomsFile = false;
   const declarations: DeclarationIndex = new Map();
@@ -296,53 +388,53 @@ export function scanLeanCorpus(
     admitHits.push(...fileAdmitHits);
     customAxiomHits.push(...fileCustomAxiomHits);
     nativeDecideHits.push(...fileNativeDecideHits);
-    printAxiomsHits.push(
-      ...findCodeMatches(
-        cleaned,
-        originalLines,
-        lineStarts,
-        path,
-        LEAN_CODE_PATTERNS.print_axioms(),
-        inNonLib,
-      ),
+    const filePrintAxiomsHits = findCodeMatches(
+      cleaned,
+      originalLines,
+      lineStarts,
+      path,
+      LEAN_CODE_PATTERNS.print_axioms(),
+      inNonLib,
     );
-    collectAxiomsHits.push(
-      ...findCodeMatches(
-        cleaned,
-        originalLines,
-        lineStarts,
-        path,
-        LEAN_CODE_PATTERNS.collect_axioms(),
-        inNonLib,
-      ),
+    const fileCollectAxiomsHits = findCodeMatches(
+      cleaned,
+      originalLines,
+      lineStarts,
+      path,
+      LEAN_CODE_PATTERNS.collect_axioms(),
+      inNonLib,
     );
+    printAxiomsHits.push(...filePrintAxiomsHits);
+    collectAxiomsHits.push(...fileCollectAxiomsHits);
+    const fileHasCollectAxiomsHelper = COLLECT_AXIOMS_HELPER_RE.test(cleaned);
+    if (fileHasCollectAxiomsHelper) hasCollectAxiomsHelper = true;
 
+    const fileSourceInputs: SourceInput[] = [];
     if (/\b(?:System\.Platform|Std\.Time|IO\.getEnv)\b/.test(cleaned) && /\b(?:elab|macro)\b/.test(cleaned)) {
       const uncommented = stripLeanComments(code, { stripStrings: false }).split(/\r?\n/);
-      sourceInputs.push(...scanSourceInputs(cleaned, originalLines, uncommented, path, inNonLib, hosts));
+      fileSourceInputs.push(...scanSourceInputs(cleaned, originalLines, uncommented, path, inNonLib, hosts));
+      sourceInputs.push(...fileSourceInputs);
     }
 
     // Category 2: Metaprogramming & Spec Integrity
-    unsafeHits.push(
-      ...findCodeMatches(
-        cleaned,
-        originalLines,
-        lineStarts,
-        path,
-        LEAN_CODE_PATTERNS.unsafe_or_impl_by(),
-        inNonLib,
-      ),
+    const fileUnsafeHits = findCodeMatches(
+      cleaned,
+      originalLines,
+      lineStarts,
+      path,
+      LEAN_CODE_PATTERNS.unsafe_or_impl_by(),
+      inNonLib,
     );
-    evalHits.push(
-      ...findCodeMatches(
-        cleaned,
-        originalLines,
-        lineStarts,
-        path,
-        LEAN_CODE_PATTERNS.eval_cmd(),
-        inNonLib,
-      ),
+    const fileEvalHits = findCodeMatches(
+      cleaned,
+      originalLines,
+      lineStarts,
+      path,
+      LEAN_CODE_PATTERNS.eval_cmd(),
+      inNonLib,
     );
+    unsafeHits.push(...fileUnsafeHits);
+    evalHits.push(...fileEvalHits);
     highRiskMetaprogHits.push(
       ...findCodeMatches(
         cleaned,
@@ -368,7 +460,38 @@ export function scanLeanCorpus(
     if (countMatches(cleaned, LEAN_CODE_PATTERNS.mathlib_import()) > 0) {
       mathlibImportFiles++;
     }
-    theoremCount += countMatches(cleaned, LEAN_CODE_PATTERNS.theorem_decl());
+    const fileTheoremCount = countMatches(cleaned, LEAN_CODE_PATTERNS.theorem_decl());
+    theoremCount += fileTheoremCount;
+
+    const fileSoundnessClean =
+      fileSorryHits.length === 0 &&
+      fileSorryAxHits.length === 0 &&
+      fileAdmitHits.length === 0 &&
+      fileCustomAxiomHits.length === 0 &&
+      fileNativeDecideHits.length === 0 &&
+      fileSourceInputs.length === 0;
+
+    if (
+      !inNonLib &&
+      fileTheoremCount === 0 &&
+      fileSoundnessClean &&
+      fileUnsafeHits.length === 0 &&
+      (isAuditVerificationPath(path, packageDir) ||
+        filePrintAxiomsHits.length > 0 ||
+        fileCollectAxiomsHits.length > 0 ||
+        fileHasCollectAxiomsHelper)
+    ) {
+      candidateAuditEvalPaths.add(path);
+    }
+
+    if (inNonLib && isCliToolPath(path, packageDir) && fileTheoremCount === 0 && fileSoundnessClean) {
+      for (const h of fileUnsafeHits) {
+        if (STANDALONE_UNSAFE_MAIN_RE.test(cleanedLines[h.line - 1] ?? '')) {
+          candidateCliUnsafeMainPaths.add(path);
+          candidateCliUnsafeMainHits.push(h);
+        }
+      }
+    }
     defCount += countMatches(cleaned, LEAN_CODE_PATTERNS.def_decl());
     nonVacuityWitnessCount +=
       countMatches(cleaned, LEAN_CODE_PATTERNS.non_vacuity_example()) +
@@ -675,7 +798,55 @@ export function scanLeanCorpus(
     }
   }
 
-  const hasAuditScript = collectAxiomsHits.length > 0 ||
+  const hasCandidateAuditEvalHits =
+    theoremCount > 0 &&
+    candidateAuditEvalPaths.size > 0 &&
+    evalHits.some((h) => !h.inNonLibraryPath && candidateAuditEvalPaths.has(h.path));
+  const hasCandidateCliUnsafeMainHits = candidateCliUnsafeMainHits.length > 0;
+
+  if (hasCandidateAuditEvalHits || hasCandidateCliUnsafeMainHits) {
+    const isolationCleanedCache = new Map<string, string>();
+    const getCleanedForIsolation = (p: string): string => {
+      let c = isolationCleanedCache.get(p);
+      if (c === undefined) {
+        c = stripLeanComments(snapshot.files[p] ?? '');
+        isolationCleanedCache.set(p, c);
+      }
+      return c;
+    };
+
+    if (hasCandidateAuditEvalHits) {
+      const isolatedAuditPaths = findIsolatedCandidatePaths(
+        workspace.ownedLeanPaths,
+        candidateAuditEvalPaths,
+        packageDir,
+        getCleanedForIsolation,
+      );
+      for (const h of evalHits) {
+        if (!h.inNonLibraryPath && isolatedAuditPaths.has(h.path)) {
+          h.inAuditScript = true;
+        }
+      }
+    }
+
+    if (hasCandidateCliUnsafeMainHits) {
+      const isolatedCliPaths = findIsolatedCandidatePaths(
+        workspace.ownedLeanPaths,
+        candidateCliUnsafeMainPaths,
+        packageDir,
+        getCleanedForIsolation,
+      );
+      for (const h of candidateCliUnsafeMainHits) {
+        if (isolatedCliPaths.has(h.path)) {
+          h.standaloneCliUnsafeMain = true;
+        }
+      }
+    }
+  }
+
+  const hasAuditScript =
+    collectAxiomsHits.length > 0 ||
+    hasCollectAxiomsHelper ||
     [...auditTargets].some(name => declarations.has(name));
 
   const allCustomAxiomsInDedicatedFile =

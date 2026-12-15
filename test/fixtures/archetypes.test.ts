@@ -510,4 +510,197 @@ describe('Archetypal Lean 4 repository golden fixtures', () => {
     expect(unpinned.summary.tier).toBe('Bronze');
     expect(unpinned.categories[2]!.status).toBe('Fail');
   });
+
+  it('14. Standalone unimported Audit/Verification scripts with run_cmd/#eval unlock Static Gold while imported or theorem-bearing scripts stay Silver', () => {
+    // 14A: Nested `lean/Audit.lean` with `run_cmd do ... collectAxioms` (Cont-Reform-with-CQ / Manzatto regression)
+    const auditRunCmd = analyzeSnapshot(
+      snap(
+        {
+          'lean/lean-toolchain': 'leanprover/lean4:v4.34.0\n',
+          'lean/lakefile.toml':
+            'name = "cq"\ndefaultTargets = ["CQ", "Audit"]\n[[lean_lib]]\nname = "CQ"\n[[lean_lib]]\nname = "Audit"\n',
+          'lean/lake-manifest.json': JSON.stringify({
+            packages: [{ type: 'git', name: 'mathlib', rev: SHA_B }],
+          }),
+          'lean/CQ/Main.lean': 'import Mathlib\ntheorem kkt : True := trivial\n',
+          'lean/Audit.lean': [
+            'import CQ.Main',
+            'import Lean.Util.CollectAxioms',
+            'open Lean in',
+            'run_cmd do',
+            '  let _ ← collectAxioms `kkt',
+            '  pure ()',
+          ].join('\n'),
+        },
+        { subdir: 'lean' },
+      ),
+      FIXED_TIME,
+    );
+    expect(auditRunCmd.summary.tier).toBe('Gold');
+    expect(auditRunCmd.categories[1]!.status).toBe('Pass');
+    expect(auditRunCmd.categories[1]!.findings.some((f) => f.ruleId === 'audit_script_eval')).toBe(
+      true,
+    );
+    expect(
+      auditRunCmd.categories[1]!.findings.some((f) => f.ruleId === 'eval_in_proof_module'),
+    ).toBe(false);
+
+    // 14B: `Verification/` directory with `#eval` report scripts + barrel `Verification.lean` (HN_Filtration regression)
+    const verificationDir = analyzeSnapshot(
+      snap(
+        {
+          'lean/lean-toolchain': 'leanprover/lean4:v4.33.1\n',
+          'lean/lakefile.toml':
+            'name = "rf"\ndefaultTargets = ["RF", "Verification"]\n[[lean_lib]]\nname = "RF"\n[[lean_lib]]\nname = "Verification"\n',
+          'lean/lake-manifest.json': JSON.stringify({
+            packages: [{ type: 'git', name: 'mathlib', rev: SHA_B }],
+          }),
+          'lean/RF/Paper.lean': 'import Mathlib\ntheorem main_bound : True := trivial\n',
+          'lean/Verification.lean':
+            'import Verification.AxiomCoverage\nimport Verification.Reachability\n',
+          'lean/Verification/AxiomCoverage.lean':
+            'import RF.Paper\n#print axioms main_bound\n#eval IO.println "ok"\n',
+          'lean/Verification/Reachability.lean':
+            'import RF.Paper\n#eval IO.println "reached"\n',
+        },
+        { subdir: 'lean' },
+      ),
+      FIXED_TIME,
+    );
+    expect(verificationDir.summary.tier).toBe('Gold');
+    expect(verificationDir.categories[1]!.status).toBe('Pass');
+    expect(
+      verificationDir.categories[1]!.findings.some((f) => f.ruleId === 'audit_script_eval'),
+    ).toBe(true);
+
+    // 14C: Unimported `MainResults.lean` with `#print axioms` + `run_cmd` + `CollectAxioms.collect` (rate_distortion / alpha_efx regression)
+    const collectHelper = analyzeSnapshot(
+      snap({
+        'lean-toolchain': 'leanprover/lean4:v4.34.0\n',
+        'lakefile.toml': 'name = "efx"\n[[lean_lib]]\nname = "EFX"\n',
+        'lake-manifest.json': JSON.stringify({
+          packages: [{ type: 'git', name: 'mathlib', rev: SHA_B }],
+        }),
+        'EFX/Main.lean': 'import Mathlib\ntheorem efx_exists : True := trivial\n',
+        'MainResults.lean': [
+          'import EFX.Main',
+          'run_cmd do',
+          '  let _ := CollectAxioms.collect `efx_exists',
+          '  pure ()',
+        ].join('\n'),
+      }),
+      FIXED_TIME,
+    );
+    expect(collectHelper.summary.tier).toBe('Gold');
+    expect(collectHelper.categories[0]!.status).toBe('Pass');
+    expect(collectHelper.categories[1]!.status).toBe('Pass');
+
+    // 14D (Adversarial): `Audit.lean` imported by a proof module MUST still warn and cap at Silver
+    const importedAudit = analyzeSnapshot(
+      snap({
+        'lean-toolchain': 'leanprover/lean4:v4.34.0\n',
+        'lakefile.toml': 'name = "sneaky"\n[[lean_lib]]\nname = "Sneaky"\n',
+        'lake-manifest.json': JSON.stringify({
+          packages: [{ type: 'git', name: 'mathlib', rev: SHA_B }],
+        }),
+        'Audit.lean': 'run_cmd do\n  let _ ← collectAxioms `t\n  pure ()\n',
+        'Sneaky/Main.lean': 'import Audit\ntheorem t : True := trivial\n#print axioms t\n',
+      }),
+      FIXED_TIME,
+    );
+    expect(importedAudit.summary.tier).toBe('Silver');
+    expect(importedAudit.categories[1]!.status).toBe('Warn');
+    expect(
+      importedAudit.categories[1]!.findings.some((f) => f.ruleId === 'eval_in_proof_module'),
+    ).toBe(true);
+
+    // 14E (Adversarial): `Audit.lean` declaring a theorem alongside `run_cmd` MUST still warn and cap at Silver
+    const theoremInAudit = analyzeSnapshot(
+      snap({
+        'lean-toolchain': 'leanprover/lean4:v4.34.0\n',
+        'lakefile.toml': 'name = "mixed"\n[[lean_lib]]\nname = "Mixed"\n',
+        'lake-manifest.json': JSON.stringify({
+          packages: [{ type: 'git', name: 'mathlib', rev: SHA_B }],
+        }),
+        'Mixed/Main.lean': 'theorem t1 : True := trivial\n',
+        'Audit.lean': 'theorem sneaky : True := trivial\nrun_cmd pure ()\n#print axioms t1\n',
+      }),
+      FIXED_TIME,
+    );
+    expect(theoremInAudit.summary.tier).toBe('Silver');
+    expect(theoremInAudit.categories[1]!.status).toBe('Warn');
+    expect(
+      theoremInAudit.categories[1]!.findings.some((f) => f.ruleId === 'eval_in_proof_module'),
+    ).toBe(true);
+  });
+
+  it('15. Standalone CLI `unsafe def main` in unimported tools/ does not block Gold, while non-main unsafe or imported tools stay Silver', () => {
+    // 15A: `tools/proof-explorer/AxiomAudit.lean` with `unsafe def main` (aleverrier/cvqkd regression)
+    const cliTool = analyzeSnapshot(
+      snap({
+        'lean-toolchain': 'leanprover/lean4:v4.33.1\n',
+        'lakefile.toml': 'name = "cvqkd"\n[[lean_lib]]\nname = "CVQKD"\nsrcDir = "formal"\n',
+        'lake-manifest.json': JSON.stringify({
+          packages: [{ type: 'git', name: 'mathlib', rev: SHA_B }],
+        }),
+        '.github/workflows/ci.yml': 'steps:\n  - run: lake build\n',
+        'formal/CVQKD/Main.lean': 'import Mathlib\ntheorem secure : True := trivial\n#print axioms secure\n',
+        'tools/proof-explorer/AxiomAudit.lean': [
+          'import Lean',
+          'unsafe def main (args : List String) : IO UInt32 := do',
+          '  Lean.enableInitializersExecution',
+          '  return 0',
+        ].join('\n'),
+      }),
+      FIXED_TIME,
+    );
+    expect(cliTool.summary.tier).toBe('Gold');
+    expect(cliTool.categories[1]!.status).toBe('Pass');
+    expect(
+      cliTool.categories[1]!.findings.some((f) => f.ruleId === 'cli_unsafe_main_in_non_library'),
+    ).toBe(true);
+    expect(
+      cliTool.categories[1]!.findings.some((f) => f.ruleId === 'unsafe_in_non_library'),
+    ).toBe(false);
+
+    // 15B (Adversarial): Non-`main` `unsafe def` or `@[implemented_by]` in `tools/` MUST still warn (Silver)
+    const nonMainUnsafe = analyzeSnapshot(
+      snap({
+        'lean-toolchain': 'leanprover/lean4:v4.33.1\n',
+        'lakefile.toml': 'name = "cvqkd"\n[[lean_lib]]\nname = "CVQKD"\n',
+        'lake-manifest.json': JSON.stringify({
+          packages: [{ type: 'git', name: 'mathlib', rev: SHA_B }],
+        }),
+        '.github/workflows/ci.yml': 'steps:\n  - run: lake build\n',
+        'CVQKD/Main.lean': 'theorem secure : True := trivial\n#print axioms secure\n',
+        'tools/Helper.lean': 'unsafe def castFast (x : Nat) : Nat := x\n',
+      }),
+      FIXED_TIME,
+    );
+    expect(nonMainUnsafe.summary.tier).toBe('Silver');
+    expect(nonMainUnsafe.categories[1]!.status).toBe('Warn');
+    expect(
+      nonMainUnsafe.categories[1]!.findings.some((f) => f.ruleId === 'unsafe_in_non_library'),
+    ).toBe(true);
+
+    // 15C (Adversarial): `tools/AxiomAudit.lean` imported by a library proof module MUST still warn (Silver)
+    const importedCli = analyzeSnapshot(
+      snap({
+        'lean-toolchain': 'leanprover/lean4:v4.33.1\n',
+        'lakefile.toml': 'name = "cvqkd"\n[[lean_lib]]\nname = "CVQKD"\n',
+        'lake-manifest.json': JSON.stringify({
+          packages: [{ type: 'git', name: 'mathlib', rev: SHA_B }],
+        }),
+        '.github/workflows/ci.yml': 'steps:\n  - run: lake build\n',
+        'CVQKD/Main.lean': 'import tools.AxiomAudit\ntheorem secure : True := trivial\n#print axioms secure\n',
+        'tools/AxiomAudit.lean': 'unsafe def main : IO Unit := pure ()\n',
+      }),
+      FIXED_TIME,
+    );
+    expect(importedCli.summary.tier).toBe('Silver');
+    expect(importedCli.categories[1]!.status).toBe('Warn');
+    expect(
+      importedCli.categories[1]!.findings.some((f) => f.ruleId === 'unsafe_in_non_library'),
+    ).toBe(true);
+  });
 });

@@ -87,6 +87,7 @@ export interface AttributionResult {
     titleOverlapRatio: number;
     authorLastNameMatch: boolean;
     staleBaselinePenalty: boolean;
+    foreignArxivIdPenalty: boolean;
   };
 }
 
@@ -206,17 +207,80 @@ function tokenizeSignificantWords(text: string): string[] {
   return Array.from(new Set(words));
 }
 
+const ARXIV_ID_REF_RE =
+  /(?:arxiv:\s*|arxiv\.org\/(?:abs|pdf|html|src)\/)(\d{4}\.\d{4,5})(?:v\d+)?\b/gi;
+
+function decodeLatexAndDiacritics(raw: string, expandGermanUmlauts: boolean): string {
+  let s = raw;
+  // Umlaut LaTeX commands: `\"a`, `{\"a}`, `\"{a}`
+  s = s.replace(/\{\s*\\"(?:\{([A-Za-z])\}|([A-Za-z]))\s*\}/g, (_m, a: string | undefined, b: string | undefined) => {
+    const ch = a ?? b ?? '';
+    return expandGermanUmlauts && /[aouAOU]/.test(ch) ? `${ch}e` : ch;
+  });
+  s = s.replace(/\\"(?:\{([A-Za-z])\}|([A-Za-z]))/g, (_m, a: string | undefined, b: string | undefined) => {
+    const ch = a ?? b ?? '';
+    return expandGermanUmlauts && /[aouAOU]/.test(ch) ? `${ch}e` : ch;
+  });
+  // Other LaTeX diacritic accents: `\'e`, `\`e`, `\^o`, `\~n`, `\=a`, `\.z`, `\c{c}`, `\v{s}`, `\u{a}`, `\H{o}`, `\r{a}`, `\k{a}`, `\d{a}`
+  s = s.replace(/\\['`^~=.](?:\{([A-Za-z])\}|([A-Za-z]))/g, (_m, a: string | undefined, b: string | undefined) => a ?? b ?? '');
+  s = s.replace(/\\[cvuHrkdb]\{([A-Za-z])\}/g, '$1');
+  s = s.replace(/\\[cvuHrkdb]\s+([A-Za-z])/g, '$1');
+  // Special LaTeX letters: `{\l}`, `\l`, `{\o}`, `\o`, `\ss`, `\ae`, `\oe`, `\aa`
+  s = s.replace(/\{\\([lLoO])\}/g, '$1');
+  s = s.replace(/\\([lLoO])(?![A-Za-z])/g, '$1');
+  s = s.replace(/\{\\ss\}|\\ss(?![A-Za-z])/g, 'ss');
+  s = s.replace(/\{\\([aAoO][eE])\}|\\([aAoO][eE])(?![A-Za-z])/g, (_m, a: string | undefined, b: string | undefined) => a ?? b ?? '');
+  s = s.replace(/\{\\[aA][aA]\}|\\[aA][aA](?![A-Za-z])/g, 'a');
+  // Remove remaining LaTeX grouping braces around letters
+  s = s.replace(/[{}]/g, '');
+
+  // Unicode German umlaut digraph expansion (before NFD strips diacritics)
+  if (expandGermanUmlauts) {
+    s = s
+      .replace(/ä/g, 'ae')
+      .replace(/Ä/g, 'Ae')
+      .replace(/ö/g, 'oe')
+      .replace(/Ö/g, 'Oe')
+      .replace(/ü/g, 'ue')
+      .replace(/Ü/g, 'Ue');
+  }
+
+  // Non-decomposing Latin characters + NFD combining mark stripping
+  return s
+    .replace(/[łŁ]/g, 'l')
+    .replace(/[øØ]/g, 'o')
+    .replace(/ß/g, 'ss')
+    .replace(/[æÆ]/g, 'ae')
+    .replace(/[œŒ]/g, 'oe')
+    .replace(/[đĐ]/g, 'd')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+function extractArxivIdsFromText(text: string): string[] {
+  const ids = new Set<string>();
+  ARXIV_ID_REF_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = ARXIV_ID_REF_RE.exec(text)) !== null) {
+    if (m[1]) ids.add(m[1].toLowerCase());
+  }
+  return Array.from(ids);
+}
+
 function extractLastNames(authors: readonly string[]): string[] {
   const out: string[] = [];
   for (const author of authors) {
-    const parts = author
-      .replace(/[^A-Za-z\s-]/g, ' ')
-      .trim()
-      .split(/\s+/)
-      .filter(Boolean);
-    const last = parts[parts.length - 1]?.toLowerCase();
-    if (last && last.length >= 3) {
-      out.push(last);
+    for (const expandUmlauts of [false, true]) {
+      const normalized = decodeLatexAndDiacritics(author, expandUmlauts);
+      const parts = normalized
+        .replace(/[^A-Za-z\s-]/g, ' ')
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean);
+      const last = parts[parts.length - 1]?.toLowerCase();
+      if (last && last.length >= 3) {
+        out.push(last);
+      }
     }
   }
   return Array.from(new Set(out));
@@ -232,17 +296,23 @@ export function computeRepoAttribution(
   readmeText: string,
   minScore = 0.25,
 ): AttributionResult {
-  const corpus = `${meta.owner} ${meta.repo} ${meta.description} ${readmeText.slice(0, 12_000)}`.toLowerCase();
+  const rawCorpus = `${meta.owner} ${meta.repo} ${meta.description} ${readmeText.slice(0, 12_000)}`;
+  const corpus = decodeLatexAndDiacritics(rawCorpus, false).toLowerCase();
   const baseId = record.arxivId.replace(/v\d+$/i, '').toLowerCase();
   const arxivIdMatch = corpus.includes(baseId);
 
-  const titleTokens = tokenizeSignificantWords(record.title);
+  const titleTokens = tokenizeSignificantWords(decodeLatexAndDiacritics(record.title, false));
   const matchedTitleTokens = titleTokens.filter((tok) => corpus.includes(tok));
   const titleOverlapCount = matchedTitleTokens.length;
   const titleOverlapRatio = titleTokens.length > 0 ? titleOverlapCount / titleTokens.length : 0;
 
   const lastNames = extractLastNames(record.authors);
   const authorLastNameMatch = lastNames.some((ln) => corpus.includes(ln));
+
+  const leadCorpus = `${meta.description} ${readmeText.slice(0, 4_000)}`;
+  const foreignArxivIds = extractArxivIdsFromText(leadCorpus).filter((id) => id !== baseId);
+  const foreignArxivIdPenalty =
+    !arxivIdMatch && !authorLastNameMatch && titleOverlapRatio < 0.75 && foreignArxivIds.length > 0;
 
   let staleBaselinePenalty = false;
   if (meta.pushedAt && record.v1SubmittedAt) {
@@ -265,6 +335,7 @@ export function computeRepoAttribution(
   }
   if (authorLastNameMatch) score += 0.25;
   if (staleBaselinePenalty) score -= 0.4;
+  if (foreignArxivIdPenalty) score -= 0.3;
 
   const clamped = Math.max(0, Math.min(1, Number(score.toFixed(3))));
   return {
@@ -276,6 +347,7 @@ export function computeRepoAttribution(
       titleOverlapRatio: Number(titleOverlapRatio.toFixed(3)),
       authorLastNameMatch,
       staleBaselinePenalty,
+      foreignArxivIdPenalty,
     },
   };
 }

@@ -300,6 +300,16 @@ const RULE_FIX_GUIDANCE: Record<string, RuleFixGuidance> = {
     why: 'Scoped or local notation is confined to a namespace or section and does not globally redefine syntax for external reviewers.',
     guidance: 'No action needed; prefer `local` or `scoped notation` over global notation.',
   },
+  audit_script_eval: {
+    title: 'Compile-time `#eval` / `run_cmd` in standalone audit/verification script (informational)',
+    why: 'Standalone unimported audit and verification scripts (e.g., `Audit.lean`, `Verification.lean`) commonly use `run_cmd` or `#eval` to inspect transitive axioms or coverage without affecting proof library modules.',
+    guidance: 'No action needed; keep audit scripts theorem-free and unimported by proof modules.',
+  },
+  cli_unsafe_main_in_non_library: {
+    title: 'Standalone CLI `unsafe def main` in non-library tooling (informational)',
+    why: 'Standalone Lean 4 CLI tools that load compiled `.olean` environments via `importModules` and `enableInitializersExecution` must mark `main` as `unsafe`; because the tool is unimported and outside proof libraries, it does not widen the proof TCB.',
+    guidance: 'No action needed; keep CLI tooling outside `lean_lib` source trees and unimported by proof modules.',
+  },
   missing_default_target: {
     title: 'No explicit default Lake target detected (informational)',
     why: 'If `lakefile.toml`/`lakefile.lean` omits `defaultTargets` or `@[default_target]`, running bare `lake build` may compile 0 modules even when the libraries themselves are valid.',

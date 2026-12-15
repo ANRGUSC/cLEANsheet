@@ -250,6 +250,8 @@ export interface CodeMatch {
   line: number;
   snippet: string;
   inNonLibraryPath?: boolean;
+  inAuditScript?: boolean;
+  standaloneCliUnsafeMain?: boolean;
 }
 
 export interface LeanFileScanCounts {

@@ -339,6 +339,7 @@ export async function seedHistoricalEntry(
         titleOverlapRatio: 1,
         authorLastNameMatch: true,
         staleBaselinePenalty: false,
+        foreignArxivIdPenalty: false,
       },
     },
   };
