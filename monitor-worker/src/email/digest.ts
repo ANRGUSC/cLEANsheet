@@ -347,7 +347,7 @@ export function explainNoDraftReason(
 }
 
 const DRAFT_INLINE_TOKEN_RE =
-  /(your permanent cryptographically attested cLEANsheet scorecard \(https?:\/\/[^\s)]+\)|permanent cryptographically attested scorecard \(https?:\/\/[^\s)]+\)|your permanent cLEANsheet scorecard \(https?:\/\/[^\s)]+\)|permanent cLEANsheet scorecard \(https?:\/\/[^\s)]+\)|your cLEANsheet scorecard \(https?:\/\/[^\s)]+\)|Good Examples to Follow showcase \((?:which we add all Verified Gold repos to:\s*)?https?:\/\/[^\s)]+\)|\(citation instructions:\s*https?:\/\/[^\s)]+\)|A question for you \(read the rest for context\):|\*\*[^*\n]+\*\*|`[^`\n]+`|https?:\/\/[^\s<>()]+|\bcLEANsheet\b)/g;
+  /(your permanent cryptographically attested cLEANsheet scorecard \(https?:\/\/[^\s)]+\)|permanent cryptographically attested scorecard \(https?:\/\/[^\s)]+\)|your permanent cLEANsheet scorecard \(https?:\/\/[^\s)]+\)|permanent cLEANsheet scorecard \(https?:\/\/[^\s)]+\)|your cLEANsheet scorecard \(https?:\/\/[^\s)]+\)|Good Examples to Follow showcase \((?:which we add all Verified Gold repos to:\s*)?https?:\/\/[^\s)]+\)|Proof Rosetta \(https?:\/\/[^\s)]+\)|\(live example:\s*https?:\/\/[^\s)]+\)|\(citation instructions:\s*https?:\/\/[^\s)]+\)|A question for you \(read the rest for context\):|\*\*[^*\n]+\*\*|`[^`\n]+`|https?:\/\/[^\s<>()]+|\bcLEANsheet\b)/g;
 
 function formatDraftInlineHtml(
   text: string,
@@ -383,6 +383,14 @@ function formatDraftInlineHtml(
       const hasNote = token.includes('which we add all Verified Gold repos to');
       const noteSuffix = hasNote ? ' (which we add all Verified Gold repos to)' : '';
       out += `<a href="${safeHref(showcaseHref)}" style="color:#1d4ed8;text-decoration:underline;">Good Examples to Follow</a> showcase${noteSuffix}`;
+    } else if (token.startsWith('Proof Rosetta (')) {
+      const urlMatch = token.match(/(https?:\/\/[^\s)]+)\)$/);
+      const repoHref = urlMatch?.[1] ?? TOOL_META.proofRosettaRepoUrl;
+      out += `<a href="${safeHref(repoHref)}" style="color:#1d4ed8;text-decoration:underline;">Proof Rosetta</a>`;
+    } else if (token.startsWith('(live example:')) {
+      const urlMatch = token.match(/(https?:\/\/[^\s)]+)\)$/);
+      const demoHref = urlMatch?.[1] ?? TOOL_META.proofRosettaDemoUrl;
+      out += `(<a href="${safeHref(demoHref)}" style="color:#1d4ed8;text-decoration:underline;">live example</a>)`;
     } else if (token.startsWith('(citation instructions:')) {
       const urlMatch = token.match(/(https?:\/\/[^\s)]+)\)$/);
       const citationHref = urlMatch?.[1] ?? TOOL_META.citeUrl;

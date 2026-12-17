@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { buildOutreachDraft, buildShortScorecardUrl, stripOutreachMarkdown } from '../../monitor-worker/src/email/drafts';
+import {
+  buildOutreachDraft,
+  buildShortScorecardUrl,
+  isProofRosettaRelevantRole,
+  stripOutreachMarkdown,
+} from '../../monitor-worker/src/email/drafts';
 import {
   escapeHtml,
   explainNoDraftReason,
@@ -99,13 +104,17 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     expect(goldDraft.body).toContain('**"Re-run on Latest Commit"**');
     expect(goldDraft.body).toContain('**Showcase:**');
     expect(goldDraft.body).toContain('Good Examples to Follow showcase (https://anrgusc.github.io/cLEANsheet/?view=examples)');
+    expect(goldDraft.body).toContain('**Companion Tool (Proof Rosetta):**');
+    expect(goldDraft.body).toContain('Proof Rosetta (https://github.com/ANRGUSC/proof-rosetta)');
+    expect(goldDraft.body).toContain('(live example: https://anrgusc.github.io/markov-block-hierarchy-proof-atlas/)');
     expect(goldDraft.body).toContain('**A quick question for you:**');
     expect(goldDraft.body).toContain('did you use any agentic tools');
     expect(goldDraft.body).not.toContain('read the rest for context');
-    // Greeting + Congrats + Run/Verdict + 2-bullet block + Question + Closing + Signature = 7 blocks
+    // Greeting + Congrats + Run/Verdict + bullet block + Question + Closing + Signature = 7 blocks
     const goldBlocks = goldDraft.body!.trim().split(/\n\s*\n/);
     expect(goldBlocks).toHaveLength(7);
     expect(goldBlocks[3]).toContain('https://anrgusc.github.io/cLEANsheet/');
+    expect(goldBlocks[3]).toContain('https://github.com/ANRGUSC/proof-rosetta');
     expect(goldBlocks[4]).toContain('**A quick question for you:**');
     expect(goldBlocks[5]).toContain('make any updates based on it');
     expect(goldBlocks[5]).toContain('Feel free to share cLEANsheet with colleagues');
@@ -118,6 +127,9 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     expect(plainGold).not.toContain('`');
     expect(plainGold).toContain('cLEANsheet Verified Gold (88 audited theorems, standard Lean axioms only)');
     expect(plainGold).toContain('Scorecard & Minor Suggestion:');
+    expect(plainGold).toContain('Companion Tool (Proof Rosetta):');
+    expect(plainGold).toContain('https://github.com/ANRGUSC/proof-rosetta');
+    expect(plainGold).toContain('https://anrgusc.github.io/markov-block-hierarchy-proof-atlas/');
 
     // Multi-warning Gold draft says "Scorecard & Minor Suggestions" and "a few minor suggested improvements"
     const multiWarnGoldDraft = buildOutreachDraft(
@@ -173,6 +185,8 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     expect(silverDraft.body).toContain('a few minor suggested improvements');
     expect(silverDraft.body).toContain('**Showcase:**');
     expect(silverDraft.body).toContain('Good Examples to Follow showcase (https://anrgusc.github.io/cLEANsheet/?view=examples)');
+    expect(silverDraft.body).toContain('**Companion Tool (Proof Rosetta):**');
+    expect(silverDraft.body).toContain('Proof Rosetta (https://github.com/ANRGUSC/proof-rosetta)');
     expect(silverDraft.body).toContain('**A quick question for you:**');
     expect(silverDraft.body).toContain('Re-run on Latest Commit');
     const silverBlocks = silverDraft.body!.trim().split(/\n\s*\n/);
@@ -205,13 +219,15 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     expect(tipDraft.kind).toBe('surgical_packaging_tip');
     expect(tipDraft.body).toContain('@[default_target]');
     expect(tipDraft.body).toContain('leading-edge Lean work you are doing in our domains');
+    expect(tipDraft.body).toContain('**Companion Tool (Proof Rosetta):**');
+    expect(tipDraft.body).toContain('Proof Rosetta (https://github.com/ANRGUSC/proof-rosetta)');
     expect(tipDraft.body).toContain('**A quick question for you:**');
     expect(tipDraft.body!.trim().split(/\n\s*\n/)).toHaveLength(7);
     expect(tipDraft.body!.trim().split(/\n\s*\n/)[3]).toContain('https://anrgusc.github.io/cLEANsheet/');
     expect(tipDraft.body!.trim().split(/\n\s*\n/)[4]).toContain('**A quick question for you:**');
     expect(tipDraft.body!.trim().split(/\n\s*\n/)[5]).toContain('https://anrgusc.github.io/cLEANsheet/?cite=1');
 
-    // T15: Static Bronze generates optional humble learning-oriented pilot draft
+    // T15: Static Bronze generates optional humble learning-oriented pilot draft (never pitches Proof Rosetta)
     const bronzeDraft = buildOutreachDraft(
       makeEntry({ id: hexId, static_tier: 'Bronze', dynamic_status: 'skipped_pregate' }),
     );
@@ -220,6 +236,8 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     expect(bronzeDraft.body).toContain('**cLEANsheet Static Bronze**');
     expect(bronzeDraft.body).toContain('**Scorecard:**');
     expect(bronzeDraft.body).toContain('**Feedback Check:**');
+    expect(bronzeDraft.body).not.toContain('Proof Rosetta');
+    expect(bronzeDraft.body).not.toContain('proof-rosetta');
     expect(bronzeDraft.body).toContain('**A quick question for you:**');
     expect(bronzeDraft.body).toContain(shortUrl);
     expect(bronzeDraft.body).toContain('did we miss part of your proof structure');
@@ -232,8 +250,49 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     expect(bronzeDraft.body!.trim().split(/\n\s*\n/)[5]).toContain('Feel free to share cLEANsheet with colleagues');
     expect(bronzeDraft.body!.trim().split(/\n\s*\n/)[5]).toContain('https://anrgusc.github.io/cLEANsheet/?cite=1');
 
+    // Proof Rosetta role gating: included for theorem papers (eng_algorithmic_proof, pure_math_or_tcs, unclassified),
+    // excluded for operational_system_fv and meta_formalization_system
+    expect(isProofRosettaRelevantRole('eng_algorithmic_proof')).toBe(true);
+    expect(isProofRosettaRelevantRole('pure_math_or_tcs')).toBe(true);
+    expect(isProofRosettaRelevantRole('unclassified')).toBe(true);
+    expect(isProofRosettaRelevantRole('operational_system_fv')).toBe(false);
+    expect(isProofRosettaRelevantRole('meta_formalization_system')).toBe(false);
+
+    const opsGoldDraft = buildOutreachDraft(
+      makeEntry({ dynamic_status: 'verified_gold', checked_theorems: 42, role_4way: 'operational_system_fv' }),
+    );
+    expect(opsGoldDraft.kind).toBe('celebrate_verified_gold');
+    expect(opsGoldDraft.body).not.toContain('Proof Rosetta');
+    expect(opsGoldDraft.body).not.toContain('proof-rosetta');
+
+    const metaSilverDraft = buildOutreachDraft(
+      makeEntry({
+        static_tier: 'Silver',
+        dynamic_status: 'build_passed_static_silver',
+        checked_theorems: 30,
+        role_4way: 'meta_formalization_system',
+      }),
+    );
+    expect(metaSilverDraft.kind).toBe('celebrate_build_passed_silver');
+    expect(metaSilverDraft.body).not.toContain('Proof Rosetta');
+
+    const pureMathGoldDraft = buildOutreachDraft(
+      makeEntry({ dynamic_status: 'verified_gold', checked_theorems: 15, role_4way: 'pure_math_or_tcs' }),
+    );
+    expect(pureMathGoldDraft.body).toContain('**Companion Tool (Proof Rosetta):**');
+
     // Never emit em-dashes in author outreach drafts
-    for (const d of [goldDraft, multiWarnGoldDraft, hexGoldDraft, silverDraft, tipDraft, bronzeDraft]) {
+    for (const d of [
+      goldDraft,
+      multiWarnGoldDraft,
+      hexGoldDraft,
+      silverDraft,
+      tipDraft,
+      bronzeDraft,
+      opsGoldDraft,
+      metaSilverDraft,
+      pureMathGoldDraft,
+    ]) {
       expect(d.subject).not.toContain('—');
       expect(d.body).not.toContain('—');
     }
@@ -382,6 +441,13 @@ describe('P1-M5: outreach drafts & daily operator digest email', () => {
     expect(richHtml).toContain('>your permanent cLEANsheet scorecard</a>');
     expect(richHtml).toContain('href="https://anrgusc.github.io/cLEANsheet/?view=examples"');
     expect(richHtml).toContain('>Good Examples to Follow</a>');
+    expect(richHtml).toContain('href="https://github.com/ANRGUSC/proof-rosetta"');
+    expect(richHtml).toContain('>Proof Rosetta</a>');
+    expect(richHtml).toContain('href="https://anrgusc.github.io/markov-block-hierarchy-proof-atlas/"');
+    expect(richHtml).toContain(
+      '(<a href="https://anrgusc.github.io/markov-block-hierarchy-proof-atlas/" style="color:#1d4ed8;text-decoration:underline;">live example</a>)',
+    );
+    expect(richHtml).toContain('<strong>Companion Tool (Proof Rosetta):</strong>');
     expect(richHtml).toContain('href="https://anrgusc.github.io/cLEANsheet/?cite=1"');
     expect(richHtml).toContain('>citation instructions</a>');
     expect(richHtml).toContain('<ul ');

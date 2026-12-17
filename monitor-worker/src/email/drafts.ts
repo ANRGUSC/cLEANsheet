@@ -1,9 +1,11 @@
 import type { DynamicAttestationV2, ScorecardReportV1 } from '../../../src/core';
+import { TOOL_META } from '../../../src/core/metadata';
 import {
   DEFAULT_SHORT_LINK_BASE_URL,
   type DraftOutreachKind,
   type FeedEntryRow,
   type MonitorD1Database,
+  type Role4Way,
 } from '../types';
 
 export const SHORT_ID_LENGTH = 10;
@@ -60,9 +62,29 @@ function buildAuthorGreeting(authorsJson: string): string {
   }
 }
 
-const CLEANSHEET_WEB_URL = 'https://anrgusc.github.io/cLEANsheet/';
-const GOOD_EXAMPLES_URL = 'https://anrgusc.github.io/cLEANsheet/?view=examples';
-const CITATION_URL = 'https://anrgusc.github.io/cLEANsheet/?cite=1';
+const CLEANSHEET_WEB_URL = TOOL_META.pagesUrl;
+const GOOD_EXAMPLES_URL = `${TOOL_META.pagesUrl}?view=examples`;
+const CITATION_URL = TOOL_META.citeUrl;
+const PROOF_ROSETTA_REPO_URL = TOOL_META.proofRosettaRepoUrl;
+const PROOF_ROSETTA_DEMO_URL = TOOL_META.proofRosettaDemoUrl;
+
+const PROOF_ROSETTA_EXCLUDED_ROLES: ReadonlySet<Role4Way> = new Set([
+  'operational_system_fv',
+  'meta_formalization_system',
+]);
+
+/**
+ * Proof Rosetta targets mathematical and algorithmic theorem papers (not operational
+ * software/hardware/protocol verification or meta-formalization tooling/benchmarks).
+ */
+export function isProofRosettaRelevantRole(role?: Role4Way | null): boolean {
+  if (!role) return true;
+  return !PROOF_ROSETTA_EXCLUDED_ROLES.has(role);
+}
+
+const PROOF_ROSETTA_BULLET_GOLD = `- **Companion Tool (Proof Rosetta):** Since cLEANsheet checks compilation and hygiene rather than whether Lean statements match manuscript prose, we also maintain Proof Rosetta (${PROOF_ROSETTA_REPO_URL}) - an open-source agent skill that pairs paper-to-Lean correspondence checks with an interactive 4-view proof reader (Plain English, Paper, structured proof, and Lean) and manuscript scope snippets (live example: ${PROOF_ROSETTA_DEMO_URL}).`;
+
+const PROOF_ROSETTA_BULLET_GENERAL = `- **Companion Tool (Proof Rosetta):** For revisions or future papers, we also maintain Proof Rosetta (${PROOF_ROSETTA_REPO_URL}) - an open-source agent skill for statement-locked Lean 4 authoring, paper-to-Lean correspondence review, and interactive 4-view proof websites (live example: ${PROOF_ROSETTA_DEMO_URL}).`;
 
 const AUTHOR_QUESTION_GOLD =
   '**A quick question for you:** To help our team understand the landscape better, how did you go about this formalization? Specifically, did you use any agentic tools, and how did you determine best practices (clearly you did your homework to hit Gold)?';
@@ -148,8 +170,9 @@ function buildMinorImprovementsClause(count: number): string {
 /**
  * Generates concise, scannable, positive-first outreach drafts across all 4 tiers
  * (Verified Gold, Clean-Room Silver, Surgical Packaging Tip, and optional Bronze Pilot).
- * Leads with congratulations and verification verdict, followed by 2 scannable bullets
- * (Scorecard + Showcase/Feedback), the team's workflow question, and a brief closing.
+ * Leads with congratulations and verification verdict, followed by 2-3 scannable bullets
+ * (Scorecard + Showcase/Feedback, plus Proof Rosetta companion tool on eligible theorem-paper
+ * tiers), the team's workflow question, and a brief closing.
  * Never claims Verified Gold on non-Gold static repos or 0-theorem runs.
  */
 export function buildOutreachDraft(
@@ -171,6 +194,7 @@ export function buildOutreachDraft(
   const minorCount = countMinorImprovements(entry, staticReport);
   const scorecardLabel = buildScorecardBulletLabel(minorCount);
   const minorClause = buildMinorImprovementsClause(minorCount);
+  const includeProofRosetta = isProofRosettaRelevantRole(entry.role_4way);
   const congratsOpening = `Congratulations on your new preprint, "${entry.title}" (arXiv:${entry.arxiv_id}) - we really appreciate the leading-edge Lean work you are doing in our domains.`;
 
   if (
@@ -189,6 +213,7 @@ export function buildOutreachDraft(
       ``,
       `- **${scorecardLabel}:** Here is your permanent cryptographically attested scorecard (${scorecardUrl}), which includes full findings${minorClause}, fix templates, and a 1-click AI fix prompt (useful for your README or artifact evaluation). If you push updates later, you can click **"Re-run on Latest Commit"** on that page anytime.`,
       `- **Showcase:** As a Verified Gold repo, your project is now featured on our chronological Good Examples to Follow showcase (${GOOD_EXAMPLES_URL}).`,
+      ...(includeProofRosetta ? [PROOF_ROSETTA_BULLET_GOLD] : []),
       ``,
       AUTHOR_QUESTION_GOLD,
       ``,
@@ -221,6 +246,7 @@ export function buildOutreachDraft(
       ``,
       `- **${scorecardLabel}:** Here is your permanent cLEANsheet scorecard (${scorecardUrl}), which includes full findings${minorClause}, fix templates, and a 1-click AI fix prompt. If you push updates later, you can click **"Re-run on Latest Commit"** on that page anytime.`,
       `- **Showcase:** You can also browse our chronological Good Examples to Follow showcase (${GOOD_EXAMPLES_URL}); once your repo reaches Verified Gold, it can appear there too.`,
+      ...(includeProofRosetta ? [PROOF_ROSETTA_BULLET_GENERAL] : []),
       ``,
       AUTHOR_QUESTION_GENERAL,
       ``,
@@ -251,6 +277,7 @@ export function buildOutreachDraft(
       ``,
       `- **${scorecardLabel}:** Here is your permanent cLEANsheet scorecard (${scorecardUrl}), which includes full findings${minorClause}, fix templates, and a 1-click AI fix prompt. Once you push an update, click **"Re-run on Latest Commit"** on that page to re-audit your latest version.`,
       `- **Showcase:** You can also browse our chronological Good Examples to Follow showcase (${GOOD_EXAMPLES_URL}); once your repo reaches Verified Gold, it can appear there too.`,
+      ...(includeProofRosetta ? [PROOF_ROSETTA_BULLET_GENERAL] : []),
       ``,
       AUTHOR_QUESTION_GENERAL,
       ``,
