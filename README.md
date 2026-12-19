@@ -77,3 +77,7 @@ If you use `cLEANsheet` in your research, artifact evaluation, or paper workflow
 ## License
 
 BSD 3-Clause (`Copyright (c) 2026, ANRG USC`). See [LICENSE](LICENSE).
+
+## Contributing
+
+We welcome contributions, including AI-assisted work. See [CONTRIBUTING.md](CONTRIBUTING.md) for project-specific starting points and review guidelines.
