@@ -89,14 +89,8 @@ interface ExtractedTargetCandidate extends ParsedGithubTarget {
 /**
  * Extracts and normalizes GitHub targets from paper text/metadata.
  *
- * When a paper cites multiple URLs for the same `owner/repo` (for example,
- * a root repo link alongside `/blob/<sha>/...` file links, or multiple
- * historical commit-pinned `/blob/<sha1>/...` and `/blob/<sha2>/...` citations):
- * - Prefer unpinned or branch-ref URLs over commit-SHA-pinned citations.
- * - Drop `/blob/...` file deep-links when an unpinned/tree URL for the same repo exists.
- * - Collapse multiple distinct commit-SHA-pinned citations for the same `owner/repo`
- *   to a single unpinned root target (default branch HEAD) so we do not audit multiple
- *   stale historical commits of the same repository from one paper.
+ * Track distinct cited revisions independently of any default-branch link.
+ * File citations refer to the package at that revision, not a new tracking ref.
  */
 export function extractGithubTargetsFromText(text: string): ParsedGithubTarget[] {
   const byRepo = new Map<string, ExtractedTargetCandidate[]>();
@@ -145,76 +139,14 @@ export function extractGithubTargetsFromText(text: string): ParsedGithubTarget[]
   const out: ParsedGithubTarget[] = [];
   for (const repoKey of repoOrder) {
     const items = byRepo.get(repoKey)!;
-    const nonBlob = items.filter((it) => it.kind !== 'blob');
-    const unpinnedRoot = nonBlob.find((it) => !it.requestedRef && !it.subdir);
-    const branchTreeTargets = nonBlob.filter((it) => !isCommitShaRef(it.requestedRef));
-
-    // Distinct commit SHAs cited across all URLs for this repo
-    const distinctCommitShas = new Set(
-      items
-        .map((it) => (isCommitShaRef(it.requestedRef) ? it.requestedRef!.toLowerCase() : null))
-        .filter((s): s is string => Boolean(s)),
-    );
-
-    let chosen: ExtractedTargetCandidate[];
-    if (branchTreeTargets.length > 0) {
-      // Keep unique non-blob, non-commit-SHA targets (preserving distinct monorepo /tree/<branch>/<subdir> paths),
-      // or collapse to the unpinned root if present alongside root-only refs.
-      const seenSubdir = new Map<string, ExtractedTargetCandidate>();
-      for (const it of branchTreeTargets) {
-        const subKey = it.subdir.toLowerCase();
-        const prev = seenSubdir.get(subKey);
-        if (!prev || (!it.requestedRef && prev.requestedRef)) {
-          seenSubdir.set(subKey, it);
-        }
-      }
-      chosen = Array.from(seenSubdir.values());
-      // If an unpinned root URL is present and no explicit `/tree/<branch>/<subdir>` monorepo paths exist,
-      // keep just the root target.
-      if (unpinnedRoot && chosen.every((c) => !c.subdir)) {
-        chosen = [unpinnedRoot];
-      }
-    } else if (distinctCommitShas.size > 1) {
-      // Multiple historical commit SHAs cited for the same repo (e.g., /blob/<sha1>/... & /blob/<sha2>/...):
-      // audit the repository once at default branch HEAD rather than auditing stale historical commits.
-      const first = items[0]!;
-      chosen = [
-        {
-          owner: first.owner,
-          repo: first.repo,
-          requestedRef: undefined,
-          subdir: '',
-          rawUrl: `https://github.com/${first.owner}/${first.repo}`,
-        },
-      ];
-    } else {
-      // Single commit SHA (or blob-only link on a branch): deduplicate by subdir, preferring /tree/ over /blob/
-      const seenSubdir = new Map<string, ExtractedTargetCandidate>();
-      for (const it of items) {
-        const subKey = it.subdir.toLowerCase();
-        const prev = seenSubdir.get(subKey);
-        if (!prev || (prev.kind === 'blob' && it.kind !== 'blob')) {
-          seenSubdir.set(subKey, it);
-        }
-      }
-      const deduped = Array.from(seenSubdir.values());
-      // If all links are `/blob/...` file deep-links into different folders of the same repo, collapse to one repo target
-      if (deduped.length > 1 && deduped.every((c) => c.kind === 'blob')) {
-        const first = deduped[0]!;
-        chosen = [
-          {
-            owner: first.owner,
-            repo: first.repo,
-            requestedRef: isCommitShaRef(first.requestedRef) ? undefined : first.requestedRef,
-            subdir: '',
-            rawUrl: `https://github.com/${first.owner}/${first.repo}`,
-          },
-        ];
-      } else {
-        chosen = deduped;
-      }
+    const distinct = new Map<string, ExtractedTargetCandidate>();
+    for (const item of items) {
+      const ref = isCommitShaRef(item.requestedRef) ? item.requestedRef!.toLowerCase() : item.requestedRef;
+      const subdir = item.kind === 'blob' ? '' : item.subdir;
+      const key = JSON.stringify([ref, subdir]);
+      if (!distinct.has(key) || item.kind !== 'blob') distinct.set(key, { ...item, subdir });
     }
-
+    const chosen = distinct.values();
     for (const c of chosen) {
       out.push({
         owner: c.owner,

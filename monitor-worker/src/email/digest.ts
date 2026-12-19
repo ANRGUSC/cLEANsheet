@@ -673,7 +673,9 @@ export function renderOperatorDigestEmail(options: {
         if (triage?.draft_outreach_kind && triage.draft_email_body) {
           const isPilotBronze = triage.draft_outreach_kind === 'pilot_bronze_feedback';
           const draftHeader =
-            autoStatus === 'sent'
+            autoStatus === 'record_error' || autoStatus === 'unconfirmed' || autoStatus === 'skipped_already_contacted'
+              ? 'Delivery requires reconciliation. Do not resend.'
+              : autoStatus === 'sent'
               ? `Auto-Sent Author Email Copy (${triage.draft_outreach_kind} - already sent)`
               : isPilotBronze
                 ? 'Optional Pilot Draft (Bronze - review before sending)'
@@ -749,8 +751,10 @@ export function renderOperatorDigestEmail(options: {
           const autoSourceLabel = triage?.auto_outreach_email_source
             ? (EMAIL_SOURCE_LABELS[triage.auto_outreach_email_source] ?? triage.auto_outreach_email_source)
             : 'unknown source';
-          const autoOutreachBannerHtml =
-            autoStatus === 'sent'
+          const hold = autoStatus === 'record_error' || autoStatus === 'unconfirmed' || autoStatus === 'skipped_already_contacted';
+          const autoOutreachBannerHtml = hold
+            ? `<p><strong>Do not resend.</strong> ${escapeHtml(triage?.auto_outreach_error ?? 'Reconcile delivery with the provider.')}</p>`
+            : autoStatus === 'sent'
               ? `<div style="margin-top:10px;padding:10px 12px;background:#ecfdf5;border:1px solid #6ee7b7;border-radius:6px;font-size:12px;color:#065f46;">
                   <strong>Auto-Sent Verified Gold Email</strong> - sent to <code>${escapeHtml(autoRecipients.join(', ') || 'author')}</code>
                   (source: ${escapeHtml(autoSourceLabel)}; operators BCC'd; ${escapeHtml(triage?.auto_outreach_sent_at ?? '')}). No manual action needed.
@@ -760,8 +764,9 @@ export function renderOperatorDigestEmail(options: {
                     <strong>Manual Send Needed (${escapeHtml(autoStatus)}):</strong> ${escapeHtml(triage?.auto_outreach_error ?? 'Could not auto-send; please look up author email and send draft below.')}
                   </div>`
                 : '';
-          const draftHeaderHtml =
-            autoStatus === 'sent'
+          const draftHeaderHtml = hold
+            ? 'For reconciliation only'
+            : autoStatus === 'sent'
               ? `<span style="display:inline-block;background:#d1fae5;color:#065f46;border:1px solid #6ee7b7;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:700;margin-right:6px;">Already Auto-Sent</span><span style="font-weight:400;color:#64748b;">copy of message delivered to author</span>`
               : isPilotBronze
                 ? `<span style="display:inline-block;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:700;margin-right:6px;">Optional Pilot Draft (Bronze - review before sending)</span><span style="font-weight:400;color:#64748b;">select &amp; copy box below directly into Gmail / Apple Mail</span>`

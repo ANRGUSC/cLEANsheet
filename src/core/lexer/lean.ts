@@ -222,6 +222,11 @@ export function extractLineSnippet(
  * ANRGUSC/lean-engineering-study/src/patterns.py (`LEAN_CODE_PATTERNS`)
  * with premortem refinements (sorryAx, attributed axioms, benign vs high-risk metaprog).
  */
+export function declarationPattern(kinds: string, flags = 'gmu'): RegExp {
+  const prefix = String.raw`^[ \t]*(?:@\[[^\]\n]*\][ \t]*)*(?:(?:public|private|protected|noncomputable|partial|unsafe|meta|scoped|local)[ \t]+)*`;
+  return new RegExp(prefix + `(?:${kinds})` + String.raw`[ \t]+([\p{L}_][\p{L}\p{N}_.']*)`, flags);
+}
+
 export const LEAN_CODE_PATTERNS = {
   sorry: () => /(?<![A-Za-z0-9_])sorry(?![A-Za-z0-9_])/g,
   sorry_ax: () => /(?<![A-Za-z0-9_`])sorryAx(?![A-Za-z0-9_])/g,
@@ -242,10 +247,8 @@ export const LEAN_CODE_PATTERNS = {
   high_risk_metaprog: () =>
     /^[ \t]*(?:(?:public|private|protected|local|scoped)[ \t]+)*(?:(?:macro|elab|syntax)\b(?!(?:(?!=>|:=)[^\n(]|\([^)\n]*\))*:[ \t]*tactic[ \t]*(?:=>|:=|$(?!\r?\n[ \t]*(?:\)|:[ \t]*(?!tactic\b)))))|macro_rules\b)|^[ \t]*(?:(?:public|private|protected)[ \t]+)*(?:notation\b|(?:infix[lr]?|prefix|postfix)(?::[A-Za-z0-9_]+|[ \t]+(?:\([^)]*\)[ \t]+)*=>))/gm,
   blueprint_attr: () => /@\[[^\]]*blueprint\b/g,
-  theorem_decl: () =>
-    /^[ \t]*(?:(?:public|private|protected|meta)[ \t]+)*(?:theorem|lemma)[ \t]+/gm,
-  def_decl: () =>
-    /^[ \t]*(?:(?:public|private|protected|noncomputable|meta)[ \t]+)*(?:def|structure|inductive|class|abbrev)[ \t]+/gm,
+  theorem_decl: () => declarationPattern('theorem|lemma'),
+  def_decl: () => declarationPattern('def|structure|inductive|class|abbrev'),
   mathlib_import: () => /^[ \t]*(?:(?:public|private|meta)[ \t]+)*import[ \t]+Mathlib\b/gm,
   non_vacuity_example: () =>
     /^[ \t]*example\b(?:(?!:=|\n[ \t]*(?:theorem|lemma|def|structure|inductive|class|abbrev|example|axiom|end|namespace)\b)[\s\S]){0,600}?(?:∃|\bExists\b)/gm,

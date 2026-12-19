@@ -18,6 +18,6 @@ A minimal public GitHub Actions wrapper that lets conference/journal reviewers a
 - **From the cLEANsheet Web UI:** Open the **Dynamic Clean-Room Verification (v2)** panel on any scorecard, choose **Reviewer Fork Runner**, enter `<your-username>/cleansheet-runner`, and dispatch directly (or copy the pre-filled inputs).
 - **From GitHub UI:** Go to **Actions → cLEANsheet Reviewer Fork Verify → Run workflow** and enter `target_repo` (`owner/repo`), `commit_sha` (40-char SHA), and optional `subdir`.
 
-After completion (~2–10 minutes), download `cleansheet-dynamic.v2.json` from the workflow artifact (or check attestations directly from the cLEANsheet UI) to inspect the verified result.
+Download `cleansheet-dynamic.v2.json` from the workflow artifact. Verify it with the [GitHub CLI procedure](../../docs/verification.md#verifying-a-fork-report). Uploading a file or loading Check Run metadata leaves the browser report self-reported.
 
 Licensed under BSD-3-Clause (see root [LICENSE](../../LICENSE)).

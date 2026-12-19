@@ -1,4 +1,8 @@
+import { poolRequest, type PoolBinding } from './dispatch-pool';
 import {
+  acceptedReplay,
+  matchesAuditTarget,
+  isCryptographicallyVerifiedAttestation,
   analyzeSnapshot,
   buildDynamicCacheKey,
   classifyExcludedPath,
@@ -45,7 +49,8 @@ export interface VerifyEnv extends GitHubAppEnv, GitHubOAuthEnv {
   MAX_GLOBAL_DAILY_BUILDS?: string;
   /** Minimum GitHub account age in days for OAuth dispatch (default: 30). */
   MIN_GITHUB_ACCOUNT_AGE_DAYS?: string;
-  /** Cloudflare KV namespace storing permanent SHA results & daily quota counters. */
+  DISPATCH_POOL?: PoolBinding;
+  /** Cloudflare KV namespace for results and progress. */
   VERIFY_CACHE?: WorkerKvStore;
 }
 
@@ -68,7 +73,6 @@ const MAX_PREGATE_FILES = 350;
 const MAX_PREGATE_BYTES = 12 * 1024 * 1024;
 const PENDING_TTL_SECONDS = 20 * 60;
 const FAILED_PENDING_TTL_SECONDS = 15 * 60;
-const QUOTA_TTL_SECONDS = 48 * 3600;
 
 export type DynamicJobPhase = 'queued' | 'cache_prep' | 'offline_build' | 'attesting' | 'failed';
 const VALID_JOB_PHASES = new Set<DynamicJobPhase>([
@@ -339,8 +343,12 @@ async function runWorkerStaticPreGate(
   }
 
   const treeBody = (await treeRes.json()) as {
+    truncated?: boolean;
     tree?: Array<{ path: string; type: string; size?: number }>;
   };
+  if (treeBody.truncated || !Array.isArray(treeBody.tree)) {
+    return { ok: false, status: 422, code: 'INCOMPLETE_TREE', error: 'Incomplete Git tree. Use a local checkout.' };
+  }
   const blobs = (treeBody.tree ?? []).filter((e) => e.type === 'blob');
   const allPaths = blobs.map((e) => e.path);
   const subdirPrefix = subdir ? `${subdir}/` : '';
@@ -416,7 +424,7 @@ async function runWorkerStaticPreGate(
   return { ok: true, preGate };
 }
 
-const LEGACY_PASSING_VERIFIER_VERSIONS: readonly string[] = ['2.0.0', '2.1.0'];
+const LEGACY_PASSING_VERIFIER_VERSIONS: readonly string[] = ['2.2.0', '2.1.0', '2.0.0'];
 
 async function lookupCachedResult(
   kv: WorkerKvStore,
@@ -460,6 +468,7 @@ export async function handleVerifyStatusEndpoint(
   deps: VerifyDeps,
   corsOrigin: string | null,
   comparator = false,
+  strictReplay = false,
 ): Promise<Response> {
   if (!SAFE_SEGMENT_RE.test(owner) || !SAFE_SEGMENT_RE.test(repo) || !SHA40_RE.test(commitSha)) {
     return deps.makeJsonResponse({ error: 'Invalid verification target parameters.' }, 400, corsOrigin);
@@ -496,6 +505,11 @@ export async function handleVerifyStatusEndpoint(
   const currentRaw = await kv.get(`result:${cacheKey}`);
   if (currentRaw) {
     const record = JSON.parse(currentRaw) as CachedResultRecord;
+    if (!matchesAuditTarget(record.attestation, { owner, repo, commitSha, subdir }) ||
+        (strictReplay && !acceptedReplay(record.attestation.verificationEvidence))) {
+      return deps.makeJsonResponse({ status: 'failed', cached: false,
+        error: 'The cached report does not cover the requested target and replay policy.' }, 200, corsOrigin);
+    }
     return deps.makeJsonResponse(
       {
         status: 'cached',
@@ -534,7 +548,7 @@ export async function handleVerifyStatusEndpoint(
   }
 
   const cachedHit = await lookupCachedResult(kv, owner, repo, commitSha, subdir, comparator);
-  if (cachedHit) {
+  if (cachedHit && !strictReplay && matchesAuditTarget(cachedHit.record.attestation, { owner, repo, commitSha, subdir })) {
     return deps.makeJsonResponse(
       {
         status: 'cached',
@@ -613,7 +627,12 @@ export async function handleVerifyDispatchEndpoint(
   // 1. Permanent SHA dedup cache — return immediately without consuming quota or auth
   if (kv) {
     const cachedHit = await lookupCachedResult(kv, owner, repo, commitSha, subdir, Boolean(body.runComparator));
-    if (cachedHit && (!body.requireExportReplay || cachedHit.record.attestation.verificationEvidence)) {
+    if (cachedHit?.cacheKey === cacheKey && body.requireExportReplay &&
+        !acceptedReplay(cachedHit.record.attestation.verificationEvidence)) {
+      return deps.makeJsonResponse({ code: 'REPLAY_INCOMPLETE', error: 'Full export replay was not accepted for this selection.' }, 422, corsOrigin);
+    }
+    if (cachedHit && matchesAuditTarget(cachedHit.record.attestation, { owner, repo, commitSha, subdir }) &&
+        (!body.requireExportReplay || cachedHit.cacheKey === cacheKey)) {
       return deps.makeJsonResponse(
         {
           status: 'cached',
@@ -673,38 +692,6 @@ export async function handleVerifyDispatchEndpoint(
   const maxUserDaily = parsePositiveInt(env.MAX_USER_DAILY_BUILDS, 10);
   const maxGlobalDaily = parsePositiveInt(env.MAX_GLOBAL_DAILY_BUILDS, 100);
   const day = utcDayKey(now);
-  const userQuotaKey = `quota:user:${day}:${auth.actorKey}`;
-  const globalQuotaKey = `quota:global:${day}`;
-
-  const userUsed = kv ? Number.parseInt((await kv.get(userQuotaKey)) ?? '0', 10) || 0 : 0;
-  const globalUsed = kv ? Number.parseInt((await kv.get(globalQuotaKey)) ?? '0', 10) || 0 : 0;
-
-  if (globalUsed >= maxGlobalDaily) {
-    return deps.makeJsonResponse(
-      {
-        error: `Shared public runner pool reached its global daily cap (${maxGlobalDaily} builds/UTC day; resets at 00:00 UTC). Use Your Own GitHub Fork below to run on your own free public Actions minutes.`,
-        code: 'GLOBAL_QUOTA_EXCEEDED',
-        fallback: 'reviewer-fork',
-        quota: { userUsed, userLimit: maxUserDaily, globalUsed, globalLimit: maxGlobalDaily },
-      },
-      429,
-      corsOrigin,
-    );
-  }
-
-  if (userUsed >= maxUserDaily) {
-    return deps.makeJsonResponse(
-      {
-        error: `You have reached your daily shared-pool limit (${userUsed}/${maxUserDaily} builds used on UTC day ${day}; resets at 00:00 UTC). Use Your Own GitHub Fork below or Local Docker CLI.`,
-        code: 'USER_QUOTA_EXCEEDED',
-        fallback: 'reviewer-fork',
-        quota: { userUsed, userLimit: maxUserDaily, globalUsed, globalLimit: maxGlobalDaily },
-      },
-      429,
-      corsOrigin,
-    );
-  }
-
   // 4. v1 Static Pre-Gate (official lean-toolchain, valid lakefile, zero live sorry/admit/native_decide, <= 15k LoC)
   const gate = await runWorkerStaticPreGate(owner, repo, commitSha, subdir, env, deps.fetchImpl, now);
   if (!gate.ok) {
@@ -756,6 +743,27 @@ export async function handleVerifyDispatchEndpoint(
   const dispatchUrl = `https://api.github.com/repos/${dispatchRepo}/actions/workflows/verify.yml/dispatches`;
   const fetchFn = deps.fetchImpl;
 
+  const pool = env.DISPATCH_POOL;
+  if (!pool) return deps.makeJsonResponse({ error: 'Dispatch reservations unavailable.' }, 503, corsOrigin);
+  const id = crypto.randomUUID();
+  const reservation = await poolRequest(pool, {
+    action: 'reserve', id, target: cacheKey, actor: auth.actorKey, day, now: now.getTime(),
+    ttl: PENDING_TTL_SECONDS * 1000, userLimit: maxUserDaily, globalLimit: maxGlobalDaily,
+  });
+  const { userUsed, globalUsed } = reservation;
+  if (reservation.status === 'pending') {
+    return deps.makeJsonResponse({ status: 'queued', cached: false, cacheKey, phase: 'queued' }, 202, corsOrigin);
+  }
+  if (reservation.status !== 'ok') {
+    const global = reservation.status === 'global';
+    return deps.makeJsonResponse({
+      error: `Daily ${global ? 'shared pool' : 'user'} limit reached. Quotas reset at 00:00 UTC.`,
+      code: global ? 'GLOBAL_QUOTA_EXCEEDED' : 'USER_QUOTA_EXCEEDED',
+      fallback: 'reviewer-fork',
+      quota: { userUsed, userLimit: maxUserDaily, globalUsed, globalLimit: maxGlobalDaily },
+    }, 429, corsOrigin);
+  }
+
   const dispatchRes = await fetchFn(dispatchUrl, {
     method: 'POST',
     headers: {
@@ -777,6 +785,10 @@ export async function handleVerifyDispatchEndpoint(
   });
 
   if (!dispatchRes.ok) {
+    // A timeout or 5xx may follow a successful handoff. Keep the lease.
+    if (dispatchRes.status < 500 && dispatchRes.status !== 408) {
+      await poolRequest(pool, { action: 'release', id });
+    }
     const errText = await dispatchRes.text().catch(() => '');
     return deps.makeJsonResponse(
       {
@@ -794,8 +806,6 @@ export async function handleVerifyDispatchEndpoint(
 
   if (kv) {
     await Promise.all([
-      kv.put(userQuotaKey, String(userUsed + 1), { expirationTtl: QUOTA_TTL_SECONDS }),
-      kv.put(globalQuotaKey, String(globalUsed + 1), { expirationTtl: QUOTA_TTL_SECONDS }),
       kv.put(
         `pending:${cacheKey}`,
         JSON.stringify({
@@ -846,7 +856,7 @@ export async function handleVerifyRecordEndpoint(
     return deps.makeJsonResponse({ error: 'Unauthorized callback.' }, 401, corsOrigin);
   }
 
-  let body: { report?: unknown; checkRunUrl?: string; runComparator?: boolean };
+  let body: { report?: unknown; reportJson?: string; verifiedSha256?: string; checkRunUrl?: string; runComparator?: boolean };
   try {
     body = (await request.json()) as typeof body;
   } catch {
@@ -855,7 +865,21 @@ export async function handleVerifyRecordEndpoint(
 
   let att: DynamicAttestationV2;
   try {
+    if (body.reportJson !== undefined) {
+      if (typeof body.reportJson !== 'string') throw new Error('Invalid report encoding');
+      const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body.reportJson));
+      const digest = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
+      if (digest !== body.verifiedSha256) throw new Error('Verified report digest mismatch');
+      body.report = JSON.parse(body.reportJson);
+    }
     att = parseDynamicReportV2(body.report, 'worker-verified-cache');
+    // Only the authenticated workflow may supply a digest of independently
+    // verified bytes. Ignore claims about signatures inside the file.
+    att.reportSha256 = body.reportJson ? body.verifiedSha256 : undefined;
+    if (att.verifierVersion === TOOL_META.verifierVersion && (!att.reportSha256 ||
+        !SHA40_RE.test(att.toolingCommit ?? '') || att.rubricVersion !== TOOL_META.rubricVersion)) {
+      throw new Error('Current verification requires a signed report and matching tooling policy.');
+    }
   } catch (err) {
     return deps.makeJsonResponse(
       { error: err instanceof Error ? err.message : 'Invalid dynamic report.' },
@@ -864,6 +888,7 @@ export async function handleVerifyRecordEndpoint(
     );
   }
 
+  att.trustLevel = isCryptographicallyVerifiedAttestation(att, att.commitSha) ? 'verified-gold-eligible' : 'self-reported';
   if (att.runnerEnvironment !== 'github-hosted' || !isTrustedWorkflowRef(att.verifiedWorkflowRef)) {
     return deps.makeJsonResponse(
       { error: 'Refusing to cache unattested or non-github-hosted verification result.' },
@@ -934,6 +959,9 @@ export async function handleVerifyRecordEndpoint(
     }
   }
 
+  if (env.DISPATCH_POOL && att.buildStatus === 'fail_runner') {
+    await poolRequest(env.DISPATCH_POOL, { action: 'complete', target: cacheKey });
+  }
   return deps.makeJsonResponse({ status: 'recorded', cacheKey, attestation: att }, 200, corsOrigin);
 }
 
@@ -1040,6 +1068,9 @@ export async function handleVerifyProgressEndpoint(
     });
   }
 
+  if (phase === 'failed' && env.DISPATCH_POOL) {
+    await poolRequest(env.DISPATCH_POOL, { action: 'complete', target: cacheKey });
+  }
   return deps.makeJsonResponse(
     { status: 'updated', cacheKey, phase, phaseUpdatedAt: updatedAt },
     200,

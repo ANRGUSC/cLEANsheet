@@ -7,6 +7,7 @@ export interface MockRepoSpec {
   owner: string;
   repo: string;
   defaultBranch?: string;
+  private?: boolean;
   licenseSpdx?: string | null;
   /** Map of ref name (e.g. "main") -> 40-char commit SHA */
   refs: Record<string, string>;
@@ -147,7 +148,7 @@ export async function installMockNetwork(
           headers: jsonHeaders(),
           body: JSON.stringify({
             default_branch: spec.defaultBranch ?? 'main',
-            private: false,
+            private: Boolean(spec.private),
             license: spec.licenseSpdx ? { spdx_id: spec.licenseSpdx } : null,
           }),
         });

@@ -42,7 +42,7 @@ const GOLD_FILES: Record<string, string> = {
     'example : ∃ n : Nat, TargetClaim n := ⟨0, rfl⟩',
     '#print axioms main_theorem',
   ].join('\n'),
-  '.github/workflows/ci.yml': 'steps:\n  - run: lake build && comparator\n',
+  '.github/workflows/ci.yml': 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: lake build && comparator\n',
   'LICENSE': 'BSD 3-Clause License\n',
   'README.md': [
     '# Gold Paper Artifact',
@@ -172,10 +172,10 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
     await page.keyboard.press('Escape');
     await expect(page.locator('#cleansheet-help-modal')).toHaveCount(0);
 
-    // 2B: Older pinned SHA surfaces stale-HEAD callout & "Re-run on Latest Version" upgrades to newest SHA
+    // 2B: Older pinned SHA surfaces stale-HEAD callout & "Switch to main" upgrades to newest SHA
     await page.goto(`./?repo=example-lab/gold-paper&ref=${GOLD_SHA_OLD}`);
-    await expect(page.getByText(`Newer commits exist on main`)).toBeVisible();
-    await page.getByRole('button', { name: 'Re-run on Latest Version' }).click();
+    await expect(page.getByText(`This commit differs from the tip of main`)).toBeVisible();
+    await page.getByRole('button', { name: 'Switch to main' }).click();
 
     await expect(page.locator('.target-link')).toHaveText(
       `example-lab/gold-paper@${GOLD_SHA_NEW.slice(0, 7)}`,
@@ -207,7 +207,7 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
       commits: {
         [MONO_SHA]: {
           'LICENSE': 'MIT License\n',
-          '.github/workflows/ci.yml': 'steps:\n  - run: lake build\n',
+          '.github/workflows/ci.yml': 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: lake build\n',
           'papers/paper-alpha/lean-toolchain': 'leanprover/lean4:v4.14.0\n',
           'papers/paper-alpha/lakefile.toml': 'name = "alpha"\n[[lean_lib]]\nname = "Alpha"\n',
           'papers/paper-alpha/Alpha.lean': [
@@ -465,7 +465,7 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
           '#print axioms blind_ok',
         ].join('\n'),
       ),
-      'blind-submission/.github/workflows/ci.yml': strToU8('steps:\n  - run: lake build\n'),
+      'blind-submission/.github/workflows/ci.yml': strToU8('on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: lake build\n'),
       'blind-submission/LICENSE': strToU8('MIT License\n'),
       'blind-submission/README.md': strToU8(
         '# Double-Blind Artifact\n| Paper | Lean |\n| :--- | :--- |\n| Thm 1 | `blind_ok` |\nScope: standalone model.\n',
@@ -544,7 +544,7 @@ test.describe('cLEANsheet Playwright E2E Suite', () => {
     // Tab 1 shows Verified Gold handoff, and Tab 2 shows full Sigstore OIDC proof
     await expect(page.locator('#tab-kernel-verification')).toContainText('✓ Verified');
     await page.locator('#tab-kernel-verification').click();
-    await expect(page.locator('#dynamic-result-summary')).toContainText('Verified Gold (Sigstore OIDC)');
+    await expect(page.locator('#dynamic-result-summary')).toContainText('Verified Gold (Worker-trusted run)');
     expect(net.githubApiCalls.length).toBeLessThanOrEqual(3);
 
     // Export badge reflects Verified Gold

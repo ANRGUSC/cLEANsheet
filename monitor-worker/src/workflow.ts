@@ -950,7 +950,7 @@ export async function runDailyMonitorPipeline(
                 auto_outreach_recipients:
                   outcome.recipients.length > 0 ? JSON.stringify(outcome.recipients) : null,
                 auto_outreach_email_source: outcome.emailSource,
-                auto_outreach_error: outcome.sent ? null : (outcome.reason ?? null),
+                auto_outreach_error: outcome.reason ?? null,
                 ...(outcome.sent ? { operator_status: 'sent' as const } : {}),
               }
             : {}),

@@ -1,5 +1,7 @@
 # cLEANsheet Edge Worker (v1 Read-Only Proxy + v2 Clean-Room Gatekeeper)
 
+See [verification and rollout](../docs/verification.md) for the required `DISPATCH_POOL` binding, OAuth attempt IDs, current callback format and policy-aware cache behavior.
+
 A zero-logging Cloudflare Worker supporting v1 read-only ingestion and v2 gated clean-room verification dispatch:
 
 ## v1 Read-Only Endpoints

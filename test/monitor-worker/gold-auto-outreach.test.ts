@@ -303,6 +303,12 @@ describe('Signed unsubscribe tokens, Gold auto-outreach guardrails, and inbound 
     expect(cappedOutcome.status).toBe('skipped_daily_cap');
 
     // 5. Eligible high-confidence Verified Gold entry sends cleanly with BCC + List-Unsubscribe + no em-dashes
+    baseEnv.MONITOR_DB = { prepare: () => ({
+      bind() { return this; },
+      async first() { return null; },
+      async all() { return { results: [] }; },
+      async run() { return { success: true, meta: { changes: 1 } }; },
+    }) };
     const okOutcome = await evaluateAndSendGoldAutoOutreach(
       makeGoldEntry(),
       makeGoldTriage({ attribution_score: 0.9 }),

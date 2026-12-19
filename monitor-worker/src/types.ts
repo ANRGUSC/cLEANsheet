@@ -113,6 +113,8 @@ export interface MonitorR2Bucket {
 }
 
 export type AutoOutreachStatus =
+  | 'unconfirmed'
+  | 'record_error'
   | 'sent'
   | 'skipped_disabled'
   | 'skipped_ineligible'

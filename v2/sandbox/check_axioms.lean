@@ -230,6 +230,7 @@ def runAudit (prefixes : List String) (maxSample : Nat := 60) : CoreM Unit := do
       targetModIdxs := targetModIdxs.push i
 
   let mut thmNames : Array Name := #[]
+  let mut theoremLocations : Array String := #[]
   let mut stmtDeclNames : Array Name := #[]
   let mut localDecls : NameSet := {}
   let mut localNoncomp : NameSet := {}
@@ -247,6 +248,9 @@ def runAudit (prefixes : List String) (maxSample : Nat := 60) : CoreM Unit := do
             match ci with
             | ConstantInfo.thmInfo _ =>
               thmNames := thmNames.push nm
+              if theoremLocations.size < 512 then
+                theoremLocations := theoremLocations.push
+                  ("{\"name\":" ++ jsonStr nm.toString ++ ",\"module\":" ++ jsonStr modNames[idx]!.toString ++ "}")
               stmtDeclNames := stmtDeclNames.push nm
             | ConstantInfo.defnInfo _ =>
               stmtDeclNames := stmtDeclNames.push nm
@@ -378,6 +382,8 @@ def runAudit (prefixes : List String) (maxSample : Nat := 60) : CoreM Unit := do
   let out :=
     "{"
     ++ "\"target_modules_count\":" ++ toString targetModIdxs.size ++ ","
+    ++ "\"built_theorems\":" ++ toString thmNames.size ++ ","
+    ++ "\"audited_names\":[" ++ String.intercalate "," theoremLocations.toList ++ "],"
     ++ "\"total_theorems_checked\":" ++ toString totalTheorems ++ ","
     ++ "\"standard_axioms_used\":" ++ jsonStrArray stdAxiomsSet ++ ","
     ++ "\"nonstandard_axioms_detected\":" ++ jsonStrArray nonStdAxiomsSet ++ ","

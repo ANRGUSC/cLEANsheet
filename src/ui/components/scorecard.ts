@@ -47,7 +47,7 @@ function buildVerdictHeadline(report: ScorecardReportV1): string {
   const { summary, categories, target } = report;
   const att = report.dynamicAttestation;
   const shaMatches = att ? att.commitSha.toLowerCase() === target.commitSha.toLowerCase() : false;
-  const cryptoVerified = isCryptographicallyVerifiedAttestation(att, target.commitSha);
+  const cryptoVerified = isCryptographicallyVerifiedAttestation(att, target);
   const kernelFailed = Boolean(att && (!shaMatches || !att.buildPassed || !att.axiomClean));
 
   if (summary.tier === 'Gold' && summary.verificationScope === 'dynamic-verified') {
@@ -134,7 +134,7 @@ function renderDynamicBadgePill(report: ScorecardReportV1): HTMLElement | null {
   if (!att || report.summary.verificationScope === 'dynamic-verified') return null;
 
   const shaMatches = att.commitSha.toLowerCase() === report.target.commitSha.toLowerCase();
-  const cryptoVerified = isCryptographicallyVerifiedAttestation(att, report.target.commitSha);
+  const cryptoVerified = isCryptographicallyVerifiedAttestation(att, report.target);
 
   if (rejectedCheck(att.verificationEvidence)) {
     return h('span', { className: 'status-pill status-fail' }, 'Verification failed');
@@ -157,7 +157,7 @@ function renderDynamicBadgePill(report: ScorecardReportV1): HTMLElement | null {
       {
         className: 'status-pill status-warn',
         title:
-          'Uploaded or unattested dynamic build/axiom result. Run via Shared Cloud or Your Own Fork for Sigstore-attested Verified Gold.',
+          'Uploaded or unattested dynamic build/axiom result. Use Shared Cloud for Verified Gold.',
       },
       'Self-Reported Dynamic Result',
     );
@@ -181,7 +181,7 @@ function buildTrustLineText(report: ScorecardReportV1): string {
 
   if (att) {
     const shaMatches = att.commitSha.toLowerCase() === target.commitSha.toLowerCase();
-    if (isCryptographicallyVerifiedAttestation(att, target.commitSha)) {
+    if (isCryptographicallyVerifiedAttestation(att, target)) {
       return 'Clean-room lake build & transitive axiom audit passed (resolve remaining static items for Verified Gold). Semantic equivalence with manuscript prose still requires human review. ';
     }
     if (!shaMatches || !att.buildPassed || !att.axiomClean) {
@@ -417,6 +417,10 @@ export function renderVerdictCard(
                 targetTitle,
               )
             : h('span', { className: 'target-link' }, targetTitle),
+          !isLocal ? h('button', {
+            className: 'btn btn-small btn-ghost', type: 'button',
+            onClick: () => cb.onAuditLatestHead(target.commitSha),
+          }, `Re-scan ${shortSha}`) : null,
           target.subdir ? h('span', { className: 'subdir-chip' }, `subdir: ${target.subdir}`) : null,
           !isLocal && target.defaultBranch && !target.isBehindDefaultBranchHead
             ? h(
@@ -450,7 +454,7 @@ export function renderVerdictCard(
           h(
             'span',
             null,
-            `Newer commits exist on ${target.defaultBranch} (currently viewing pinned commit ${shortSha}).`,
+            `This commit differs from the tip of ${target.defaultBranch} (currently viewing pinned commit ${shortSha}).`,
           ),
           h(
             'button',
@@ -460,7 +464,7 @@ export function renderVerdictCard(
               title: `Re-run cLEANsheet on the latest commit of ${target.defaultBranch}`,
               onClick: () => cb.onAuditLatestHead(target.defaultBranch!),
             },
-            'Re-run on Latest Version',
+            `Switch to ${target.defaultBranch}`,
           ),
         )
       : null,

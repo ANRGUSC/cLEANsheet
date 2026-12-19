@@ -52,11 +52,12 @@ describe('Phase 1 workerd harness smoke test', () => {
       workflow: true,
     });
 
-    // Verify all 3 migrations (0001..0003) created real SQLite tables & columns
+    // Verify the applied schema in real SQLite.
     const tables = await env.MONITOR_DB!.prepare(
       `SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`,
     ).all<{ name: string }>();
     const names = tables.results.map((r) => r.name);
+    expect(names).toContain('outreach_claims');
     expect(names).toContain('monitor_runs');
     expect(names).toContain('feed_entries');
     expect(names).toContain('operator_triage');
@@ -66,6 +67,17 @@ describe('Phase 1 workerd harness smoke test', () => {
       `PRAGMA table_info(repo_impact_checks)`,
     ).all<{ name: string }>();
     expect(impactCols.results.map((c) => c.name)).toContain('last_notified_commit_sha');
+  });
+
+  it('atomically reserves a recipient group and rolling cap across concurrent senders', async () => {
+    const { claimOutreach } = await import('../../monitor-worker/src/email/outreach');
+    const reserve = (id: string, email: string, cap = 5) => claimOutreach(env.MONITOR_DB!, {
+      id, arxiv_id: id, repo_owner: 'lab', repo_name: id,
+    } as import('../../monitor-worker/src/types').FeedEntryRow,
+    [email, id + '@example.org'], '2026-12-15T00:00:00Z', cap);
+    const decisions = await Promise.all([reserve('one', 'a@example.org'), reserve('two', 'A@example.org')]);
+    expect(decisions.filter(Boolean)).toHaveLength(1);
+    expect(await reserve('three', 'b@example.org', 1)).toBe(false);
   });
 
   it('runs synchronous POST /admin/run inside workerd with MSW mocking and captures EMAIL.send', async () => {

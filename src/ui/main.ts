@@ -1,5 +1,5 @@
 import './styles/main.css';
-import { applyDynamicAttestation, parseDynamicReportV2, rejectedCheck } from '../core/dynamic';
+import { buildDynamicCacheKey, matchesAuditTarget, applyDynamicAttestation, parseDynamicReportV2, rejectedCheck } from '../core/dynamic';
 import { buildIssueReportUrl } from '../core/export';
 import { CITATION_META, GRADING_CATEGORIES, TOOL_META } from '../core/metadata';
 import type { ScorecardReportV1 } from '../core/types';
@@ -36,6 +36,19 @@ import { openLimitationsPanel } from './components/limitations';
 import { renderVerdictCard } from './components/scorecard';
 import { renderSubdirPicker, type SubdirPickerState } from './components/subdir-picker';
 import { clearNode, h } from './dom';
+import {
+  buildOAuthReturnUrl,
+  finishAttempt,
+  conflictingTarget,
+  discardTabSession,
+  extractOAuthReturnTarget,
+  loadStoredOAuthSession,
+  mergeOAuthRedirectSearch,
+  OAUTH_SESSION_STORAGE_KEY,
+  parseStoredOAuthSession,
+  rememberAttempt,
+  saveStoredOAuthSession,
+} from './oauth-session';
 
 const ANRG_LOGO_SRC = `${import.meta.env.BASE_URL}anrg-logo.png`;
 const WORKER_URL = (import.meta.env.VITE_WORKER_URL as string | undefined)?.trim() || undefined;
@@ -51,7 +64,6 @@ const WORKER_ORIGIN = (() => {
   }
 })();
 const PENDING_JOBS_STORAGE_KEY = 'cleansheet.pendingDynamicJobs.v1';
-const OAUTH_SESSION_STORAGE_KEY = 'cleansheet.oauthSession.v1';
 const PENDING_JOB_TTL_MS = 30 * 60 * 1000;
 const POLL_INTERVAL_SEC = 10;
 
@@ -100,38 +112,6 @@ let pollTickTimer: number | null = null;
 let pollInProgress = false;
 let lastRenderedPhaseIndex: number | null = null;
 
-function loadStoredOAuthSession(): GitHubOAuthSession | undefined {
-  try {
-    const raw = window.sessionStorage.getItem(OAUTH_SESSION_STORAGE_KEY);
-    if (!raw) return undefined;
-    const parsed = JSON.parse(raw) as Partial<GitHubOAuthSession>;
-    if (!parsed.sessionToken || !parsed.login) return undefined;
-    if (parsed.expiresAt && Date.parse(parsed.expiresAt) <= Date.now()) {
-      window.sessionStorage.removeItem(OAUTH_SESSION_STORAGE_KEY);
-      return undefined;
-    }
-    return {
-      sessionToken: parsed.sessionToken,
-      login: parsed.login,
-      expiresAt: parsed.expiresAt,
-    };
-  } catch {
-    return undefined;
-  }
-}
-
-function saveStoredOAuthSession(session: GitHubOAuthSession | undefined): void {
-  try {
-    if (!session) {
-      window.sessionStorage.removeItem(OAUTH_SESSION_STORAGE_KEY);
-    } else {
-      window.sessionStorage.setItem(OAUTH_SESSION_STORAGE_KEY, JSON.stringify(session));
-    }
-  } catch {
-    // Ignore storage restrictions
-  }
-}
-
 const dynamicState: DynamicPanelState = {
   busy: false,
   workerConfigured: Boolean(WORKER_URL),
@@ -156,8 +136,8 @@ function pendingJobKey(report: ScorecardReportV1): string | undefined {
   if (report.target.sourceKind !== 'github-public' || !report.target.owner || !report.target.repo) {
     return undefined;
   }
-  const subdir = (report.target.subdir || '').trim().replace(/^\/+|\/+$/g, '');
-  return `${report.target.owner.toLowerCase()}/${report.target.repo.toLowerCase()}@${report.target.commitSha.toLowerCase()}:${subdir || '.'}`;
+  const { owner, repo, commitSha, subdir } = report.target;
+  return buildDynamicCacheKey(owner, repo, commitSha, subdir);
 }
 
 function readStoredPendingJobs(): Record<string, StoredPendingJob> {
@@ -255,6 +235,7 @@ function updateLiveTimersInDom(): void {
 async function pollInFlightDynamicJob(manual = false): Promise<void> {
   if (viewState.kind !== 'result' || !dynamicState.inFlight || pollInProgress) return;
   const { report } = viewState;
+  const request = activeRequestId;
   const job = dynamicState.inFlight;
   const commitSha = report.target.commitSha;
   let shouldRerender = manual;
@@ -275,7 +256,7 @@ async function pollInFlightDynamicJob(manual = false): Promise<void> {
         subdir: report.target.subdir,
       });
 
-      if (viewState.kind !== 'result' || viewState.report.target.commitSha !== commitSha) return;
+      if (viewState.kind !== 'result' || request !== activeRequestId || viewState.report !== report || dynamicState.inFlight !== job) return;
 
       if (status.status === 'cached' && status.attestation) {
         stopDynamicPolling();
@@ -288,7 +269,7 @@ async function pollInFlightDynamicJob(manual = false): Promise<void> {
           status.attestation.axiomClean &&
           !rejectedCheck(status.attestation.verificationEvidence);
         dynamicState.statusMessage = passed
-          ? 'Clean-room verification complete! Cryptographic attestation loaded.'
+          ? 'Clean-room verification complete. See runner provenance and replay coverage.'
           : undefined;
         dynamicState.statusKind = passed ? 'success' : undefined;
         viewState = {
@@ -345,9 +326,9 @@ async function pollInFlightDynamicJob(manual = false): Promise<void> {
         pat: formValues.pat || dynamicState.forkPat || undefined,
       });
 
-      if (viewState.kind !== 'result' || viewState.report.target.commitSha !== commitSha) return;
+      if (viewState.kind !== 'result' || request !== activeRequestId || viewState.report !== report || dynamicState.inFlight !== job) return;
 
-      if (res.attestation) {
+      if (res.attestation && matchesAuditTarget(res.attestation, report.target)) {
         stopDynamicPolling();
         clearStoredPendingJob(viewState.report);
         dynamicState.inFlight = undefined;
@@ -365,22 +346,24 @@ async function pollInFlightDynamicJob(manual = false): Promise<void> {
       }
     }
   } finally {
-    pollInProgress = false;
-    dynamicState.pollCountdownSec = POLL_INTERVAL_SEC;
-    if (manual) {
-      dynamicState.busy = false;
-    }
-    if (shouldRerender) {
-      if (dynamicState.inFlight) {
-        const elapsedSec = Math.max(
-          0,
-          Math.floor((Date.now() - dynamicState.inFlight.startedAtMs) / 1000),
-        );
-        lastRenderedPhaseIndex = resolveAsyncPhase(dynamicState.inFlight, elapsedSec).index;
+    if (request === activeRequestId && dynamicState.inFlight === job) {
+      pollInProgress = false;
+      dynamicState.pollCountdownSec = POLL_INTERVAL_SEC;
+      if (manual) {
+        dynamicState.busy = false;
       }
-      renderApp();
-    } else {
-      updateLiveTimersInDom();
+      if (shouldRerender) {
+        if (dynamicState.inFlight) {
+          const elapsedSec = Math.max(
+            0,
+            Math.floor((Date.now() - dynamicState.inFlight.startedAtMs) / 1000),
+          );
+          lastRenderedPhaseIndex = resolveAsyncPhase(dynamicState.inFlight, elapsedSec).index;
+        }
+        renderApp();
+      } else {
+        updateLiveTimersInDom();
+      }
     }
   }
 }
@@ -426,9 +409,19 @@ function resetDynamicTransientStatus(): void {
   dynamicState.pollCountdownSec = POLL_INTERVAL_SEC;
 }
 
-const scanWorker = new Worker(new URL('../worker/scan.worker.ts', import.meta.url), {
-  type: 'module',
-});
+function createScanWorker(): Worker {
+  const worker = new Worker(new URL('../worker/scan.worker.ts', import.meta.url), { type: 'module' });
+  worker.addEventListener('message', onScanMessage);
+  return worker;
+}
+
+let scanWorker = createScanWorker();
+
+// A synchronous inflater cannot process a queued cancel message.
+function interruptScan(): void {
+  scanWorker.terminate();
+  scanWorker = createScanWorker();
+}
 
 // Close open Export dropdown menus on outside click or Escape
 document.addEventListener('click', (event) => {
@@ -448,86 +441,114 @@ document.addEventListener('keydown', (event) => {
   }
 });
 
-// Receive 1-click GitHub OAuth session token from Worker popup callback
-window.addEventListener('message', (event: MessageEvent<unknown>) => {
-  if (!WORKER_ORIGIN || event.origin !== WORKER_ORIGIN) return;
-  const data = event.data as
-    | {
-        type?: string;
-        ok?: boolean;
-        sessionToken?: string;
-        login?: string;
-        expiresAt?: string;
-        code?: string;
-        error?: string;
-      }
-    | null;
-  if (!data || data.type !== 'cleansheet:oauth') return;
+let loginPopup: { handle: Window; attempt: string; request: number } | undefined;
+let expiryTimer: number | undefined;
 
-  if (data.ok && data.sessionToken && data.login) {
-    const session: GitHubOAuthSession = {
-      sessionToken: data.sessionToken,
-      login: data.login,
-      expiresAt: data.expiresAt,
-    };
-    dynamicState.oauthSession = session;
+function updateSession(session?: GitHubOAuthSession): void {
+  window.clearTimeout(expiryTimer);
+  dynamicState.oauthSession = session;
+  if (dynamicState.statusMessage?.startsWith('Signed in as @')) {
+    dynamicState.statusMessage = undefined;
+    dynamicState.statusKind = undefined;
+  }
+  if (session?.expiresAt) {
+    expiryTimer = window.setTimeout(() => {
+      const current = loadStoredOAuthSession();
+      updateSession(current);
+      renderApp();
+    }, Math.max(0, Math.min(86400000, Date.parse(session.expiresAt) - Date.now())));
+  }
+}
+
+updateSession(dynamicState.oauthSession);
+
+window.addEventListener('message', (event: MessageEvent) => {
+  const data = event.data;
+  const popup = loginPopup;
+  if (!popup || event.source !== popup.handle || !WORKER_ORIGIN || event.origin !== WORKER_ORIGIN ||
+      data?.type !== 'cleansheet:oauth' || data.attempt !== popup.attempt) return;
+  loginPopup = undefined;
+  finishAttempt(popup.attempt);
+  const { session } = parseStoredOAuthSession(JSON.stringify(data));
+  if (data.ok && session) {
+    updateSession(session);
     saveStoredOAuthSession(session);
-    dynamicState.statusMessage = `Signed in as @${session.login} — click "Start Clean-Room Build" to run verification.`;
-    dynamicState.statusKind = 'success';
-    activeTab = 'kernel';
+  }
+  if (popup.request !== activeRequestId) {
     renderApp();
-  } else {
+    return;
+  }
+  if (!data.ok || !session) {
     dynamicState.statusMessage = data.error || 'GitHub sign-in did not complete.';
     dynamicState.statusKind = 'warn';
     if (data.code === 'ACCOUNT_TOO_NEW') {
       dynamicState.highlightFallback = 'reviewer-fork';
       dynamicState.selectedMethod = 'fork';
     }
-    activeTab = 'kernel';
-    renderApp();
   }
+  activeTab = 'kernel';
+  renderApp();
+});
+
+// Shared identity never changes another tab's navigation or running job.
+window.addEventListener('storage', (event: StorageEvent) => {
+  if (event.key !== OAUTH_SESSION_STORAGE_KEY && event.key !== null) return;
+  discardTabSession();
+  updateSession(loadStoredOAuthSession());
+  renderApp();
 });
 
 function consumeOAuthRedirectHash(): void {
-  const hash = window.location.hash;
-  if (!hash) return;
-  if (hash.startsWith('#cs_auth=')) {
-    try {
-      const encoded = hash.slice('#cs_auth='.length);
-      const parsed = JSON.parse(decodeURIComponent(encoded)) as Partial<GitHubOAuthSession>;
-      if (parsed.sessionToken && parsed.login) {
-        const session: GitHubOAuthSession = {
-          sessionToken: parsed.sessionToken,
-          login: parsed.login,
-          expiresAt: parsed.expiresAt,
-        };
-        dynamicState.oauthSession = session;
-        saveStoredOAuthSession(session);
-        dynamicState.statusMessage = `Signed in as @${session.login} — click "Start Clean-Room Build" to run verification.`;
-        dynamicState.statusKind = 'success';
-        openKernelTabAfterScan = true;
-      }
-    } catch {
-      // Ignore malformed hash
+  const { hash, pathname, search } = window.location;
+  if (!/^#cs_auth(?:_error)?=/.test(hash)) return;
+  const params = new URLSearchParams(hash.slice(1));
+  const raw = params.get('cs_auth');
+  let attempt = params.get('attempt') ?? undefined;
+  let restored = search;
+  try {
+    if (raw) attempt = JSON.parse(raw).attempt;
+    const pending = finishAttempt(attempt);
+    if ((pending && conflictingTarget(search, pending)) || (attempt && !pending) ||
+        (!attempt && (!new URLSearchParams(search).get('ref') || !new URLSearchParams(search).get('repo')))) {
+      viewState = { kind: 'error', code: 'INVALID_INPUT',
+        message: 'Could not confirm the original sign-in target. Check the repository, commit and package before scanning again.' };
+      restored = '';
+      return;
     }
-    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
-  } else if (hash.startsWith('#cs_auth_error=')) {
-    try {
-      dynamicState.statusMessage = decodeURIComponent(hash.slice('#cs_auth_error='.length));
+    const { session } = parseStoredOAuthSession(raw);
+    if (session) {
+      updateSession(session);
+      saveStoredOAuthSession(session);
+    } else {
+      dynamicState.statusMessage = params.get('cs_auth_error') || 'GitHub sign-in did not complete.';
       dynamicState.statusKind = 'warn';
-      openKernelTabAfterScan = true;
-    } catch {
-      // Ignore malformed hash
     }
-    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    openKernelTabAfterScan = true;
+    restored = mergeOAuthRedirectSearch(search, pending);
+  } catch {
+    restored = '';
+  } finally {
+    window.history.replaceState(null, '', pathname + restored);
   }
 }
 
 function handleSignInGithub(): void {
   if (!WORKER_URL) return;
   const baseUrl = WORKER_URL.replace(/\/+$/, '');
-  const returnTo = `${window.location.origin}${window.location.pathname}${window.location.search}`;
-  const popupUrl = `${baseUrl}/auth/github/start?returnTo=${encodeURIComponent(returnTo)}&mode=popup`;
+  const target = extractOAuthReturnTarget(
+    viewState.kind === 'result' ? viewState.report : undefined,
+    formValues,
+    window.location.search,
+  );
+  const returnTo = buildOAuthReturnUrl(
+    window.location.origin,
+    window.location.pathname,
+    window.location.search,
+    target,
+  );
+  if (!target.repo) return;
+  const attempt = rememberAttempt(target);
+  const popupUrl = `${baseUrl}/auth/github/start?returnTo=${encodeURIComponent(returnTo)}&attempt=${attempt}&mode=popup`;
 
   const w = 540;
   const h = 680;
@@ -535,21 +556,22 @@ function handleSignInGithub(): void {
   const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - h) / 2));
   const popup = window.open(
     popupUrl,
-    'cleansheet_github_oauth',
-    `width=${w},height=${h},left=${left},top=${top},noopener=no,noreferrer=no`,
+    'cleansheet_github_oauth_' + attempt,
+    `popup=yes,width=${w},height=${h},left=${left},top=${top}`,
   );
 
   if (!popup) {
     // Popup blocked -> seamless redirect fallback preserving current permalink
-    const redirectUrl = `${baseUrl}/auth/github/start?returnTo=${encodeURIComponent(returnTo)}&mode=redirect`;
+    const redirectUrl = `${baseUrl}/auth/github/start?returnTo=${encodeURIComponent(returnTo)}&attempt=${attempt}&mode=redirect`;
     window.location.assign(redirectUrl);
     return;
   }
+  loginPopup = { handle: popup, attempt, request: activeRequestId };
   popup.focus();
 }
 
 function handleSignOutGithub(): void {
-  dynamicState.oauthSession = undefined;
+  updateSession(undefined);
   saveStoredOAuthSession(undefined);
   dynamicState.statusMessage = 'Signed out of GitHub.';
   dynamicState.statusKind = 'info';
@@ -694,7 +716,8 @@ function openScorecardFromExample(entry: PublicFeedEntry): void {
 }
 
 function syncCanonicalUrl(report: ScorecardReportV1): void {
-  if (report.target.sourceKind === 'local-zip' || !report.target.owner || !report.target.repo) {
+  if (report.target.sourceKind !== 'github-public' || !report.target.owner || !report.target.repo) {
+    window.history.replaceState(null, '', window.location.pathname);
     return;
   }
   activeRepoKey = `${report.target.owner.toLowerCase()}/${report.target.repo.toLowerCase()}`;
@@ -711,8 +734,7 @@ function syncCanonicalUrl(report: ScorecardReportV1): void {
 
 function resetToHome(): void {
   if (viewState.kind === 'scanning') {
-    const msg: WorkerRequest = { type: 'cancel', requestId: activeRequestId };
-    scanWorker.postMessage(msg);
+    interruptScan();
   }
   stopDynamicPolling();
   activeRequestId++;
@@ -743,6 +765,7 @@ async function startGithubScan(allowOverSoftBudget = false): Promise<void> {
 
   stopDynamicPolling();
   const requestId = ++activeRequestId;
+  if (formValues.pat) window.history.replaceState(null, '', window.location.pathname);
   lastSourceKind = formValues.pat ? 'github-private' : 'github-public';
   advancedOpen = false;
   viewState = {
@@ -758,6 +781,7 @@ async function startGithubScan(allowOverSoftBudget = false): Promise<void> {
   const transferables: Transferable[] = [];
   if (companionTexFile) {
     const bytes = await companionTexFile.arrayBuffer();
+    if (requestId !== activeRequestId) return;
     companionTexUpload = { filename: companionTexFile.name, bytes };
     transferables.push(bytes);
   }
@@ -798,6 +822,7 @@ async function startLocalZipScan(file: File): Promise<void> {
   let companionTexUpload: { filename: string; bytes: ArrayBuffer } | undefined;
   if (companionTexFile) {
     const texBytes = await companionTexFile.arrayBuffer();
+    if (requestId !== activeRequestId) return;
     companionTexUpload = { filename: companionTexFile.name, bytes: texBytes };
     transferables.push(texBytes);
   }
@@ -816,14 +841,13 @@ async function startLocalZipScan(file: File): Promise<void> {
 
 function cancelActiveScan(): void {
   if (viewState.kind !== 'scanning') return;
-  const msg: WorkerRequest = { type: 'cancel', requestId: activeRequestId };
-  scanWorker.postMessage(msg);
+  interruptScan();
   activeRequestId++;
   viewState = { kind: 'idle' };
   renderApp();
 }
 
-scanWorker.addEventListener('message', (event: MessageEvent<WorkerResponse>) => {
+function onScanMessage(event: MessageEvent<WorkerResponse>): void {
   const msg = event.data;
   if (msg.requestId !== activeRequestId) return;
 
@@ -866,7 +890,7 @@ scanWorker.addEventListener('message', (event: MessageEvent<WorkerResponse>) => 
     lastSourceKind = msg.report.target.sourceKind;
     if (msg.report.target.sourceKind !== 'local-zip') {
       formValues.ref = msg.report.target.commitSha;
-      if (msg.report.target.subdir) formValues.subdir = msg.report.target.subdir;
+      formValues.subdir = msg.report.target.subdir ?? '';
     }
     syncCanonicalUrl(msg.report);
 
@@ -938,7 +962,7 @@ scanWorker.addEventListener('message', (event: MessageEvent<WorkerResponse>) => 
     };
     renderApp();
   }
-});
+}
 
 function scrollDynamicStatusIntoView(): void {
   const el = document.getElementById('dynamic-status-callout');
@@ -950,6 +974,7 @@ function scrollDynamicStatusIntoView(): void {
 async function handleDispatchPublicPool(mode: 'oauth' | 'passcode' = 'oauth'): Promise<void> {
   if (viewState.kind !== 'result' || !WORKER_URL) return;
   const { report } = viewState;
+  const request = activeRequestId;
   activeTab = 'kernel';
   dynamicState.busy = true;
   dynamicState.statusMessage = 'Checking cache, static pre-gate & dispatching to clean-room runner…';
@@ -974,11 +999,11 @@ async function handleDispatchPublicPool(mode: 'oauth' | 'passcode' = 'oauth'): P
     oauthToken,
   });
 
+  if (viewState.kind !== 'result' || request !== activeRequestId || viewState.report !== report) return;
   dynamicState.busy = false;
-  if (viewState.kind !== 'result') return;
 
-  if (outcome.code === 'SESSION_EXPIRED') {
-    dynamicState.oauthSession = undefined;
+  if (outcome.code === 'SESSION_EXPIRED' && oauthToken && oauthToken === dynamicState.oauthSession?.sessionToken) {
+    updateSession(undefined);
     saveStoredOAuthSession(undefined);
   }
 
@@ -1038,6 +1063,7 @@ async function handleDispatchPublicPool(mode: 'oauth' | 'passcode' = 'oauth'): P
 async function handleDispatchReviewerFork(): Promise<void> {
   if (viewState.kind !== 'result') return;
   const { report } = viewState;
+  const request = activeRequestId;
   activeTab = 'kernel';
   dynamicState.busy = true;
   dynamicState.statusMessage = 'Dispatching clean-room verification on your Reviewer Fork…';
@@ -1054,8 +1080,8 @@ async function handleDispatchReviewerFork(): Promise<void> {
     pat: dynamicState.forkPat || formValues.pat,
   });
 
+  if (viewState.kind !== 'result' || request !== activeRequestId || viewState.report !== report) return;
   dynamicState.busy = false;
-  if (viewState.kind !== 'result') return;
 
   dynamicState.statusMessage = res.message;
   dynamicState.statusCode = res.ok ? undefined : 'FORK_DISPATCH_FAILED';
@@ -1080,6 +1106,7 @@ async function handleDispatchReviewerFork(): Promise<void> {
 async function handleCheckGithubAttestations(attestationRepo?: string): Promise<void> {
   if (viewState.kind !== 'result') return;
   const { report } = viewState;
+  const request = activeRequestId;
   activeTab = 'kernel';
   dynamicState.busy = true;
   dynamicState.statusMessage = 'Querying GitHub Sigstore Attestations & Check Runs…';
@@ -1095,24 +1122,14 @@ async function handleCheckGithubAttestations(attestationRepo?: string): Promise<
     pat: formValues.pat || dynamicState.forkPat || undefined,
   });
 
+  if (viewState.kind !== 'result' || request !== activeRequestId || viewState.report !== report) return;
   dynamicState.busy = false;
-  if (viewState.kind !== 'result') return;
 
-  if (res.attestation) {
+  if (res.attestation && matchesAuditTarget(res.attestation, report.target)) {
     stopDynamicPolling();
     clearStoredPendingJob(viewState.report);
     dynamicState.inFlight = undefined;
-    const existing = viewState.report.dynamicAttestation;
-    const merged =
-      res.attestation.source === 'github-sigstore-attestation' && existing
-        ? {
-            ...existing,
-            source: 'github-sigstore-attestation' as const,
-            verifiedWorkflowRef: res.attestation.verifiedWorkflowRef,
-            runnerEnvironment: res.attestation.runnerEnvironment,
-            attestationUrl: res.attestation.attestationUrl,
-          }
-        : res.attestation;
+    const merged = res.attestation;
     viewState = {
       ...viewState,
       report: applyDynamicAttestation(viewState.report, merged),
@@ -1129,13 +1146,20 @@ async function handleCheckGithubAttestations(attestationRepo?: string): Promise<
 
 async function handleUploadDynamicJson(file: File): Promise<void> {
   if (viewState.kind !== 'result') return;
+  const request = activeRequestId;
+  const { report } = viewState;
   try {
     const bytes = await file.arrayBuffer();
     const sha256 = await computeFileSha256Hex(bytes);
+    if (viewState.kind !== 'result' || request !== activeRequestId || viewState.report !== report) return;
     const text = new TextDecoder('utf-8').decode(bytes);
     const parsed: unknown = JSON.parse(text);
     const att = parseDynamicReportV2(parsed, 'uploaded-file');
+    if (!matchesAuditTarget(att, report.target)) throw new Error('Repository, commit or package mismatch.');
     activeTab = 'kernel';
+    stopDynamicPolling();
+    dynamicState.inFlight = undefined;
+    dynamicState.busy = false;
     dynamicState.uploadedFileSha256 = sha256;
     dynamicState.rerunOpen = false;
     dynamicState.altMethodsOpen = false;
@@ -1148,6 +1172,7 @@ async function handleUploadDynamicJson(file: File): Promise<void> {
       : `Loaded ${file.name} (Self-Reported Dynamic Result).`;
     dynamicState.statusKind = 'info';
   } catch (err) {
+    if (viewState.kind !== 'result' || request !== activeRequestId || viewState.report !== report) return;
     activeTab = 'kernel';
     dynamicState.statusMessage = `Could not parse ${file.name}: ${err instanceof Error ? err.message : String(err)}`;
     dynamicState.statusKind = 'error';
@@ -1158,6 +1183,7 @@ async function handleUploadDynamicJson(file: File): Promise<void> {
 function handleClearDynamicAttestation(): void {
   if (viewState.kind !== 'result') return;
   const r = viewState.report;
+  dynamicState.busy = false;
   dynamicState.uploadedFileSha256 = undefined;
   dynamicState.statusMessage = undefined;
   viewState = {
@@ -1179,6 +1205,7 @@ function handleClearDynamicAttestation(): void {
 
 function handleDismissInFlight(): void {
   if (viewState.kind !== 'result') return;
+  dynamicState.busy = false;
   stopDynamicPolling();
   clearStoredPendingJob(viewState.report);
   dynamicState.inFlight = undefined;

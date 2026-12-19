@@ -231,8 +231,12 @@ export async function seedHistoricalEntry(
     };
   }
   const treeJson = (await treeRes.json()) as {
+    truncated?: boolean;
     tree?: Array<{ path?: string; type?: string; size?: number }>;
   };
+  if (treeJson.truncated || !Array.isArray(treeJson.tree)) {
+    return { target: targetLabel, status: 'error', error: 'Incomplete Git tree.' };
+  }
   const blobs: GitHubTreeBlob[] = (treeJson.tree ?? [])
     .filter((e) => e.type === 'blob' && typeof e.path === 'string' && e.path.length > 0)
     .map((e) => ({ path: e.path!, size: typeof e.size === 'number' ? e.size : 0 }));

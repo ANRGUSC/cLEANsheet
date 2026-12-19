@@ -56,9 +56,9 @@ describe('package-scoped static evidence', () => {
 
   it('keeps the additional assumption above every Gold route and below an actual blocker', () => {
     const extra = { 'formalization.yaml': manifest.replace('Quot.sound]', 'Quot.sound, External.fact]'),
-      '.github/workflows/ci.yml': 'steps:\n  - run: lake build' };
+      '.github/workflows/ci.yml': 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: lake build' };
     const report = audit(extra);
-    expect(report.summary.goldEvidence).toContain('CI: lake build');
+    expect(report.summary.goldEvidence).toContain('CI: lake build (configured)');
     expect(report.summary.tier).toBe('Silver');
     expect(report.summary.decisionReasons?.join(' ')).toContain('External.fact');
     expect(audit({ ...extra, 'Papers/Toy/Main.lean': 'theorem sample : True := by sorry' }).summary.tier).toBe('Bronze');
@@ -82,7 +82,7 @@ describe('package-scoped static evidence', () => {
       expect(audit({ ...noReport, 'Audit.lean': script }).summary.tier).toBe('Silver');
     }
     expect(audit({ ...noReport, 'Audit.lean': 'import Papers.Toy.Main\n#print axioms sample' }).summary.tier).toBe('Gold');
-    expect(audit({ ...noReport, '.github/workflows/ci.yml': 'steps:\n  - run: lake build' }).summary.tier).toBe('Gold');
+    expect(audit({ ...noReport, '.github/workflows/ci.yml': 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: lake build' }).summary.tier).toBe('Gold');
   });
 
   it('uses the source column in tables and preserves unresolved file references', () => {
@@ -189,7 +189,7 @@ describe('package-scoped static evidence', () => {
 
     const viaCi = audit({
       'lake-manifest.json': unreviewedLock,
-      '.github/workflows/ci.yml': 'steps:\n  - run: lake build',
+      '.github/workflows/ci.yml': 'on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: lake build',
     });
     expect(viaCi.summary.tier).toBe('Gold');
     expect(ids(viaCi)).toContain('unreviewed_checker_revision');

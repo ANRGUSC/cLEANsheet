@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildDynamicCacheKey, isCryptographicallyVerifiedAttestation, parseDynamicReportV2 } from '../src/core';
+import { acceptedReplay, TOOL_META, buildDynamicCacheKey, isCryptographicallyVerifiedAttestation, parseDynamicReportV2 } from '../src/core';
 import {
   handleVerifyRecordEndpoint,
   handleVerifyStatusEndpoint,
@@ -123,4 +123,35 @@ describe('scoped verification evidence', () => {
     expect(store.has(`pending:${compKey}`)).toBe(false);
     expect(store.has(`result:${compKey}`)).toBe(true);
   });
+});
+
+
+it('requires accepted replay for every selected theorem in strict mode', () => {
+  const parse = (extra: object) => parseDynamicReportV2({
+    ...report, verificationEvidence: { ...evidence, ...extra },
+  }, 'worker-verified-cache').verificationEvidence;
+  expect(acceptedReplay(parse({}))).toBe(true);
+  expect(acceptedReplay(parse({ targets: ['claim', 'missing'] }))).toBe(false);
+  for (const status of ['unavailable', 'inconclusive', 'resource_limit', 'rejected']) {
+    expect(acceptedReplay(parse({ proofReplay: { status } }))).toBe(false);
+  }
+  expect(parseCliArgs(['verify', '.', '--require-export-replay']).requireExportReplay).toBe(true);
+});
+
+it('checks the exact bytes verified by the workflow before caching a current report', async () => {
+  const env = { VERIFY_CALLBACK_SECRET: 'test' };
+  const reportJson = JSON.stringify({ ...report, verifierVersion: TOOL_META.verifierVersion,
+    environment: { ...report.environment, toolingCommit: 'a'.repeat(40), rubricVersion: TOOL_META.rubricVersion },
+    target: { owner: 'lab', repo: 'paper', commitSha: commit, effectiveSubdir: 'Library' },
+  }, null, 2);
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(reportJson));
+  const verifiedSha256 = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
+  const record = (text: string) => handleVerifyRecordEndpoint(new Request('https://worker.test/verify/record', {
+    method: 'POST', headers: { Authorization: 'Bearer test' },
+    body: JSON.stringify({ reportJson: text, verifiedSha256 }),
+  }), env, { fetchImpl: fetch, makeJsonResponse: (body, status) => Response.json(body, { status }) }, null);
+  expect((await record(reportJson + ' ')).status).toBe(400);
+  const response = await record(reportJson);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ attestation: { reportSha256: verifiedSha256, effectiveSubdir: 'Library' } });
 });

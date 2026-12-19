@@ -1,6 +1,8 @@
 import { rejectedCheck } from '../../core/dynamic/evidence';
 import {
   formatAxiomProfile,
+  describeVerification,
+  replaySummary,
   isCryptographicallyVerifiedAttestation,
   isTrustedRunnerProvenance,
 } from '../../core/dynamic';
@@ -957,8 +959,8 @@ function renderKernelSummaryStrip(
   if (!att) return null;
 
   const shaMatches = att.commitSha.toLowerCase() === report.target.commitSha.toLowerCase();
-  const trustedProvenance = isTrustedRunnerProvenance(att, report.target.commitSha);
-  const cryptoVerified = isCryptographicallyVerifiedAttestation(att, report.target.commitSha);
+  const trustedProvenance = isTrustedRunnerProvenance(att, report.target);
+  const cryptoVerified = isCryptographicallyVerifiedAttestation(att, report.target);
   const failed = !shaMatches || !att.buildPassed || !att.axiomClean || rejectedCheck(att.verificationEvidence);
 
   const toneClass = failed ? 'is-fail' : cryptoVerified ? 'is-pass' : 'is-warn';
@@ -1023,11 +1025,7 @@ function renderKernelSummaryStrip(
   }
 
   if (trustedProvenance) {
-    facts.push(
-      att.source === 'github-sigstore-attestation'
-        ? 'GitHub-hosted · Sigstore OIDC'
-        : 'GitHub-hosted · ANRG verify.yml',
-    );
+    facts.push(describeVerification(att), replaySummary(att));
   } else {
     facts.push('Unattested / local run');
   }

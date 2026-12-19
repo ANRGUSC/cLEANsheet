@@ -1,3 +1,4 @@
+import { matchesAuditTarget } from './dynamic';
 import { TOOL_META } from './metadata';
 import { buildPermalink } from './export';
 import { buildRemediationPlan } from './remediation';
@@ -25,6 +26,9 @@ export function analyzeSnapshot(
   snapshot: RepoSnapshot,
   generatedAt: string = new Date().toISOString(),
 ): ScorecardReportV1 {
+  if (snapshot.dynamicAttestation && !matchesAuditTarget(snapshot.dynamicAttestation, snapshot)) {
+    snapshot = { ...snapshot, dynamicAttestation: undefined };
+  }
   const workspace = resolveScopedWorkspace(snapshot);
   const skipped = new Map(
     snapshot.failedFetches?.map((file) => [
@@ -96,6 +100,7 @@ export function analyzeSnapshot(
       ownedLoc: signals.scale.ownedLoc,
       excludedLoc: signals.scale.excludedLoc,
       theoremCount: signals.semantics.theoremCount,
+      theoremLocations: signals.semantics.theoremLocations,
       defCount: signals.semantics.defCount,
     },
     categories: evaluation.categories,

@@ -54,7 +54,7 @@ describe('Hybrid GitHub fetcher (REST + raw.githubusercontent.com + Worker NAT f
           return new Response('theorem ok : True := trivial\n#print axioms ok\n');
         }
         if (url.endsWith('/.github/workflows/ci.yml')) {
-          return new Response('run: lake build\n');
+          return new Response('on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: lake build\n');
         }
       }
 

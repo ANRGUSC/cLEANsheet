@@ -48,7 +48,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-VERIFIER_VERSION = "2.2.0"
+VERIFIER_VERSION = "2.3.0"
+RUBRIC_VERSION = "1.2.0"
 DEFAULT_IMAGE = "ghcr.io/anrgusc/cleansheet-sandbox:v2"
 TOOLCHAIN_RE = re.compile(r"^leanprover/lean4:v4\.\d+\.\d+(?:-rc\d+)?$")
 SHA_RE = re.compile(r"^[0-9a-f]{7,40}$", re.IGNORECASE)
@@ -435,6 +436,14 @@ def _ensure_readable_dir(path: Path, root: Path) -> None:
         cur = cur.parent
 
 
+def _is_reserved_path(path: Path) -> bool:
+    if os.name != "nt":
+        return False
+    if hasattr(os.path, "isreserved"):
+        return os.path.isreserved(path)
+    return path.is_reserved()  # Windows on Python < 3.13
+
+
 def freeze_revision(repo, commit, dest):
     """Stream a bounded git archive into an auditor-owned, private directory."""
     if not re.fullmatch("[0-9a-f]{40}", commit):
@@ -451,7 +460,7 @@ def freeze_revision(repo, commit, dest):
                     total += member.size
                     file = dest / member.name
                     if (count > 12000 or total > 128 * 1024 * 1024 or not file.resolve().is_relative_to(dest)
-                            or file.is_reserved() or ":" in member.name or "\\" in member.name):
+                            or _is_reserved_path(file) or ":" in member.name or "\\" in member.name):
                         raise ValueError("Unsupported archive path or source snapshot limit")
                     if member.isdir():
                         _ensure_readable_dir(file, dest)
@@ -599,6 +608,8 @@ def _format_v2_report(
             "securityFlags": security_flags,
             **({"leanToolchain": toolchain} if toolchain else {}),
             "sandboxImage": image,
+            "toolingCommit": os.environ.get("CLEANSHEET_TOOLING_SHA"),
+            "rubricVersion": RUBRIC_VERSION,
             "runnerEnvironment": runner_env,
             **({"workflowRef": workflow_ref} if workflow_ref else {}),
         },
@@ -625,6 +636,8 @@ def _format_v2_report(
             "provenance": "build-side Lean.collectAxioms over compiled modules",
             "sampledTheorems": sorted(axioms_by_thm),
             "targetModulesCount": int(ax.get("target_modules_count", 0)),
+            "builtTheorems": ax.get("built_theorems"),
+            "auditedNames": ax.get("audited_names", [])[:512],
             "checkedTheorems": int(ax.get("total_theorems_checked", 0)),
             "standardAxiomsUsed": std_used,
             "nonstandardAxiomsDetected": nonstd_detected,
@@ -718,6 +731,7 @@ def main() -> None:
     ap.add_argument("--module-prefixes", nargs="*", default=[])
     ap.add_argument("--run-comparator", action="store_true")
     ap.add_argument("--require-comparator", action="store_true", help="Fail unless independent statement comparison confirms a match")
+    ap.add_argument("--require-export-replay", action="store_true")
     ap.add_argument("--theorem", action="append", default=[], help="Expected theorem name (repeatable)")
     ap.add_argument("--nanoda", action="store_true")
     ap.add_argument("--replay-env", help="Compare unset and 1 for a reviewer-identified CLEANSHEET_INPUT_* variable within declared support")
@@ -799,6 +813,14 @@ def main() -> None:
     has_lakefile = (proj_dir / "lakefile.toml").is_file() or (proj_dir / "lakefile.lean").is_file()
     mode = "lake" if has_lakefile else "lean_files"
 
+    # Resolve the image once so all build and verification containers use identical binaries.
+    image_id, platform = subprocess.check_output(
+        ["docker", "image", "inspect", "--format", "{{.Id}} {{.Os}}/{{.Architecture}}", args.image],
+        text=True, timeout=30).strip().split()
+    args.image = image_id
+    if not re.fullmatch(r"sha256:[a-f0-9]{64}", args.image):
+        raise ValueError("Could not bind the sandbox image identity")
+
     # Phase A: Install toolchain + pre-fetch dependencies (ZERO untrusted repo code mounted)
     _report_progress(
         phase="cache_prep",
@@ -848,13 +870,6 @@ def main() -> None:
         )
         pkg_dir = _prepare_dependencies(toolchain, manifest_pkgs, elan_cache, pkgs_cache, args.image)
 
-    # Resolve the image once so all build and verification containers use identical binaries.
-    image_id, platform = subprocess.check_output(
-        ["docker", "image", "inspect", "--format", "{{.Id}} {{.Os}}/{{.Architecture}}", args.image],
-        text=True, timeout=30).strip().split()
-    args.image = image_id
-    if not re.fullmatch(r"sha256:[a-f0-9]{64}", args.image):
-        raise ValueError("Could not bind the sandbox image identity")
     # Phase B: Strictly isolated offline build + axiom check
     entry_args = [
         "--mode",
@@ -977,7 +992,8 @@ def main() -> None:
             except (OSError, ValueError, tarfile.TarError) as exc:
                 evidence["sourceReplay"] = {"status": "inconclusive", "detail": str(exc), "variable": args.replay_env}
         evidence["sourceReplay"]["platform"] = platform
-        evidence["cacheIdentity"] = hashlib.sha256(json.dumps([VERIFIER_VERSION, commit_sha, args.subdir,
+        evidence["cacheIdentity"] = hashlib.sha256(json.dumps([VERIFIER_VERSION, RUBRIC_VERSION,
+            os.environ.get("CLEANSHEET_TOOLING_SHA"), platform, args.runner_env, args.owner, args.repo, commit_sha, args.subdir,
             args.image, args.module_prefixes, args.lake_targets, args.replay_env, policy, evidence.get("artifact"),
             evidence.get("statementComparison")], sort_keys=True).encode()).hexdigest()
 
@@ -1003,6 +1019,10 @@ def main() -> None:
 
     ok = report["build"]["passed"] and report["axioms"]["clean"]
     rejected = any(evidence.get(k, {}).get("status") == "rejected" for k in ("proofReplay", "axiomPolicy", "secondChecker", "statementComparison"))
+    if args.require_export_replay:
+        covered = evidence.get("artifact", {}).get("coveredTheorems", [])
+        rejected |= (evidence.get("proofReplay", {}).get("status") != "accepted"
+                     or not policy["targets"] or set(covered) != set(policy["targets"]))
     comp_status = evidence.get("statementComparison", {}).get("status")
     requested_comparison_passed = (
         not wants_comparator

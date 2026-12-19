@@ -316,8 +316,12 @@ async function runLightweightStaticAuditAtSha(
   );
   if (!treeRes.ok) return null;
   const treeJson = (await treeRes.json()) as {
+    truncated?: boolean;
     tree?: Array<{ path?: string; type?: string; size?: number }>;
   };
+  if (treeJson.truncated || !Array.isArray(treeJson.tree)) {
+    return null;
+  }
   const blobs = (treeJson.tree ?? [])
     .filter((b) => b.type === 'blob' && typeof b.path === 'string' && b.path.length > 0)
     .map((b) => ({ path: b.path!, size: typeof b.size === 'number' ? b.size : 0 }));
