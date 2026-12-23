@@ -13,19 +13,19 @@ jobs:
       max-parallel: 8
       matrix:
         include:
-          - repo: Beneficial-AI-Foundation/LeanPi
-            pin: "090999bd6842bf7acc7b0f5003e247248798f6ae"
-            opts: "--lake-target LeanPi"
-            label: "LeanPi-library"
+          - repo: FalkorDB/FalkorDB
+            pin: "add693e1a4d53fa32ac594c7da4867600f9442a0"
+            opts: "--subdir proofs/lexer --theorem FalkorLexer.lexNum_slices_ascii --theorem FalkorLexer.lexNum_zero_exp"
+            label: "FalkorDB-named-lexer"
+          - repo: FalkorDB/FalkorDB
+            pin: "add693e1a4d53fa32ac594c7da4867600f9442a0"
+            opts: "--subdir proofs/algo_udf --theorem AlgoUdf.Marshal.fromJs_big --theorem AlgoUdf.Marshal.bigint_out_of_range"
+            label: "FalkorDB-named-udf"
           - repo: MilesCranmer/julia-in-lean
             pin: "de862b56ffbf2dd2ea210b82b3c235b0550624ec"
-            opts: "--subdir julia-base --lake-target JuliaLean.Proofs.base.math.Universal"
-            label: "Julia-Universal"
-          - repo: Broyojo/python-formalization
-            pin: "c1c55b0b7c23208288c9604c1fa2faedfd42b586"
-            opts: "--subdir lean --lake-target PyLean.CoreLibs.EnumDC.EnumClass"
-            label: "Python-EnumClass"
-    name: focused ${{ matrix.label }}
+            opts: "--subdir julia-base --lake-target JuliaLean.Proofs.base.math.Eval --theorem JuliaLean.MathFuncs.log2Pow2Exact_proven"
+            label: "Julia-Eval"
+    name: named ${{ matrix.label }}
     steps:
       - uses: actions/checkout@v4
         with:
