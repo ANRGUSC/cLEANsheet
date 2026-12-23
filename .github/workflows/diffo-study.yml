@@ -1,0 +1,82 @@
+name: Diffo paired audits
+on:
+  push:
+    branches: [experiment/diffo-20261223]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        include:
+          - repo: katzenpost/cborg
+            pin: '93021db64d6f6d931b75a2d00bbbc59aca7c88c7'
+          - repo: MilesCranmer/julia-in-lean
+            pin: 'de862b56ffbf2dd2ea210b82b3c235b0550624ec'
+          - repo: bergmannjg/time
+            pin: '398905ecd3d0480782702a5e247badd8b29c295b'
+          - repo: FalkorDB/FalkorDB
+            pin: 'add693e1a4d53fa32ac594c7da4867600f9442a0'
+          - repo: dsyme/raft-lean-squad
+            pin: 'ab7a184fbdfe22ac3b894e92791fb9f324e2ccbc'
+          - repo: NitheeshWorks/lean-jinja2
+            pin: '2677a3ec370b11375a25e85245a06598619f3576'
+          - repo: abreheret/lzstring-lean
+            pin: '3448b8468b437e7774783ca6fc2bb8baf790287b'
+          - repo: NitheeshWorks/lean-multipart
+            pin: '5041f40c823db7f4a1ad4c18ab38fca18565f384'
+          - repo: NotBad4U/term-rewriting-lean
+            pin: 'c7946a665c7b012566bbba3cb1fbc6f1c736749e'
+          - repo: openedges/elk-lean
+            pin: '56a01f0a3fe26ab8d1b4aea8cdeb5ffd876a7a45'
+          - repo: Broyojo/python-formalization
+            pin: 'c1c55b0b7c23208288c9604c1fa2faedfd42b586'
+          - repo: atlas-ignota/verified-fips-in-rust
+            pin: 'e85e6328692bd81ec4456d7f3fd4703a2bac2ebc'
+          - repo: scidonia/leanin
+            pin: 'a4a58bfea00fe28e54c572797389cbf5e54dfc12'
+          - repo: Beneficial-AI-Foundation/LeanPi
+            pin: '090999bd6842bf7acc7b0f5003e247248798f6ae'
+          - repo: Catenaris-Labs/deepseek-harness-proof
+            pin: '621399ef0b5345a4d9bfe2eed049dadc9b2140be'
+          - repo: yaojunhe123/FN
+            pin: '4c47509ca7894c5503e9530065daf2ea0fcab3d0'
+          - repo: amanmprojects/go-mcts
+            pin: 'b9acef73bb48216b46bd9defa704196a6cfd8871'
+          - repo: ryanncode/tensor-sieve
+            pin: '709d7998b0d9eaebc180fc67e1b09a174439db6a'
+          - repo: tydeu/lean4-partax
+            pin: 'cae09f613655da2ecae3f4e079fd8f9928159157'
+    name: audit ${{ matrix.repo }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts && npm run build:cli
+      - run: docker pull ghcr.io/anrgusc/cleansheet-sandbox:v2 || docker build -t ghcr.io/anrgusc/cleansheet-sandbox:v2 v2/sandbox
+      - name: Audit pinned source
+        env:
+          TARGET: ${{ matrix.repo }}
+          PIN: ${{ matrix.pin }}
+        run: |
+          mkdir out
+          git init ../subject
+          git -C ../subject fetch --depth=1 https://github.com/$TARGET.git "$PIN"
+          git -C ../subject checkout --detach FETCH_HEAD
+          test "$(git -C ../subject rev-parse HEAD)" = "$PIN"
+          node dist-cli/cleansheet-cli.mjs verify "$PWD/../subject" --force --owner "${TARGET%/*}" --repo "${TARGET#*/}" --commit-sha "$PIN" --image ghcr.io/anrgusc/cleansheet-sandbox:v2 --cpus 2 --memory 6g --pids-limit 512 --timeout 960 --max-read-bytes 16000000 --out "$PWD/out/result.json" --static-out "$PWD/out/static.json"
+      - if: always()
+        run: |
+          if test -f out/result.json; then jq -c '{build:.build.status,clean:.axioms.clean,count:.axioms.checkedTheorems}' out/result.json; fi
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: audit-${{ matrix.pin }}
+          path: out/*.json
