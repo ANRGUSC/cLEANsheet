@@ -13,35 +13,19 @@ jobs:
       max-parallel: 8
       matrix:
         include:
-          - repo: FalkorDB/FalkorDB
-            pin: "add693e1a4d53fa32ac594c7da4867600f9442a0"
-            opts: "--subdir proofs/lexer"
-            label: "FalkorDB-lexer"
-          - repo: FalkorDB/FalkorDB
-            pin: "add693e1a4d53fa32ac594c7da4867600f9442a0"
-            opts: "--subdir proofs/algo_udf"
-            label: "FalkorDB-algo"
-          - repo: Catenaris-Labs/deepseek-harness-proof
-            pin: "621399ef0b5345a4d9bfe2eed049dadc9b2140be"
-            opts: "--subdir lean/model"
-            label: "deepseek-model"
-          - repo: NitheeshWorks/lean-multipart
-            pin: "5041f40c823db7f4a1ad4c18ab38fca18565f384"
-            opts: "--lake-target LeanMultipart"
-            label: "LeanMultipart"
-          - repo: NotBad4U/term-rewriting-lean
-            pin: "c7946a665c7b012566bbba3cb1fbc6f1c736749e"
-            opts: "--lake-target TermRewritingLean"
-            label: "TermRewritingLean"
-          - repo: abreheret/lzstring-lean
-            pin: "3448b8468b437e7774783ca6fc2bb8baf790287b"
-            opts: "--lake-target LZString"
-            label: "LZString"
-          - repo: NitheeshWorks/lean-jinja2
-            pin: "2677a3ec370b11375a25e85245a06598619f3576"
-            opts: "--lake-target LeanJinja2"
-            label: "LeanJinja2"
-    name: scoped ${{ matrix.label }}
+          - repo: Beneficial-AI-Foundation/LeanPi
+            pin: "090999bd6842bf7acc7b0f5003e247248798f6ae"
+            opts: "--lake-target LeanPi"
+            label: "LeanPi-library"
+          - repo: MilesCranmer/julia-in-lean
+            pin: "de862b56ffbf2dd2ea210b82b3c235b0550624ec"
+            opts: "--subdir julia-base --lake-target JuliaLean.Proofs.base.math.Universal"
+            label: "Julia-Universal"
+          - repo: Broyojo/python-formalization
+            pin: "c1c55b0b7c23208288c9604c1fa2faedfd42b586"
+            opts: "--subdir lean --lake-target PyLean.CoreLibs.EnumDC.EnumClass"
+            label: "Python-EnumClass"
+    name: focused ${{ matrix.label }}
     steps:
       - uses: actions/checkout@v4
         with:
