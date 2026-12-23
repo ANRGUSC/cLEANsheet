@@ -13,19 +13,59 @@ jobs:
       max-parallel: 8
       matrix:
         include:
-          - repo: FalkorDB/FalkorDB
-            pin: "add693e1a4d53fa32ac594c7da4867600f9442a0"
-            opts: "--subdir proofs/lexer --theorem FalkorLexer.lexNum_slices_ascii --theorem FalkorLexer.lexNum_zero_exp"
-            label: "FalkorDB-named-lexer"
-          - repo: FalkorDB/FalkorDB
-            pin: "add693e1a4d53fa32ac594c7da4867600f9442a0"
-            opts: "--subdir proofs/algo_udf --theorem AlgoUdf.Marshal.fromJs_big --theorem AlgoUdf.Marshal.bigint_out_of_range"
-            label: "FalkorDB-named-udf"
-          - repo: MilesCranmer/julia-in-lean
-            pin: "de862b56ffbf2dd2ea210b82b3c235b0550624ec"
-            opts: "--subdir julia-base --lake-target JuliaLean.Proofs.base.math.Eval --theorem JuliaLean.MathFuncs.log2Pow2Exact_proven"
-            label: "Julia-Eval"
-    name: named ${{ matrix.label }}
+          - repo: boisgera/lz-string
+            pin: "2674e25dfdf402d137ccf7e439fa0afef77fa225"
+            opts: ""
+            label: "lz-string"
+          - repo: guidoiaquinti/go-formalization
+            pin: "e5b1c34e38823d7d9689241b7870fcfe8619ab60"
+            opts: ""
+            label: "go-formalization"
+          - repo: iasakura/lean-yjs
+            pin: "6a1bfe1949602ccc7596b24de0fb0555c5d158ae"
+            opts: ""
+            label: "lean-yjs"
+          - repo: Varifold-Lab/vdsi
+            pin: "d618cd8fcd9f2300a9dce3c1a77216508760e7c7"
+            opts: ""
+            label: "vdsi"
+          - repo: avg-netizen/logic-lineages-papers
+            pin: "3d2c4155acf71e29a7c37e223365e310639997ab"
+            opts: ""
+            label: "logic-lineages-papers"
+          - repo: jasondavies/queen-domination
+            pin: "6ccbc0bc1f8509384e6f44f23ce913ce215bb4c8"
+            opts: ""
+            label: "queen-domination"
+          - repo: aniJani/writ
+            pin: "fabf8a1a5c87a03dae51731aef895385015e6f38"
+            opts: ""
+            label: "writ"
+          - repo: Boarders/right-byte
+            pin: "8b9c8eebbe95011ee192d9b69350b68c07a68185"
+            opts: ""
+            label: "right-byte"
+          - repo: craftsoldier/zcash-sighash-lean
+            pin: "331906071948f0d4b66f2b7d40c66c6eabced7cf"
+            opts: ""
+            label: "zcash-sighash-lean"
+          - repo: michaelsproul/lean_milhouse
+            pin: "da5f71f7e48e25cd906aad16332afd88ed3c9917"
+            opts: ""
+            label: "lean_milhouse"
+          - repo: FrogBishop/Grid-Forest
+            pin: "f66a8c40edb5704cefb4a1e43a34aaff1c362956"
+            opts: ""
+            label: "Grid-Forest"
+          - repo: vlad902/dart-lean
+            pin: "7352d5a18ad0201f0eb1b4433b28104ed98b6aef"
+            opts: ""
+            label: "dart-lean"
+          - repo: warrensmith-omega/evidence-audit
+            pin: "53f7f3d581b57236fb25e688cf22f222e6e1416d"
+            opts: ""
+            label: "evidence-audit"
+    name: exploratory ${{ matrix.label }}
     steps:
       - uses: actions/checkout@v4
         with:
