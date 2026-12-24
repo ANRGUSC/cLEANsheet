@@ -20,6 +20,12 @@ Among entries outside Statements.lean, 11/102 release entries and 3/74 controls 
 - Canon/FieldTheoryResults/BVBFV/Statements.lean had only sorry at 212 in the named theorem.
 - Canon/HigherCat/DualizableObject.lean had no signal in IsAdjunctionCellOf or IsAdjointPairOf. The auditors questioned freedom to move endpoints. Testing that concern requires examining the binders and comparing with the cited definition.
 
+## Data and verification
+
+[Declaration-level results](results.csv) include all 239 rows and retain the unmatched control. The grade field holds the audit grade for release rows or declaration kind for controls. Each hit records the check name and its source line. The interval ends at the inclusive line in the through column. The script checks all five nonaggregate groups against [the original counts](summary.csv) before writing the CSV.
+
+The [GitHub Actions rerun](https://github.com/ANRGUSC/cLEANsheet/actions/runs/51512736892) used Node 24.24.0 and the sparse instructions below. The Git blob ID of the saved table matched the runner's output. Verify a regenerated CSV with `sha256sum results.csv`. The expected digest is `db7cd0431da48667cfd7ba0d907db4fa10fa20f31165063da613b929beacbbfb`.
+
 ## Reproduce
 
 Use clean working trees of [cLEANsheet 2.11.0](https://github.com/ANRGUSC/cLEANsheet/tree/803e3e8a6c46851a95d466357c56e98da88a0706) and [quantum-topology](https://github.com/formal-math-library/quantum-topology/tree/4934c65b02a1a91fbdcd7ddc4a69bfd1e335ccbf). Check these revisions with git rev-parse HEAD. From this directory run the following using Python 3 and Node 24.24.0.
@@ -45,7 +51,7 @@ git diff --exit-code 803e3e8a6c46851a95d466357c56e98da88a0706 -- ../../src/core
 python3 run.py ../.. "$q"
 ```
 
-This regenerates results.csv. Paths there are relative to library/. Inputs were fetched at the linked commits. The script uses every row of audit/known-faults.csv and all distinct-name “no fault found” cases from audit/9a-changed-declarations-all-items.csv in those 113 files. From other files it takes 64 definitions and 32 statements in ascending SHA-256 order of declaration name, excluding release names. One control name was absent from the current Kontsevich/IntegralTreePart/Statements.lean and was excluded from counts. 237 names matched exactly. GradedCombinatorialObject matched by unique final name.
+This regenerates results.csv in the current directory. Paths there are relative to library/. Inputs were fetched at the linked commits. The script uses every row of audit/known-faults.csv and all distinct-name “no fault found” cases from audit/9a-changed-declarations-all-items.csv in those 113 files. From other files it takes 64 definitions and 32 statements in ascending SHA-256 order of declaration name, excluding release names. One control name was absent from the current Kontsevich/IntegralTreePart/Statements.lean and was excluded from counts. 237 names matched exactly. GradedCombinatorialObject matched by unique final name.
 
 The harness runs unmodified scanLeanCorpus once per complete file (205), modeling Canon library files with no comparator. It uses the uncapped scanTotalizationHazardsInFile output and checks counts against scanLeanCorpus. A synthetic probe checks comment suppression, sorry, axiom and division. Each indexed declaration is assigned lines up to the next indexed declaration or end of file. Unindexed constructs may be included. Hits retain one-based source lines. Counts are declarations with any such signal, excluding positive audit commands and benign notation. No other selected signal fired. No repository grade, transitive dependency scan, proof build, kernel verification or source adjudication was performed.
 

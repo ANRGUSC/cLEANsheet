@@ -1,0 +1,240 @@
+group,grade,file,declaration,match,line,through,hits
+release,"major, stated openly",Canon/DefectTQFT/RTDefect/Statements.lean,DefectTQFT.RTDefect.exists_rtDefectTheory,exact,41,85,sorryHits@80 division@51 division@52 division@58 division@58
+release,"major, stated openly",Canon/FieldTheoryResults/BVBFV/Statements.lean,FieldTheoryResults.BVBFV.bfLikeModel_isAtiyahSegalTheory,exact,114,215,sorryHits@212
+release,"major, stated openly",Canon/HigherCat/DualizableObject.lean,HigherCat.IsTwoDualizableObject.IsAdjointPairOf,exact,97,105,
+release,"major, stated openly",Canon/HigherCat/DualizableObject.lean,HigherCat.IsTwoDualizableObject.IsAdjunctionCellOf,exact,63,96,
+release,minor,Canon/RingTheory/Perfectoid/PeriodRing.lean,ACrys,exact,263,272,
+release,minor,Canon/AlgebraicGeometry/EtaleCohomology/LFunction.lean,AlgebraicGeometry.ClosedPointFrobenius,exact,59,82,
+release,minor,Canon/RepresentationTheory/GeometricLanglands/DrinfeldCompactification.lean,AlgebraicGeometry.Drinfeld.DrinfeldQ.Marked,exact,156,168,
+release,minor,Canon/AlgebraicGeometry/IndScheme/Basic.lean,AlgebraicGeometry.IsStrictIndScheme,exact,40,42,
+release,minor,Canon/AlgebraicGeometry/EtaleCohomology/LefschetzPencil.lean,AlgebraicGeometry.LefschetzPencil.VanishingCycleData,exact,64,184,inverse@108
+release,minor,Canon/AlgebraicGeometry/DModule/DifferentialOperator.lean,AlgebraicGeometry.Scheme.Foliation.LambdaModule,exact,617,624,
+release,minor,Canon/NumberTheory/ArithmeticDuality/CompactSupport.lean,AlgebraicGeometry.Scheme.weilDivisorSheaf,exact,99,113,
+release,minor,Canon/AlgebraicGeometry/Perfect/Greenberg.lean,AlgebraicGeometry.compactSupportConePresheaf,exact,431,460,
+release,minor,Canon/NumberTheory/Motive/SemisimpleIsocrystal.lean,AlgebraicTorus.crystallineFunctor,exact,141,145,
+release,minor,Canon/FieldTheory/BVBFV/InteractingTheory/Statements.lean,BVBFV.bf_splitChernSimons_isPerturbativeBVBFVTheory,exact,61,144,sorryHits@141
+release,minor,Canon/FieldTheory/BVBFV/ModifiedMasterEquation/Statements.lean,BVBFV.feynmanState_satisfiesModifiedQME,exact,52,84,sorryHits@81
+release,minor,Canon/FieldTheory/BV/LocalConstancy/Statements.lean,BVTheory.observables_isLocallyConstantOnBalls,exact,54,97,sorryHits@94
+release,minor,Canon/BlobComplex/Glued.lean,BlobComplex.SystemOfFields.LocalRelations.gluedBlobComplex,exact,93,100,
+release,minor,Canon/BlobComplex/Glued.lean,BlobComplex.SystemOfFields.LocalRelations.gluedBlobLabels,exact,45,55,
+release,minor,Canon/Algebra/Vertex/ConformalModuli.lean,CFT.ModuliSpace,exact,172,189,
+release,minor,Canon/RepresentationTheory/Modular/Koszul/Parity.lean,CategoryTheory.BottSamelsonDatum.ForgetToMixed,exact,140,162,
+release,minor,Canon/AlgebraicTopology/Spectrum/Diagram/Module.lean,CategoryTheory.FunctorWithSmashProduct,exact,111,137,
+release,minor,Canon/CategoryTheory/Bicategory/Monoidal/Fusion/Examples.lean,CategoryTheory.GradedDelooping.CrossedMonoidal,exact,150,186,inverse@168 inverse@179
+release,minor,Canon/AlgebraicTopology/Spectrum/Symmetric/Operad/ModelStructure.lean,CategoryTheory.MonoidalOperad.MonadStructure.PushoutFiltration,exact,327,365,
+release,minor,Canon/AlgebraicTopology/TQFT/TCFT/Basic.lean,CategoryTheory.OpenClosedInclusions,exact,206,226,
+release,minor,Canon/RepresentationTheory/Hecke/Cells/Twisted.lean,CategoryTheory.PeriodicFunctor,exact,49,63,
+release,minor,Canon/AlgebraicTopology/Quasicategory/Cosmos/Basic/Cosmological.lean,CategoryTheory.SimplicialCategory.QuasiPseudofunctor.IsCosmosBiequivalence,exact,22,25,
+release,minor,Canon/AlgebraicGeometry/Group/Action/HyperbolicRestriction.lean,CategoryTheory.Triangulated.FourFunctorFormalism.HyperbolicDiagram,exact,475,496,
+release,minor,Canon/Geometry/Manifold/ChernSimons/Perturbative.lean,ChernSimons.torusKnotCommutator,exact,81,86,division@82
+release,minor,Canon/ClarkMorrisonWalker/Composition.lean,ClarkMorrisonWalker.DisorientedSurface.comp,exact,797,812,
+release,minor,Canon/CobordismLurie/FibrewiseBounded/Statements.lean,CobordismLurie.isWeakEquivalence_toFib,exact,27,47,sorryHits@44
+release,minor,Canon/AlgebraicTopology/Spectrum/LSpectrum/Basic.lean,ComplementaryLemmas.SmashMap,exact,32,38,
+release,minor,Canon/AlgebraicTopology/Spectrum/LSpectrum/Basic.lean,CoordinateFree.LSmashStructure,exact,60,157,
+release,minor,Canon/AlgebraicTopology/Spectrum/SModule/Derived.lean,CoordinateFree.LSmashStructure.SAlgebra.CofibrantReplacement,exact,50,69,
+release,minor,Canon/CraneYetter/StateSpace.lean,CraneYetter.IsSimpleLabelling,exact,93,107,
+release,minor,Canon/DefectTQFT/Bord/Bordism.lean,DefectTQFT.DefectBordism.Equivalent,exact,275,283,
+release,minor,Canon/DefectTQFT/Bord/DefectData.lean,DefectTQFT.DefectData,exact,117,135,
+release,minor,Canon/DefectTQFT/Bord/Category.lean,DefectTQFT.DefectObj.category,exact,158,178,
+release,minor,Canon/DerivedGeometry/DGCategory/Continuous.lean,DerivedGeometry.CocompleteDGCategory,exact,44,67,
+release,minor,Canon/DerivedGeometry/SupportedCoherent.lean,DerivedGeometry.Prestack.Singularities,exact,82,86,
+release,minor,Canon/DerivedGeometry/SingularityFunctional.lean,DerivedGeometry.Prestack.singularityFibre,exact,197,234,
+release,minor,Canon/DerivedGeometry/SmoothPoints.lean,DerivedGeometry.Prestack.smoothPoints,exact,62,68,
+release,minor,Canon/DerivedGeometry/SupportedCoherent.lean,DerivedGeometry.Prestack.supportedCoherent,exact,204,222,
+release,minor,Canon/DerivedGeometry/Crystals/Statements.lean,DerivedGeometry.crystals_equiv_dModules,exact,39,62,sorryHits@59
+release,minor,Canon/AlgebraicTopology/Spectrum/PowerOperation/Tate/WittNorm.lean,EInfinityRingSpace.SphericalWittVectors,exact,20,45,
+release,minor,Canon/AlgebraicGeometry/Spectral/ZariskiSpectrum.lean,EInfinityRingSpace.mappingSpace,exact,38,41,
+release,minor,Canon/RepresentationTheory/Endoscopy/OrbitalIntegral.lean,Endoscopy.KappaOrbitalData,exact,81,108,inverse@88
+release,minor,Canon/RepresentationTheory/Modular/Block.lean,FDRep.height,exact,196,201,
+release,minor,Canon/FieldTheoryResults/ConformalNets/VacuumFusion.lean,FieldTheoryResults.ConformalNets.VacuumFusion,exact,84,102,
+release,minor,Canon/FloerAnalysis/BasedCobordism.lean,FloerAnalysis.BasedCobordism,exact,67,87,
+release,minor,Canon/RingTheory/FormalGroup/FormalAModule/GeneralizedLubinTate.lean,FormalAModule.LubinTateSetting,exact,37,51,nat_subtraction@43
+release,minor,Canon/FurtherProofs/OoguriVafa/Statements.lean,FurtherProofs.ooguriVafa_knot,exact,115,152,sorryHits@149
+release,minor,Canon/FurtherProofs/OoguriVafa/Statements.lean,FurtherProofs.ooguriVafa_unknot,exact,54,114,sorryHits@93
+release,minor,Canon/FurtherTheory/StolzTeichner/Bordism.lean,FurtherTheory.Bordism.Map,exact,326,337,
+release,minor,Canon/FurtherTheory/GraphHQFT/RibbonGraph.lean,FurtherTheory.GraphHQFT.RibbonGraph,exact,83,115,
+release,minor,Canon/Models/FurtherTheory/ModifiedSixJ/BasicData.lean,FurtherTheory.PublishedSixJ.BasicData,exact,88,100,
+release,minor,Canon/Models/FurtherTheory/ModifiedSixJ/SlTwo.lean,FurtherTheory.PublishedSixJ.slTwoChoice,exact,147,150,
+release,minor,Canon/NumberTheory/Automorphic/ArthurClassification/TwistedEndoscopy.lean,GlobalLanglandsGroup,exact,388,447,inverse@416 inverse@424 inverse@441
+release,minor,Canon/RepresentationTheory/Modular/GradedForm/SForm.lean,GradedCombinatorialObject,unique leaf,581,595,
+release,minor,Canon/AlgebraicGeometry/GromovWitten/ResolvedConifold/Statements.lean,GromovWitten.gopakumarVafa_resolvedConifold,exact,125,175,sorryHits@149 division@148
+release,minor,Canon/AlgebraicTopology/HQFT/GradedStateSum.lean,HQFT.IsGradedStateSum,exact,167,183,
+release,minor,Canon/HigherCat/Adjoints.lean,HigherCat.AdmitsAdjoints.IsAdjointPair,exact,152,166,
+release,minor,Canon/HigherCat/Adjoints.lean,HigherCat.AdmitsAdjoints.IsAdjunctionCell,exact,117,151,
+release,minor,Canon/HigherCat/Adjoints.lean,HigherCat.AdmitsAdjoints.IsHorizontalComposite,exact,65,116,
+release,minor,Canon/HigherCat/HoMonoidal.lean,HigherCat.InducedComparisons,exact,111,166,
+release,minor,Canon/HigherCat/DualizableObject.lean,HigherCat.IsTwoDualizableObject.IsDualityOf,exact,123,130,
+release,minor,Canon/HigherFusion/FusionTwo/MoritaEquivalence.lean,HigherFusion.AreMoritaEquivalent,exact,42,52,
+release,minor,Canon/HigherFusion/FusionTwo/Classification/BZTwo.lean,HigherFusion.Superspace,exact,170,173,
+release,minor,Canon/AlgebraicTopology/ModelCategory/Monoidal.lean,HomotopicalAlgebra.MonoidalModelCategory,exact,86,92,
+release,minor,Canon/CategoryTheory/Linear/TwoVectorSpace/KapranovVoevodsky/InnerProduct.lean,InnerProductTwoVectorSpace,exact,22,32,
+release,minor,Canon/AlgebraicTopology/InstantonFloer/Singular/Category.lean,InstantonFloer.IsFloerExcision,exact,692,708,inverse@697 inverse@705 inverse@705
+release,minor,Canon/InstantonFloer/Webs/Cobordism.lean,InstantonWeb.Foam.regularTetrahedralPoints,exact,463,468,
+release,minor,Canon/KLR/BraidingFunctor.lean,KLR.ComplexGradedModules,exact,47,54,
+release,minor,Canon/KTheory/ThomClass/PushPull.lean,KTheory.KOrientation.Identification,exact,48,59,
+release,minor,Canon/KTheory/ThomClass/KOrientedBundle.lean,KTheory.KOrientedBundle,exact,231,245,
+release,minor,Canon/KTheory/TwistingPower/Exterior.lean,KTheory.Twisting.exterior,exact,233,262,
+release,minor,Canon/Gauge/NahmPole/UniformlyDegenerate.lean,KapustinWitten.IsEllipticUniformlyDegenerateOn,exact,65,78,deriv@72
+release,minor,Canon/Topology/MappingClassGroup/CentralExtension.lean,LabeledSurface.ExtendedMappingClassGroup,exact,98,100,
+release,minor,Canon/LanglandsStatement/RankOne/Statements.lean,LanglandsStatement.fourierTransform_rankOne,exact,43,73,sorryHits@70
+release,minor,Canon/LanglandsStatement/SatakeTorus/Statements.lean,LanglandsStatement.satake_for_a_torus,exact,51,92,sorryHits@87
+release,minor,Canon/RepresentationTheory/Modular/MomentGraph/Sheaf.lean,MomentGraph.Sheaf,exact,110,123,
+release,minor,Canon/RepresentationTheory/Modular/Block.lean,MonoidAlgebra.IsSourceIdempotent,exact,146,161,
+release,minor,Canon/RepresentationTheory/Modular/Block.lean,MonoidAlgebra.blockDefect,exact,183,195,inf_sup@184
+release,minor,Canon/Geometry/Manifold/Foliation/MorseSmale.lean,MorseSmaleFoliation,exact,82,111,
+release,minor,Canon/Topology/Knot/Tangle/Category.lean,OrientedTangleObj,exact,66,80,
+release,minor,Canon/StatementNotions/PLFields.lean,PLBlob.SystemOfFields,exact,142,222,inverse@191 inverse@192 inverse@192
+release,minor,Canon/BlobComplex/Action/Statements.lean,PLBlob.exists_homeoChains_action,exact,54,79,sorryHits@74 inverse@59
+release,minor,Canon/AlgebraicTopology/Spectrum/Thom/Pin2/Transfer/HPInfinity.lean,Quaternion.HPInfinityTransfer,exact,14,19,
+release,minor,Canon/Geometry/SkeinCount/Scheme/Statements.lean,SkeinsOnBranes.skeinCount_knotLagrangian_invariant,exact,78,122,sorryHits@119
+release,minor,Canon/Geometry/Manifold/Bordism/Halation.lean,SmoothManifoldCat.InteriorEmbedding,exact,127,141,
+release,minor,Canon/Geometry/Manifold/Bordism/Halation.lean,SmoothManifoldCat.InteriorEmbedding.restrict,exact,233,246,
+release,minor,Canon/StatementNotions/VirtualClass.lean,StatementNotions.GromovWitten.virtualIntegral,exact,89,97,
+release,minor,Canon/StatementNotions/Supercohomology.lean,StatementNotions.SupercohomologyModPoint,exact,110,119,
+release,minor,Canon/QuantumRep/SUn/Laszlo/Statements.lean,StatementNotions.carriesHitchinToWZW_thetaIdentification,exact,37,54,sorryHits@49
+release,minor,Canon/Sutured/KnotClosure.lean,Sutured.KnotClosure,exact,47,104,
+release,minor,Canon/TensorCat/TC/Presentation/Statements.lean,TensorCat.exists_tcPresentation,exact,45,60,sorryHits@49
+release,minor,Canon/Triangulation/PositiveOrdering.lean,TriangulationB.IsPositiveOrdering,exact,79,85,
+release,minor,Canon/Trisection/Invariant.lean,Trisection.IsInvariantValue,exact,63,69,
+release,minor,Canon/RepresentationTheory/Categorification/TwoKacMoody/Representation/Simple.lean,TwoKacMoody.TildeAction,exact,758,773,
+release,from the literature,Canon/RingTheory/Bialgebra/FilteredGraded.lean,DecreasingFiltration.IsBialgebraFiltration,exact,70,83,
+release,from the literature,Canon/RingTheory/Bialgebra/FilteredGraded.lean,DecreasingFiltration.IsCoalgebraFiltration,exact,52,69,
+release,from the literature,Canon/DefectTQFT/Gray/Diagram.lean,DefectTQFT.LineLabel,exact,168,178,
+release,from the literature,Canon/FactorizationHomology/MarkedPointModule/Statements.lean,FactorizationHomology.nonempty_end_linearEquiv_reduction,exact,94,153,sorryHits@150
+release,from the literature,Canon/FoamCategories/Webster/Coevaluation.lean,FoamCat.Webster.capScalar,exact,379,387,
+release,from the literature,Canon/FoamCategories/Webster/Coevaluation.lean,FoamCat.Webster.coevaluationBimodule,exact,725,735,
+release,from the literature,Canon/RingTheory/FormalGroup/FormalAModule/RingOfCurves.lean,FormalGroup.globalLubinTateLog,exact,181,192,
+release,from the literature,Canon/GukovManolescu/Statements.lean,GukovManolescu.exists_series_hasExpExpansion,exact,67,106,sorryHits@82 inverse@69 inverse@70 inverse@71 inverse@72
+release,from the literature,Canon/GukovManolescu/Statements.lean,GukovManolescu.exists_series_operatorAction_eq_zero,exact,107,159,sorryHits@128 inverse@109 inverse@109 inverse@110 inverse@111 inverse@112 inverse@113 inverse@114 inverse@115 inverse@116 inverse@117 inverse@118 inverse@123 inverse@123 inverse@125
+release,from the literature,Canon/GukovManolescu/Statements.lean,GukovManolescu.exists_series_recovers_expansion,exact,160,214,sorryHits@189 inverse@162 inverse@162 inverse@163 inverse@164 inverse@165 inverse@166 inverse@167 inverse@168 inverse@169 inverse@170 inverse@171 inverse@175 inverse@175 inverse@177
+release,from the literature,Canon/HigherCat/LocalSystem.lean,HigherCat.LocalSystem,exact,290,300,
+release,from the literature,Canon/HigherCat/LocalSystem.lean,HigherCat.LocalSystemStep,exact,48,92,
+release,from the literature,Canon/Tangle/Higher/Evaluation/Statements.lean,HigherTangle.exists_isKMonoidal_and_isWeakEquivalence_evalAt_point,exact,75,86,sorryHits@83
+release,from the literature,Canon/Homfly/CrossingCurlSkein.lean,Homfly.CrossingCurlSkein,exact,50,62,
+release,from the literature,Canon/Kirby/KerlerLyubashenko/Factorizable/Statements.lean,Kirby.kerlerLyubashenko_map_eq_of_boundary_of_signature,exact,47,95,sorryHits@79 inverse@66 inverse@71
+release,from the literature,Canon/Kuperberg/FramedObject.lean,Kuperberg.Integrals.IsFramedValue,exact,265,271,
+release,from the literature,Canon/Kuperberg/Hennings/Statements.lean,Kuperberg.exists_isFramedValue_and_isValue_drinfeldDouble,exact,64,95,sorryHits@92 inverse@77 inverse@79
+release,from the literature,Canon/GPPV/Conjecture/Statements.lean,Manifold3.exists_series_sum_radialLimit_eq_wrt,exact,58,110,sorryHits@107
+release,from the literature,Canon/OblomkovRozansky/BraidComplex.lean,OblomkovRozansky.braidComplex,exact,58,73,
+release,from the literature,Canon/OblomkovRozansky/BraidComplex/Word.lean,OblomkovRozansky.letterFactorization,exact,30,41,
+release,from the literature,Canon/Geometry/Manifold/Stratified/Bordism.lean,OrientedStrata.Hom,exact,125,141,
+release,from the literature,Canon/AlgebraicGeometry/Hamiltonian/Variety.lean,PoissonAlgebra.IsHolomorphicSymplecticVariety,exact,55,71,
+release,from the literature,Canon/Published5/FilteredBialgebra.lean,Published5.IsFilteredBialgebra,exact,29,36,
+release,from the literature,Canon/Published5/ModuliRepresentation.lean,Published5.ModuliRepresentation,exact,79,132,inverse@91 inverse@95 inverse@95
+release,from the literature,Canon/QuantumGroup/Yangian/GautamToledanoLaredo/Statements.lean,QuantumGroup.Yangian.exists_functor_stripModules,exact,46,86,sorryHits@75
+release,from the literature,Canon/RingTheory/NoncommutativeTorus/Groebner.lean,QuantumTorus.IsMinimalGroebnerBasis,exact,142,148,
+release,from the literature,Canon/Skein/Relative.lean,Skein.IsRelLink,exact,204,231,
+release,from the literature,Canon/Soergel/MellitHomology.lean,Soergel.mellitHHH,exact,328,333,
+release,from the literature,Canon/StateIntegral/Statements.lean,StateIntegral.value_one_two_rational,exact,114,183,sorryHits@165
+release,from the literature,Canon/StateIntegral/Statements.lean,StateIntegral.value_two_three_rational,exact,184,221,sorryHits@218
+release,from the literature,Canon/Geometry/Manifold/Stratified/Bordism.lean,StratifiedManifoldWithBoundary.Hom,exact,232,247,
+release,from the literature,Canon/WFoam/Compatible/Statements.lean,WFoamB.exists_compatible_expansion,exact,46,65,sorryHits@62
+release,from the literature,Canon/WFoam/Expansion/Statements.lean,WFoamB.expansions_wTF_equiv_even_solutions,exact,44,100,sorryHits@70
+release,from the literature,Canon/WFoam/Expansion/Statements.lean,WFoamB.expansions_wTFo_equiv_solutions,exact,101,120,sorryHits@117
+same file,definition,Canon/DefectTQFT/Gray/Diagram.lean,DefectTQFT.LineVertex,exact,134,167,
+same file,definition,Canon/FurtherTheory/StolzTeichner/Bordism.lean,FurtherTheory.Bordism.refl,exact,281,325,
+same file,definition,Canon/FurtherTheory/StolzTeichner/Bordism.lean,FurtherTheory.Collar,exact,51,75,
+same file,definition,Canon/FurtherTheory/StolzTeichner/Bordism.lean,FurtherTheory.Collar.Map,exact,117,122,
+same file,definition,Canon/InstantonFloer/Webs/Cobordism.lean,InstantonWeb.EndPerturbation,exact,108,129,
+same file,definition,Canon/KTheory/TwistingPower/Exterior.lean,KTheory.Twisting,exact,154,203,
+same file,definition,Canon/Kuperberg/FramedObject.lean,Kuperberg.Integrals.IsDiagramValue,exact,181,238,
+same file,statement,Canon/QuantumGroup/Yangian/GautamToledanoLaredo/Statements.lean,QuantumGroup.Yangian.exists_fullyFaithful_gtlFunctor,exact,87,110,sorryHits@107
+same file,definition,Canon/Skein/Relative.lean,Skein.IsDirectedRelLink,exact,232,255,
+same file,definition,Canon/Skein/Relative.lean,Skein.IsRelSkeinTriple,exact,372,394,
+same file,definition,Canon/Trisection/Invariant.lean,Trisection.IsInvariantValueAt,exact,41,62,inverse@44
+other file,definition,Canon/StatementNotions/WebsterWilliamson/PointwiseWeights.lean,WebsterWilliamson.IsPointwisePure,exact,34,44,
+other file,definition,Canon/StatementNotions/StepMap.lean,StatementNotions.IsStepMap,exact,41,80,
+other file,definition,Canon/FieldTheoryResults/ConformalNets/Tensor.lean,FieldTheoryResults.ConformalNets.IsRightUnitMap,exact,102,125,
+other file,definition,Canon/StatementNotions/WebsterWilliamson/PointwiseWeights.lean,WebsterWilliamson.HasPointwiseWeights,exact,45,50,
+other file,definition,Canon/FloerAnalysis/Naturality/TriangleStep/Admissible.lean,FloerAnalysis.IsStronglyAdmissibleTriple,exact,89,97,
+other file,definition,Canon/FieldTheoryResults/BVBFV/ResidualSpace.lean,FieldTheoryResults.BVBFV.ResidualSpace.ofBases,exact,199,269,
+other file,definition,Canon/BorderedFloer/HolomorphicCurves.lean,BorderedFloer.AnalyticBorderedDiagram.curveCount,exact,389,396,
+other file,definition,Canon/FurtherTheorems/FramedKnotDGA.lean,FurtherTheorems.FramedKnotDGA.ngRightMatrix,exact,120,126,
+other file,definition,Canon/QuantumTeichmuller/OrderedTriangulation/Space.lean,QuantumTeichmuller.OrderedTriangulation.space,exact,37,42,
+other file,definition,Canon/FieldTheoryResults/ConformalNets/Tensor.lean,FieldTheoryResults.ConformalNets.IsTensorMap,exact,41,58,
+other file,definition,Canon/ConformalNet/Fusion.lean,ConformalNet.Sector.IsHorizontalFusion,exact,295,312,
+other file,definition,Canon/HigherFusion/FusionTwo/IsSuspension.lean,HigherFusion.IsSuspension,exact,52,76,
+other file,definition,Canon/AlgebraicGeometry/Grassmannian/WeightFiltration/Hypercovering.lean,FurtherNotions.CompactifiedHypercovering,exact,59,87,inverse@72
+other file,definition,Canon/StatementNotions/Trifunctor.lean,StatementNotions.Trifunctor.HTA1,exact,245,279,
+other file,definition,Canon/FieldTheory/WeissDescent/Completed.lean,FurtherNotions.PrefactorizationAlgebra.IsCompleteFiltration,exact,38,57,
+other file,definition,Canon/Diagram/Linking.lean,Diagram.PD.linkingMatrix,exact,98,104,
+other file,definition,Canon/BorderedFloer/Invariants/HatBoundary.lean,HeegaardFloer.AnalyticDiagram.hatBoundaryMap,exact,42,57,
+other file,definition,Canon/Homfly/TorusSkein.lean,Homfly.TorusAlgebra.decorate,exact,66,80,
+other file,definition,Canon/HeegaardFloer/AbsoluteGrading.lean,FloerAnalysis.IsLiftedGrading,exact,66,77,
+other file,definition,Canon/Lasagna/Theory.lean,Lasagna.Filling,exact,253,285,
+other file,definition,Canon/FieldTheoryResults/Dicategory/Data.lean,FieldTheoryResults.Dicategory.AssociatorTransformations,exact,783,841,
+other file,definition,Canon/AlgebraicGeometry/Moduli/UnitalCohFT.lean,UnitalCohFT.degreeZero,exact,197,229,
+other file,definition,Canon/FurtherTheory/GraphHQFT/Gluing/Surface.lean,FurtherTheory.GraphHQFT.MarkedSurface.IsoOnto,exact,278,300,
+other file,definition,Canon/QuantumRep/SUn/Prequantum.lean,QuantumRep.SUn.QuantumModuli.CircleBundle,exact,304,312,
+other file,definition,Canon/PlaneCurve/WeightSeries.lean,PlaneCurve.nestedWeightFiltration,exact,34,42,
+other file,definition,Canon/InstantonFloer/Closed/Complex.lean,InstantonFloer.Closed.trajectoryOrbits,exact,258,274,
+other file,definition,Canon/StatementNotions/SimplicialMonoidChains/Shuffle.lean,StatementNotions.shuffleChain,exact,57,65,
+other file,definition,Canon/DefectTQFT/RTDefect/PointLabels/SphereDrawing.lean,DefectTQFT.RTDefect.SphereDrawing,exact,178,212,
+other file,definition,Canon/FoamCategories/Sl2/SkewHoweRepresentation.lean,FoamCat.Sl2.generatorFoam,exact,301,309,
+other file,definition,Canon/AltlandZirnbauer/Crystalline.lean,AltlandZirnbauer.LatticeSymmetry.Symmorphic.IsRestriction,exact,189,210,
+other file,definition,Canon/HigherFusion/GappedBoundary/BoundaryTheory.lean,HigherFusion.IsNonzeroBoundaryTheory,exact,126,142,
+other file,definition,Canon/DefectTQFT/TuraevViro/OrbifoldDatum.lean,DefectTQFT.IsSphericalOrbifoldDatum,exact,93,101,
+other file,definition,Canon/Homfly/FramedAnnulus/SkeinCount/Conifold.lean,SkeinCount.IsResolvedConifold,exact,41,61,
+other file,definition,Canon/Topology/Stratified/Conical/Families.lean,Topology.snglrTensorNerve,exact,277,283,
+other file,definition,Canon/ChainFactorization/CubeNerve.lean,ChainFactorization.cubesAsNerve,exact,186,191,
+other file,definition,Canon/FieldTheory/BV/QuantumObservables.lean,BVTheory.Quantisation.observablesDual,exact,153,176,
+other file,definition,Canon/FurtherTheory/StolzTeichner/UnderlyingSpectrum.lean,FurtherTheory.underlyingSpectrum,exact,45,74,
+other file,definition,Canon/KnotContact/LegendrianTorus.lean,KnotContact.LegendrianIsotopic,exact,48,54,
+other file,definition,Canon/VonNeumann/HilbertTensor.lean,VonNeumannAlgebra.HilbertTensor,exact,36,45,
+other file,definition,Canon/DefectTQFT/Gray/DualOperations.lean,DefectTQFT.GrayDualOperations.Realisation,exact,99,129,
+other file,definition,Canon/InstantonFloer/Orientation/SobolevSections.lean,SingularInstanton.SobolevData.IsTransportSign,exact,227,235,
+other file,definition,Canon/FieldTheoryResults/ConformalNets/TensorStructure.lean,FieldTheoryResults.ConformalNets.NetTensor,exact,35,43,
+other file,definition,Canon/StatementNotions/SignedTriangleMap.lean,StatementNotions.HasCoefficients,exact,44,53,
+other file,definition,Canon/ClarkMorrisonWalker/MoveThree.lean,ClarkMorrisonWalker.IsThirdMoveMap,exact,414,423,
+other file,definition,Canon/CategoryTheory/Linear/RightModules/LinearBimodule.lean,CategoryTheory.Linear.RightModule.IsLinearBimodule,exact,40,46,
+other file,definition,Canon/HigherFusion/GappedBoundary/CatCPresentation.lean,HigherFusion.CatCPresentation,exact,183,199,
+other file,definition,Canon/Topology/Stratified/Conical/Families.lean,Topology.snglrTensorNerve.proj,exact,284,291,
+other file,definition,Canon/FurtherTheory/GraphHQFT/SurgeryPresentation.lean,FurtherTheory.GraphHQFT.SurgeryPresentation.graphValue,exact,431,441,
+other file,definition,Canon/FoamCategories/Kirby/Satellite.lean,FoamCat.IsAnnulusDeath,exact,344,361,
+other file,definition,Canon/FurtherNotions/SurfaceGluing/CutTwice.lean,DefectTQFT.FRS.CapPairs,exact,56,102,
+other file,definition,Canon/FieldTheoryResults/ConformalNets/ThreeCategory/Interchange.lean,FurtherTheory.ConformalNets.IsLeftDewhiskerMap,exact,201,236,
+other file,definition,Canon/FurtherNotions/WeilPetersson.lean,FurtherNotions.WeilPetersson.QuadraticDifferential,exact,57,60,
+other file,definition,Canon/Supergeometry/EuclideanFieldTheory.lean,Supermanifold.EuclideanBordism.twist,exact,140,168,
+other file,definition,Canon/FurtherNotions/SeamMoves.lean,FurtherNotions.IsSMove,exact,131,140,
+other file,definition,Canon/FockRosly/GraphAlgebra.lean,Combinatorics.CiliatedGraph.holonomyEntry,exact,469,476,
+other file,definition,Canon/TopologicalTheories/Excision/Cobordism.lean,FarTopology.Excision.CobordismData.HasIndex,exact,441,448,
+other file,definition,Canon/Geometry/Manifold/FlatConnection/GaugeModuli.lean,FlatConnection.boundaryGaugeModuli,exact,152,157,
+other file,definition,Canon/StatementNotions/MonoidalPseudofunctor.lean,StatementNotions.WeakMonoid,exact,38,47,
+other file,definition,Canon/AlgebraicGeometry/CautisKamnitzer/Scan.lean,CautisKamnitzer.TangleDiagram.scan,exact,37,42,
+other file,definition,Canon/KnotContact/Conormal.lean,KnotContact.HasNondegenerateChords,exact,125,132,
+other file,definition,Canon/DefectTQFT/Orbifold/DualGraph/Ribbonisation.lean,DefectTQFT.SpecialOrbifoldDatum.discLabel,exact,169,176,
+other file,definition,Canon/InstantonFloer/CobordismSign.lean,SingularInstanton.endOrientations,exact,223,234,
+other file,definition,Canon/KTheory/TwistedBundle.lean,KTheory.AlgebraTwist.ModuleStructure,exact,279,291,
+other file,definition,Canon/InstantonFloer/FamilyCount.lean,SingularInstanton.IsSingularCobordism,exact,110,130,inverse@116 inverse@116 inverse@118 inverse@118
+other file,statement,Canon/Sutured/Floer/Statements.lean,Sutured.isSFH_invariance,exact,51,99,sorryHits@78
+other file,statement,Canon/KnotFloer/EulerCharacteristic/Statements.lean,KnotFloer.gradedEulerChar_hatHomology,exact,54,74,sorryHits@71
+other file,statement,Canon/InstantonFloer/Admissible/KnotHomology/Statements.lean,InstantonFloer.Admissible.KnotData.khi_genus,exact,104,121,sorryHits@112 inf_sup@109
+other file,statement,Canon/TopologicalTheories/ConformalBlocks/AndersenUeno/Statements.lean,FarTopology.ConformalBlocks.exists_isomorphism_skein_vacua,exact,32,46,sorryHits@43
+other file,statement,Canon/Jacobi/ChordSubstitution/Statements.lean,Jacobi.exists_chordSubstitution_anomalyCorrectedSeries,exact,95,137,sorryHits@134
+other file,statement,Canon/Kirby/HandlebodyPresentation/Statements.lean,Kirby.exists_equivalence_freeFactorizableBPHopfCat,exact,94,117,sorryHits@114
+other file,statement,Canon/ChernSimons/Classical/LineExtension/Statements.lean,ChernSimons.chernSimons_lineExtension,exact,39,83,sorryHits@80
+other file,statement,Canon/InstantonFloer/Webs/Functoriality/Statements.lean,InstantonWeb.exists_functorial_maps,exact,32,49,sorryHits@46
+other file,statement,Canon/WRT/IntegralLattice/Statements.lean,WRT.exists_basis_lattice,exact,46,65,sorryHits@53
+other file,statement,Canon/CGP/ReducedInvariant/Statements.lean,CGP.isRefinedTorsion_classCharacter_eq_isReducedValue_mul,exact,52,78,sorryHits@75
+other file,statement,Canon/Teichmuller/LambdaTwoForm/Statements.lean,Teichmuller.exists_weilPeterssonPullback_eq_smul_lambdaTwoForm,exact,45,78,sorryHits@75
+other file,statement,Canon/OblomkovRozansky/Statements.lean,OblomkovRozansky.braid_to_sheaf,exact,41,66,sorryHits@58
+other file,statement,Canon/DefectTQFT/Gray/Duals/Statements.lean,DefectTQFT.tZ_isLinearGrayCategoryWithDuals,exact,26,31,sorryHits@28
+other file,statement,Canon/QuantumGroup/QuantumDModule/Statements.lean,Hopf.RibbonCompletion.ellipticBraidGroup_action,exact,50,129,sorryHits@106
+other file,statement,Canon/Gauge/AxelrodSinger/Statements.lean,Gauge.exists_loopContribution_anomaly,exact,40,72,sorryHits@69
+other file,statement,Canon/Lasagna/KhovanovTheory/Statements.lean,Lasagna.skeinModule_traces_fiveTwo_pretzel_nonisomorphic,exact,37,77,sorryHits@74 inf_sup@61 inf_sup@65
+other file,statement,Canon/Khovanov/ColouredHomology/Statements/Statements.lean,Diagram.PD.coloured_khovanov_homology,exact,54,93,sorryHits@88
+other file,statement,Canon/DefectTQFT/FRS/Factorisation/Statements.lean,DefectTQFT.FRS.factorisation_correlator,exact,43,99,sorryHits@96
+other file,statement,Canon/Jacobi/ChordSubstitution/Statements.lean,Jacobi.anomalyCorrectedSeries_eq_chordSubstitution,exact,47,94,sorryHits@77
+other file,statement,Canon/Hennings/BottomTangle/Statements.lean,Hennings.twistFormInvariant_eq_bottomTangleValue,exact,80,135,sorryHits@132 inverse@83 inverse@85 inverse@93 inverse@94 inverse@96 inverse@102 inverse@104 inverse@128 inverse@129 inverse@130 inverse@131
+other file,statement,Canon/Skein/Spider/G2Functor/Statements.lean,Skein.G2.spiderFunctor_equivalence,exact,28,44,sorryHits@41
+other file,statement,Canon/KacMoody/TwoCategory/Statements.lean,KacMoody.exists_canonicalBasis_indecomposable,exact,115,178,sorryHits@175
+other file,statement,Canon/Kontsevich/IntegralTreePart/Statements.lean,Kontsevich.treeReduction_log_eq_iff_isMilnorInvariant_iff,unresolved,,,
+other file,statement,Canon/Skein/RelativeKauffman/Statements.lean,Skein.relKauffmanSkeinModule_cylinder_algebra,exact,53,101,sorryHits@98 inverse@70 inverse@70
+other file,statement,Canon/Khovanov/JonesWenzlProjector/UniversalProjector/Statements.lean,BarNatan.universalProjector_unique,exact,31,44,sorryHits@41
+other file,statement,Canon/QuantumGroup/DeConciniKacSpecialization/Statements.lean,QuantumGroup.Uq.deConciniKacSpecialization_genericallyAzumaya,exact,40,64,sorryHits@59
+other file,statement,Canon/QuantumRep/SUn/Representation/Statements.lean,QuantumRep.SUn.iInter_ker_quantumRepresentation_eq_moduliKernel,exact,52,106,sorryHits@87 inf_sup@82 inf_sup@83
+other file,statement,Canon/FoamCategories/FoamComplex/Statements.lean,FoamCat.foamComplex_invariance,exact,33,44,sorryHits@41
+other file,statement,Canon/QuantumInvariant/Statements.lean,WRT.Lie.existsUnique_eval_eq_of_isValueAt,exact,39,60,sorryHits@46
+other file,statement,Canon/QuantumTeichmuller/HyperbolicShadow/Statements.lean,QuantumTeichmuller.intertwiner_invariant,exact,72,145,sorryHits@142 inverse@116
+other file,statement,Canon/Bordism/Higher/CobordismHypothesisModels/Statements.lean,HigherBord.cobordism_hypothesis_framed_of_model,exact,48,70,sorryHits@67
+other file,statement,Canon/TensorCat/SurfaceDefects/DomainWalls/Statements.lean,TensorCat.domainWalls_classified,exact,72,166,sorryHits@163
