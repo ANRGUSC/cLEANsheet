@@ -12,6 +12,10 @@ The CLI records a full SHA-256 in `report.target.auditInputSha256`. It fingerpri
 
 To generate a script for particular results, run `node dist-cli/cleansheet-cli.mjs static ./my-project --theorem Paper.main --out audit.json`. Repeat `--theorem` for additional declarations. `report.requestedAxiomAudit` contains the full generated Lean source (even if the package already supplies its own audit), `report.requestedAxiomAuditTargets` lists resolved vs. unresolved targets, and Markdown exports briefly summarize which requested targets resolved or could not be resolved. Review the imports and run the script with the project's pinned Lean toolchain. Ambiguous names or source roots receive an explanatory comment. Without explicit `--theorem` selections, remediation generates checks for every distinct theorem mapped in the README correspondence table (in table order, flagging any unresolved theorem entries); when neither explicit selections nor README theorem mappings are present, it offers up to five samples labeled with the selected and eligible counts.
 
+## Optional semantic evidence
+
+Run `node dist-cli/cleansheet-cli.mjs static ./my-project --semantic-evidence ./claims.json` to compare reported claim names with the scanned declarations. The separate `semanticEvidence` field includes producer reports and local lookup results. [Example, trust limits and JSON format](../../docs/semantic-evidence.md).
+
 ## Quickstart
 
 ```bash

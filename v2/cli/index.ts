@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   applyDynamicAttestation,
   buildDynamicBadgeEndpointJson,
+  locateClaimDeclarations,
   parseDynamicReportV2,
+  parseSemanticEvidence,
   TOOL_META,
   type DynamicAttestationSource,
   type DynamicRunnerEnvironment,
@@ -49,6 +52,7 @@ export interface CliVerifyOptions {
   lakeTargets: string[];
   modulePrefixes: string[];
   maxReadBytes?: number;
+  semanticEvidencePath?: string;
 }
 
 export function parseCliArgs(argv: string[]): CliVerifyOptions {
@@ -270,6 +274,13 @@ export function parseCliArgs(argv: string[]): CliVerifyOptions {
         opts.requireComparator = true;
         idx += 1;
         break;
+      case '--semantic-evidence':
+        if (opts.command !== 'static') throw new Error('--semantic-evidence requires the static command');
+        if (!next || next.startsWith('-')) throw new Error('--semantic-evidence requires a file');
+        if (opts.semanticEvidencePath) throw new Error('Pass --semantic-evidence only once');
+        opts.semanticEvidencePath = next;
+        idx += 2;
+        break;
       case '--max-read-bytes':
         if (!next || !/^\d+$/.test(next)) {
           throw new Error(
@@ -362,6 +373,7 @@ Options:
   --module-prefix <name>   Optional explicit axiom-audit module prefix (repeatable)
   --replay-env <name>      Rebuild with an admissible CLEANSHEET_INPUT_* variable unset and set to 1
   --theorem <name>         Select a theorem for the static audit template or dynamic replay (repeatable)
+  --semantic-evidence <f>  Import reported semantic-evidence.v1 JSON alongside the static audit (unscored)
   --max-read-bytes <n>     Per-file local read limit in bytes (default: ${DEFAULT_MAX_READ_BYTES.toLocaleString()}; max: ${MAX_ALLOWED_READ_BYTES.toLocaleString()})
   --nanoda                 Run bundled Nanoda on the official checker input
   --challenge-export <f>   Use an independently supplied challenge export (works without comparator.json if --theorem is given; requires match)
@@ -388,7 +400,7 @@ export function runCli(argv: string[]): number {
     return opts.command === 'help' ? 0 : 2;
   }
 
-  const { report: staticReport, preGate, packageDir } = runLocalStaticAudit({
+  const { snapshot, report: staticReport, preGate, packageDir } = runLocalStaticAudit({
     repoDir: opts.repoDir,
     owner: opts.owner || undefined,
     repo: opts.repo || undefined,
@@ -399,8 +411,32 @@ export function runCli(argv: string[]): number {
   });
 
   if (opts.command === 'static') {
+    let semanticEvidence;
+    if (opts.semanticEvidencePath) {
+      try {
+        const file = statSync(opts.semanticEvidencePath);
+        const limit = resolveMaxReadBytes(opts.maxReadBytes);
+        if (!file.isFile() || file.size > limit) throw new Error(`Expected a regular file of at most ${limit} bytes`);
+        const bytes = readFileSync(opts.semanticEvidencePath);
+        const json = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        const reported = parseSemanticEvidence(json, text => createHash('sha256').update(text).digest('hex'));
+        semanticEvidence = {
+          trust: 'self-reported',
+          inputSha256: createHash('sha256').update(bytes).digest('hex'),
+          reported,
+          checks: {
+            suppliedStatementDigests: 'match',
+            declarations: locateClaimDeclarations(snapshot, reported),
+          },
+        };
+      } catch (err) {
+        console.error(`Error: --semantic-evidence: ${err instanceof Error ? err.message : String(err)}`);
+        return 2;
+      }
+    }
     const outPayload = {
       report: staticReport,
+      semanticEvidence,
       preGate,
     };
     if (opts.outPath) {
