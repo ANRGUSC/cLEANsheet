@@ -1,38 +1,80 @@
-import fs from 'node:fs'
-import path from 'node:path'
-import {registerHooks} from 'node:module'
-import {pathToFileURL} from 'node:url'
-// Resolve Vite-style extensionless TypeScript imports without rewriting upstream files.
-registerHooks({resolve(s,ctx,next){
-  if (s.startsWith('.') && ctx.parentURL) {
-    for(const ext of ['.ts','/index.ts']){
-      const url=new URL(s+ext,ctx.parentURL)
-      if(fs.existsSync(url))return next(url.href,ctx)
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { registerHooks } from 'node:module';
+import { pathToFileURL } from 'node:url';
+
+// Resolve extensionless TypeScript imports as Vite would, without changing the scanner.
+registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier.startsWith('.') && context.parentURL) {
+      for (const suffix of ['.ts', '/index.ts']) {
+        const url = new URL(specifier + suffix, context.parentURL);
+        if (fs.existsSync(url)) return next(url.href, context);
+      }
     }
+    return next(specifier, context);
+  },
+});
+
+const [checker, repo] = process.argv.slice(2);
+const core = file => import(pathToFileURL(path.resolve(checker, 'src/core', file)));
+const { scanLeanCorpus } = await core('scanners/lean-files.ts');
+const { stripLeanComments, scanTotalizationHazardsInFile, buildLineIndex } =
+  await core('lexer/lean.ts');
+
+const packaging = {
+  declaredLibRoots: ['Canon'], ciSignals: [], comparatorSpecs: [], hasMathlibDep: true,
+};
+const positiveOrBenign = new Set(['printAxiomsHits', 'collectAxiomsHits', 'benignNotationHits']);
+
+function scanFile(file, code) {
+  const workspace = {
+    ownedLeanPaths: [file],
+    subdirPrefix: '',
+    comparatorConfigPaths: [],
+    readmePaths: [],
+    excludedLeanFiles: [],
+    hasChallengeFile: false,
+    hasSolutionFile: false,
+    hasBlueprintDir: false,
+  };
+  const scan = scanLeanCorpus({ files: { [file]: code } }, workspace, packaging);
+  const hits = [];
+  for (const [key, values] of Object.entries({ ...scan.soundness, ...scan.metaprog })) {
+    if (!Array.isArray(values) || positiveOrBenign.has(key)) continue;
+    for (const hit of values) hits.push([key, hit.line]);
   }
-  return next(s,ctx)
-}})
-const [checker,repo]=process.argv.slice(2)
-const core=f=>import(pathToFileURL(path.resolve(checker,'src/core',f)))
-const {scanLeanCorpus}=await core('scanners/lean-files.ts')
-const {stripLeanComments,scanTotalizationHazardsInFile,buildLineIndex}=await core('lexer/lean.ts')
-function run(p,code){
-  const scan=scanLeanCorpus({files:{[p]:code}},
-    {ownedLeanPaths:[p],subdirPrefix:'',comparatorConfigPaths:[],readmePaths:[],excludedLeanFiles:[],hasChallengeFile:false,hasSolutionFile:false,hasBlueprintDir:false},
-    {declaredLibRoots:['Canon'],ciSignals:[],comparatorSpecs:[],hasMathlibDep:true})
-  const hits=[]
-  for (const [key,v] of Object.entries({...scan.soundness,...scan.metaprog})){
-    if(!Array.isArray(v)||['printAxiomsHits','collectAxiomsHits','benignNotationHits'].includes(key))continue
-    for (const h of v)hits.push([key,h.line])
+
+  // The summary caps examples per kind. Recover every hit and check the total.
+  const clean = stripLeanComments(code);
+  const hazards = scanTotalizationHazardsInFile(
+    clean, code.split(/\r?\n/), buildLineIndex(clean), file, false,
+  );
+  assert.equal(hazards.length, scan.semantics.totalizationHazards.totalHits, file);
+  for (const hazard of hazards) hits.push([hazard.kind, hazard.line]);
+
+  // The same declaration can be indexed under multiple namespace suffixes.
+  const byLine = new Map();
+  for (const decl of scan.declarations.values()) {
+    if (decl) byLine.set(decl.line, decl.name);
   }
-  const clean=stripLeanComments(code)
-  const hazards=scanTotalizationHazardsInFile(clean,code.split(/\r?\n/),buildLineIndex(clean),p,false)
-  if(hazards.length!==scan.semantics.totalizationHazards.totalHits)throw Error(p)
-  for(const h of hazards)hits.push([h.kind,h.line])
-  return {hits,decls:[...new Map([...scan.declarations.values()].filter(Boolean).map(d=>[d.line,d.name])).entries()].sort((a,b)=>a[0]-b[0]),lines:clean.split('\n').length}
+  const decls = [...byLine].sort(([a], [b]) => a - b);
+  return { hits, decls, lines: clean.split('\n').length };
 }
-const sanity=run('Canon/Probe.lean','-- sorry\naxiom a : True\ntheorem b : True := by sorry\ndef d (a b : Nat) := a / b\n')
-if(JSON.stringify(sanity.hits.sort())!==JSON.stringify([['customAxiomHits',2],['division',4],['sorryHits',3]]))throw Error(JSON.stringify(sanity))
-const out={}
-for(const p of JSON.parse(fs.readFileSync(0,'utf8')))out[p]=run(p,fs.readFileSync(path.join(repo,'library',p),'utf8'))
-console.log(JSON.stringify(out))
+
+const probe = [
+  '-- sorry',
+  'axiom a : True',
+  'theorem b : True := by sorry',
+  'def d (a b : Nat) := a / b',
+].join('\n');
+assert.deepEqual(scanFile('Canon/Probe.lean', probe).hits.sort(), [
+  ['customAxiomHits', 2], ['division', 4], ['sorryHits', 3],
+]);
+
+const output = {};
+for (const file of JSON.parse(fs.readFileSync(0, 'utf8'))) {
+  output[file] = scanFile(file, fs.readFileSync(path.join(repo, 'library', file), 'utf8'));
+}
+console.log(JSON.stringify(output));
