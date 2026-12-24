@@ -1,0 +1,25 @@
+{
+  "schema": "semantic-evidence.v1",
+  "producer": "proof-rosetta",
+  "claims": [
+    {
+      "id": "t",
+      "source": "test (paper.tex:1)",
+      "declaration": "Statement",
+      "statement": "def rate (n : Nat) := n + 1\n\ndef Statement : Prop := rate 0 > 0",
+      "statement_sha256": "983ae406b30c038d3e92ecacfa3d0a065b28316587c8a34ecc9a71ce4cf98c70",
+      "evidence": [
+        {
+          "kind": "proof",
+          "status": "pass",
+          "detail": "Local proof receipt for result"
+        },
+        {
+          "kind": "statement_review",
+          "status": "unknown",
+          "detail": "Automated comparison found no discrepancy"
+        }
+      ]
+    }
+  ]
+}
